@@ -250,7 +250,7 @@ subroutine find_irf_now
     else
         i_t0=i_now
         p_loss=sum(power_loss_ave(1:4))
-        i_pre=sqrt(power/(resistance+p_loss/i_t0**2))
+        i_pre=sqrt(2.0d0*power/(resistance+2.0d0*p_loss/i_t0**2))
 
         !if(p_loss<power )then !chane Irf when xxx.i_pre>i_t0 .and. .and. t<t_stop_change_Irf
         !max_d_irf=ratio_dIrf*i_pre
@@ -302,6 +302,7 @@ subroutine update_and_calculate
     else
         irf_tmp=i_now
     endif
+    fdfd_current_peak=abs(irf_tmp)
 
     e_AC=irf_tmp*e_AC
     b_AC=irf_tmp*b_AC
@@ -346,7 +347,14 @@ subroutine update_and_calculate
     power_depo_rthz=irf_tmp*irf_tmp*power_depo_rthz
     power_depo_species_m=irf_tmp*irf_tmp*power_depo_species_m
     ptotm=irf_tmp*irf_tmp*ptotm
+    ! This residual is evaluated before common current scaling so its sign and
+    ! magnitude remain visible as a diagnostic rather than being clipped.
+    ptotal_unattributed_material=ptotal-sum(ptotal_species)
     ptotal=irf_tmp*irf_tmp*ptotal
+    ptotal_applied=irf_tmp*irf_tmp*ptotal_applied
+    ptotal_species=irf_tmp*irf_tmp*ptotal_species
+    ptotal_species_applied=irf_tmp*irf_tmp*ptotal_species_applied
+    ptotal_unattributed_material=irf_tmp*irf_tmp*ptotal_unattributed_material
     ptotal_boundary=irf_tmp*irf_tmp*ptotal_boundary
     ptotal_inside=irf_tmp*irf_tmp*ptotal_inside
     ptotal_m(:)=irf_tmp*irf_tmp*ptotal_m(:)

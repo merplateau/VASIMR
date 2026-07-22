@@ -11,8 +11,13 @@
 !config.json
 
 !README.md
+!PHYSICS_VALIDATION_6.0.0.md
 
 !bin/
 !bin/.gitkeep
 !tmp/
 !tmp/.gitkeep
+
+src/__pycache__/
+src/**/*.pyc
+src/*.pdb

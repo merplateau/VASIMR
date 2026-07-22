@@ -133,8 +133,13 @@ subroutine display_main
             endif
             if(eta_hours<0.0d0)eta_hours=0.0d0
             if(eta_hours>9999.0d0)eta_hours=9999.0d0   ! 固定宽度，防止早期巨大ETA溢出成***
-            absorbed_loading=2.0d0*absorbed_power/(irf_set**2)*1.0d3
-            deposited_loading=2.0d0*ptotal/(irf_set**2)*1.0d3
+            absorbed_loading=0.0d0
+            deposited_loading=0.0d0
+            if(i_now**2>1.0d-30)then
+                absorbed_loading=2.0d0*particle_rf_power/(i_now**2)*1.0d3
+            endif
+            if(fdfd_current_peak**2>1.0d-30) &
+                deposited_loading=2.0d0*sum(ptotal_species_applied)/(fdfd_current_peak**2)*1.0d3
 
             if (.not. first_log_display) then
                 write(*,'(a)',advance='no') esc//'[19A'
@@ -266,11 +271,20 @@ subroutine record_loading_history(event_type)
         Ek_i_total=Ek_i_total+mass_q_i_05*sum(v(ip_rec,1:3)**2)
     enddo
     Ek_e_total=mass_q_e_05*sum(v_e(1:n_active,1:3)**2)
-    Ek_total_current_joules=(Ek_i_total+Ek_e_total)*n_macro*qe_abs
+    Ek_total_current_joules=Ek_i_total*n_macro*qe_abs
 
-    absorbed_loading=2.0d0*absorbed_power/(irf_set**2)*1.0d3
-    deposited_loading=2.0d0*ptotal/(irf_set**2)*1.0d3
-    call update_loading_stability(absorbed_loading,deposited_loading,Ek_total_current_joules)
+    absorbed_loading=0.0d0
+    deposited_loading=0.0d0
+    if(i_now**2>1.0d-30)then
+        absorbed_loading=2.0d0*particle_rf_power/(i_now**2)*1.0d3
+    endif
+    if(fdfd_current_peak**2>1.0d-30) &
+        deposited_loading=2.0d0*sum(ptotal_species_applied)/(fdfd_current_peak**2)*1.0d3
+    ! Maxwell/FDFD refreshes can occur between particle power windows.  They are
+    ! useful log events, but must not be mixed into the particle convergence CV.
+    if(event_type==1)then
+        call update_loading_stability(absorbed_loading,deposited_loading,Ek_total_current_joules)
+    endif
 
 300 format(i4,1x,e14.7,1x,i12,3(1x,e14.7))
     open(unit=44,file=trim(outputDir)//trim('1loading_history.dat'), &
@@ -347,7 +361,10 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     loading_cv_history(n_hist)=loading_cv_percent
     loading_s_history(n_hist)=loading_s_percent
 
-    if(convergence_prompt_done==0 .and. simulation_converged==0)then
+    ! RF-loading convergence is undefined for transport-only cases and must not
+    ! terminate a mirror test before particles have reached the diagnostic plane.
+    if(iswitch_rf_solver==1 .and. state_power_on_off>0.5d0 .and. &
+        convergence_prompt_done==0 .and. simulation_converged==0)then
         if(loading_cv_percent<convergeGateCV .and. loading_s_percent<convergeGateS)then
             if(convergence_start_t<0.0d0)convergence_start_t=t
             if(t-convergence_start_t>=real(convergeGateTrf,8)*trf)then
@@ -358,6 +375,133 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         endif
     endif
 end subroutine update_loading_stability
+
+
+subroutine initialize_online_diagnostics
+    USE the_whole_varibles
+    implicit none
+    integer :: ios_diag
+
+    open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
+        status='replace',action='write',iostat=ios_diag)
+    if(ios_diag/=0)return
+    write(48,'(a)') '# VASIMR 6.0 online physics diagnostics'
+    write(48,'(a)') '# Fate counts below include inlet-injected particles only; n_active also includes active_initial.'
+    write(48,'(a)') '# Particle powers are the most recent power-window sample; power_sample_age_periods reports its age.'
+    write(48,'(a)') '# t_s periods it n_active active_initial injected predicted_mirror_pass crossed_diag returned_source ' // &
+        'exit_downstream wall_upstream wall_downstream baffle numerical active_unpassed active_passed ' // &
+        'active_unpassed_vzneg pred_pass_actual_pass pred_pass_actual_reflect ' // &
+        'pred_reflect_actual_pass pred_reflect_actual_reflect density_expected_count coo_duplicate_count_max ' // &
+        'predicted_fraction resolved_fraction ' // &
+        'B_source_T B_peak_T mirror_ratio ' // &
+        'inlet_flux_speed_mps source_effective_area_m2 source_area_manual_ratio deltaN_real ' // &
+        'phi_barrier_V phi_barrier_max_plasma_V max_abs_Er_axis_Vpm max_abs_Er_near_axis_Vpm ' // &
+        'max_abs_Er_plasma_Vpm max_abs_Ez_plasma_Vpm ' // &
+        'density_raw_count density_filtered_count density_floor_added_count density_filter_relative_error ' // &
+        'power_sample_age_periods P_balance_W P_RF_W P_Es_W P_numeric_W P_collision_W ' // &
+        'P_FDFD_medium_W P_FDFD_medium_spatial_W P_FDFD_ion_W P_FDFD_electron_W ' // &
+        'P_FDFD_plasma_spatial_W P_FDFD_unattributed_material_W plasma_to_medium_ratio ' // &
+        'species_tensor_relative_error R_RF_ohm R_FDFD_medium_ohm R_FDFD_plasma_ohm ' // &
+        'R_FDFD_plasma_spatial_ohm FDFD_relative_residual energy_closure_W'
+    close(48)
+end subroutine initialize_online_diagnostics
+
+
+subroutine record_online_diagnostics
+    USE the_whole_varibles
+    implicit none
+    integer :: ios_diag,ip_diag,ir_diag,iz_diag,iz_limit,iz_source
+    integer(kind=8) :: active_initial,active_unpassed,active_passed,active_unpassed_vzneg,resolved_count
+    real*8 :: predicted_fraction,resolved_fraction,phi_now,phi_barrier,phi_barrier_max
+    real*8 :: r_rf,r_fdfd_medium,r_fdfd_plasma,r_fdfd_plasma_spatial
+    real*8 :: current_sq,fdfd_current_sq,energy_closure,species_power_ratio,power_sample_age
+
+    active_initial=0_8
+    active_unpassed=0_8
+    active_passed=0_8
+    active_unpassed_vzneg=0_8
+    do ip_diag=1,n_active
+        if(particle_origin(ip_diag)/=1)then
+            active_initial=active_initial+1_8
+            cycle
+        endif
+        if(mirror_passed(ip_diag)==1)then
+            active_passed=active_passed+1_8
+        else
+            active_unpassed=active_unpassed+1_8
+            if(v(ip_diag,3)<0.0d0)active_unpassed_vzneg=active_unpassed_vzneg+1_8
+        endif
+    enddo
+
+    predicted_fraction=0.0d0
+    if(diag_injected_cum>0_8)predicted_fraction=real(diag_predicted_pass_cum,8)/real(diag_injected_cum,8)
+    resolved_count=diag_pred_pass_actual_pass+diag_pred_pass_actual_reflect+ &
+        diag_pred_reflect_actual_pass+diag_pred_reflect_actual_reflect
+    resolved_fraction=0.0d0
+    if(resolved_count>0_8)then
+        resolved_fraction=real(diag_pred_pass_actual_pass+diag_pred_reflect_actual_pass,8)/real(resolved_count,8)
+    endif
+
+    phi_now=0.0d0
+    phi_barrier=0.0d0
+    phi_barrier_max=0.0d0
+    iz_limit=minloc(abs(z-mirror_diagnostic_z),1)
+    iz_source=minloc(abs(z-z_inject_plane),1)
+    if(iswitch_electrostatic_field==1 .and. iswitch_cancel_Es_before_peak==0)then
+        do iz_diag=iz_source+1,iz_limit
+            phi_now=phi_now-0.5d0*(Es_2D(1,iz_diag-1,2)+Es_2D(1,iz_diag,2))*dz
+            phi_barrier=max(phi_barrier,phi_now)
+        enddo
+        do ir_diag=1,nr_vac(1)
+            phi_now=0.0d0
+            do iz_diag=iz_source+1,iz_limit
+                phi_now=phi_now-0.5d0*(Es_2D(ir_diag,iz_diag-1,2)+Es_2D(ir_diag,iz_diag,2))*dz
+                phi_barrier_max=max(phi_barrier_max,phi_now)
+            enddo
+        enddo
+    endif
+
+    current_sq=i_now*i_now
+    fdfd_current_sq=fdfd_current_peak*fdfd_current_peak
+    r_rf=0.0d0
+    r_fdfd_medium=0.0d0
+    r_fdfd_plasma=0.0d0
+    r_fdfd_plasma_spatial=0.0d0
+    if(current_sq>1.0d-30)then
+        r_rf=2.0d0*particle_rf_power/current_sq
+    endif
+    if(fdfd_current_sq>1.0d-30)then
+        r_fdfd_medium=2.0d0*ptotal/fdfd_current_sq
+        r_fdfd_plasma=2.0d0*sum(ptotal_species)/fdfd_current_sq
+        r_fdfd_plasma_spatial=2.0d0*sum(ptotal_species_applied)/fdfd_current_sq
+    endif
+    energy_closure=absorbed_power-particle_rf_power-particle_es_power-particle_numerical_power &
+        -particle_collision_power
+    species_power_ratio=0.0d0
+    if(abs(ptotal)>tiny(1.0d0))species_power_ratio=sum(ptotal_species)/ptotal
+    power_sample_age=max(t-particle_power_sample_t,0.0d0)/trf
+
+    open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
+        status='unknown',position='append',action='write',iostat=ios_diag)
+    if(ios_diag/=0)return
+    write(48,'(2(es24.16e3,1x),2(i0,1x),19(i0,1x),39(es24.16e3,1x))') &
+        t,t/trf,it,n_active,active_initial,diag_injected_cum,diag_predicted_pass_cum,diag_peak_pass_cum, &
+        diag_source_return_cum,diag_downstream_exit_cum,diag_wall_upstream_cum,diag_wall_downstream_cum, &
+        diag_baffle_loss_cum,diag_numeric_loss_cum,active_unpassed,active_passed,active_unpassed_vzneg, &
+        diag_pred_pass_actual_pass,diag_pred_pass_actual_reflect,diag_pred_reflect_actual_pass, &
+        diag_pred_reflect_actual_reflect,density_expected_particle_count,fdfd_duplicate_coo_count_max, &
+        predicted_fraction,resolved_fraction,mirror_B_source,mirror_B_peak,mirror_ratio_axis, &
+        inlet_flux_speed,source_effective_area,source_area_manual_ratio,deltaN_real,phi_barrier,phi_barrier_max, &
+        maxval(abs(Es_2D(1,:,1))),max_abs_Er_near_axis,max_abs_Er_plasma,max_abs_Ez_plasma, &
+        density_raw_particle_integral,density_particle_integral,density_floor_added_integral, &
+        density_particle_relative_error,power_sample_age, &
+        absorbed_power,particle_rf_power,particle_es_power,particle_numerical_power,particle_collision_power, &
+        ptotal,ptotal_applied, &
+        ptotal_species(1),ptotal_species(2),sum(ptotal_species_applied),ptotal_unattributed_material, &
+        species_power_ratio,fdfd_species_tensor_relative_error,r_rf,r_fdfd_medium,r_fdfd_plasma, &
+        r_fdfd_plasma_spatial,fdfd_relative_residual_max,energy_closure
+    close(48)
+end subroutine record_online_diagnostics
 
 
 subroutine record_performance_history
@@ -482,13 +626,13 @@ end subroutine rec_time_ave
 subroutine rec_time_trajectory
     USE the_whole_varibles
     implicit none
-    real*8:: B_mover(1:3),E_mover(1:3)
+    real*8:: B_mover(1:3),E_mover(1:3),Erf_mover(1:3),Es_mover(1:3)
     real*8::sinth,costh,xtp,ytp,rtp
 303 format(<nrec_p>(e14.7,' '))
 
     if(mod(t,t_rec_trajectory)<dt )then
         ip=1
-        call interpolation_E_B(ip,B_mover,E_mover)
+        call interpolation_E_B(ip,B_mover,E_mover,Erf_mover,Es_mover)
         xtp=x(ip,1)
         ytp=x(ip,2)
         rtp=sqrt(xtp**2+ytp**2)+1e-20

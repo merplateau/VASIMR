@@ -48,6 +48,7 @@ subroutine particles_initialization
     !call RANDOM_SEED()
 
     coeff_vx=1;
+    particle_id_counter=0
     ip=1
     do while (ip<=n_active)
         !use PDF and random number to generate specific particle distribution
@@ -69,26 +70,20 @@ subroutine particles_initialization
             x(ip,2)=ytp
             x(ip,3)=ztp
 
-            call random_number(tp1)
-            call random_number(tp2)
-            tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
-            v(ip,1)=coeff_vx*vi_ex*tp3
-            v_e(ip,1)=coeff_vx*ve_ex*tp3
-
-            call random_number(tp1)
-            call random_number(tp2)
-            tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
-            v(ip,2)=vi_ex*tp3
-            v_e(ip,2)=ve_ex*tp3
-
-            call random_number(tp1)
-            call random_number(tp2)
-            tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
-            v(ip,3)=vi_ex*tp3+vz0
-            v_e(ip,3)=ve_ex*tp3
+            ! The initial volume fill is not a boundary flux.  Keep its original
+            ! isotropic ti_ini Maxwellian (plus the prescribed axial drift)
+            ! separate from the anisotropic inlet sampler.
+            call set_initial_particle_velocity(ip)
             t_np(ip)=0.0d0
             life_and_ek(ip,1)=0.0d0
             life_and_ek(ip,2)=mass_q_i_05*sum(v(ip,1:3)**2)
+            particle_id_counter=particle_id_counter+1
+            particle_id(ip)=particle_id_counter
+            particle_origin(ip)=0
+            mirror_passed(ip)=0
+            mirror_predicted_pass(ip)=0
+            vz_inject(ip)=v(ip,3)
+            x_previous(ip,1:3)=x(ip,1:3)
 
             !np_max=np_max+1
             ip=ip+1;
@@ -100,6 +95,22 @@ subroutine particles_initialization
     continue
 end subroutine particles_initialization
 
+subroutine set_initial_particle_velocity(ip_set)
+    USE the_whole_varibles
+    implicit none
+    integer*4 :: ip_set,i_comp
+
+    do i_comp=1,3
+        call random_number(tp1)
+        call random_number(tp2)
+        tp1=max(tp1,tiny(1.0d0))
+        tp3=sqrt(-2.0d0*log(tp1))*cos(2.0d0*pi*tp2)
+        v(ip_set,i_comp)=vi_ex*tp3
+        v_e(ip_set,i_comp)=ve_ex*tp3
+    enddo
+    v(ip_set,3)=v(ip_set,3)+vz0
+end subroutine set_initial_particle_velocity
+
 subroutine set_particle_velocity(ip_set)
     USE the_whole_varibles
     implicit none
@@ -107,6 +118,7 @@ subroutine set_particle_velocity(ip_set)
 
     call random_number(tp1)
     call random_number(tp2)
+    tp1=max(tp1,tiny(1.0d0))
     tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
     !v(ip_set,1)=vi_ex*tp3
     v(ip_set,1)=vi_ex_inj_perp*tp3
@@ -114,18 +126,58 @@ subroutine set_particle_velocity(ip_set)
 
     call random_number(tp1)
     call random_number(tp2)
+    tp1=max(tp1,tiny(1.0d0))
     tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
     !v(ip_set,2)=vi_ex*tp3
     v(ip_set,2)=vi_ex_inj_perp*tp3
     v_e(ip_set,2)=ve_ex*tp3
 
+    ! Electrons remain a volume Maxwellian proxy.  Ions crossing a plane must
+    ! instead be sampled from v_z f(v_z), not from a merely truncated f(v_z).
     call random_number(tp1)
     call random_number(tp2)
+    tp1=max(tp1,tiny(1.0d0))
     tp3=sqrt(-2*log(tp1))*cos(2*pi*tp2)
-    !v(ip_set,3)=vi_ex*tp3+vz0
-    v(ip_set,3)=vi_ex_inj_para*tp3+vz0
     v_e(ip_set,3)=ve_ex*tp3
+    call sample_inlet_flux_vz(v(ip_set,3))
 end subroutine set_particle_velocity
+
+subroutine sample_inlet_flux_vz(vz_sample)
+    USE the_whole_varibles
+    implicit none
+    real*8, intent(out) :: vz_sample
+    integer*4 :: i_bisect
+    real*8 :: rand_0_1,v_low,v_high,v_mid,y,a,cdf_numerator,target
+    real*8 :: sigma_parallel,flux_speed,phi_a,erf_a
+
+    sigma_parallel=vi_ex_inj_para
+    if(sigma_parallel<=tiny(1.0d0))then
+        vz_sample=vz0
+        return
+    endif
+
+    a=vz0/sigma_parallel
+    phi_a=exp(-0.5d0*a*a)/sqrt(2.0d0*pi)
+    erf_a=erf(a/sqrt(2.0d0))
+    flux_speed=vz0*0.5d0*(1.0d0+erf_a)+sigma_parallel*phi_a
+    call random_number(rand_0_1)
+    target=rand_0_1*flux_speed
+    v_low=0.0d0
+    v_high=max(vz0+12.0d0*sigma_parallel,12.0d0*sigma_parallel)
+
+    do i_bisect=1,60
+        v_mid=0.5d0*(v_low+v_high)
+        y=(v_mid-vz0)/sigma_parallel
+        cdf_numerator=0.5d0*vz0*(erf(y/sqrt(2.0d0))+erf_a) &
+            +sigma_parallel*(phi_a-exp(-0.5d0*y*y)/sqrt(2.0d0*pi))
+        if(cdf_numerator<target)then
+            v_low=v_mid
+        else
+            v_high=v_mid
+        endif
+    enddo
+    vz_sample=0.5d0*(v_low+v_high)
+end subroutine sample_inlet_flux_vz
 
 
 !subroutine particles_inject
@@ -203,7 +255,7 @@ subroutine injection_inlet_sub(ip_set)
     USE the_whole_varibles
     implicit none
     integer*4 :: ip_set
-    real*8 :: rand_0_1, rtp, th_tp, z_layer
+    real*8 :: rand_0_1, rtp, th_tp, birth_time
 
     call interp_position(nrp,pdf_ne_source_r,r_particle_inj,rtp)
     if(rtp<0)rtp=abs(rtp)
@@ -213,26 +265,94 @@ subroutine injection_inlet_sub(ip_set)
     x(ip_set,1)=rtp*cos(th_tp)
     x(ip_set,2)=rtp*sin(th_tp)
 
-    call random_number(rand_0_1)
-    z_layer=vz0*dt*rand_0_1
-    x(ip_set,3)=zs+z_layer
-
     call set_particle_velocity(ip_set)
-    t_np(ip_set)=t
+    ! Births are uniform over the current step.  The mover advances a newborn
+    ! only from its own birth time to t; this avoids both a synchronous sheet at
+    ! the inlet and the legacy double advance (random inlet layer plus full dt).
+    call random_number(rand_0_1)
+    birth_time=t-dt+dt*rand_0_1
+    x(ip_set,3)=z_inject_plane
+
+    t_np(ip_set)=birth_time
     particle_id_counter=particle_id_counter+1
     particle_id(ip_set)=particle_id_counter
+    particle_origin(ip_set)=1
+    mirror_passed(ip_set)=merge(1,0,z_inject_plane>=mirror_diagnostic_z)
     vz_inject(ip_set)=v(ip_set,3)
-    life_and_ek(ip_set,1)=t
+    x_previous(ip_set,1:3)=x(ip_set,1:3)
+    life_and_ek(ip_set,1)=birth_time
     life_and_ek(ip_set,2)=mass_q_i_05*sum(v(ip_set,1:3)**2)
     Ek_inject_tol=Ek_inject_tol+life_and_ek(ip_set,2)
     perf_inject_momentum_z=perf_inject_momentum_z+v(ip_set,3)
     perf_inject_count=perf_inject_count+1.0d0
+    diag_injected_cum=diag_injected_cum+1_8
+    call classify_mirror_prediction(ip_set,mirror_predicted_pass(ip_set))
+    if(mirror_predicted_pass(ip_set)==1)then
+        diag_predicted_pass_cum=diag_predicted_pass_cum+1_8
+    endif
+    if(mirror_passed(ip_set)==1)then
+        diag_peak_pass_cum=diag_peak_pass_cum+1_8
+        if(mirror_predicted_pass(ip_set)==1)then
+            diag_pred_pass_actual_pass=diag_pred_pass_actual_pass+1_8
+        else
+            diag_pred_reflect_actual_pass=diag_pred_reflect_actual_pass+1_8
+        endif
+    endif
 end subroutine injection_inlet_sub
+
+subroutine classify_mirror_prediction(ip_set,predicted_pass)
+    USE the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: ip_set
+    integer*4, intent(out) :: predicted_pass
+    integer*4 :: ir1,ir2,iz1,iz2
+    real*8 :: rloc,fr,fz,s1,s2,s3,s4,br,bz,bmag,costh,sinth
+    real*8 :: bx,by,v_parallel,v_perp2,direction_sign
+
+    predicted_pass=0
+    rloc=sqrt(x(ip_set,1)**2+x(ip_set,2)**2)
+    if(rloc<r(1) .or. rloc>=r(nr) .or. x(ip_set,3)<z(1) .or. x(ip_set,3)>=z(nz))return
+    ir1=int((rloc-r(1))/dr)+1
+    iz1=int((x(ip_set,3)-z(1))/dz)+1
+    ir2=ir1+1
+    iz2=iz1+1
+    if(ir1<1 .or. ir2>nr .or. iz1<1 .or. iz2>nz)return
+
+    fr=max(0.0d0,min(1.0d0,(rloc-r(ir1))/dr))
+    fz=max(0.0d0,min(1.0d0,(x(ip_set,3)-z(iz1))/dz))
+    s1=fr*fz
+    s2=fr*(1.0d0-fz)
+    s3=(1.0d0-fr)*(1.0d0-fz)
+    s4=(1.0d0-fr)*fz
+    br=s3*b0_DC(ir1,iz1,1)+s1*b0_DC(ir2,iz2,1) &
+        +s2*b0_DC(ir2,iz1,1)+s4*b0_DC(ir1,iz2,1)
+    bz=s3*b0_DC(ir1,iz1,3)+s1*b0_DC(ir2,iz2,3) &
+        +s2*b0_DC(ir2,iz1,3)+s4*b0_DC(ir1,iz2,3)
+    bmag=sqrt(br*br+bz*bz)
+    if(bmag<=tiny(1.0d0))return
+    if(rloc>1.0d-20)then
+        costh=x(ip_set,1)/rloc
+        sinth=x(ip_set,2)/rloc
+    else
+        costh=1.0d0
+        sinth=0.0d0
+    endif
+    bx=br*costh
+    by=br*sinth
+    direction_sign=merge(1.0d0,-1.0d0,bz>=0.0d0)
+    v_parallel=direction_sign*(v(ip_set,1)*bx+v(ip_set,2)*by+v(ip_set,3)*bz)/bmag
+    v_perp2=max(sum(v(ip_set,1:3)**2)-v_parallel*v_parallel,0.0d0)
+    if(v_parallel>0.0d0 .and. v_parallel*v_parallel> &
+        v_perp2*max(mirror_ratio_axis-1.0d0,0.0d0))predicted_pass=1
+end subroutine classify_mirror_prediction
 
 subroutine mover
     USE the_whole_varibles
     implicit none
-    real*8:: B_mover(1:3),E_mover(1:3) !,xv(1:3)
+    real*8:: x_old(1:3)
+    real*8:: particle_work_rf,particle_work_es,particle_work_numerical
+    real*8:: particle_t_start,particle_dt
+    real*8:: work_rf_step,work_es_step,work_numerical_step
     integer :: ip_move
 
     call find_func_cputime_1_of_2  !-------------------1/2
@@ -243,12 +363,41 @@ subroutine mover
     call find_func_cputime_1_of_2  !-------------------1/2
     expt=exp(-i*2*pi*frequency*t)
     expt2=exp(-i*2*pi*frequency2*t)
-    !$omp parallel do default(shared) private(ip_move,B_mover,E_mover) schedule(static)
+    work_rf_step=0.0d0
+    work_es_step=0.0d0
+    work_numerical_step=0.0d0
+    !$omp parallel do default(shared) private(ip_move,x_old,particle_work_rf,particle_work_es, &
+    !$omp& particle_work_numerical,particle_t_start,particle_dt) &
+    !$omp& reduction(+:work_rf_step,work_es_step,work_numerical_step) schedule(static)
     do ip_move=1,n_active
-        call interpolation_E_B(ip_move,B_mover,E_mover)
-        call push_RK4(ip_move,B_mover,E_mover)
+        x_old=x(ip_move,1:3)
+        x_previous(ip_move,1:3)=x_old
+        particle_t_start=max(t-dt,t_np(ip_move))
+        particle_dt=max(0.0d0,t-particle_t_start)
+        call push_RK4_particle(ip_move,particle_t_start,particle_dt, &
+            particle_work_rf,particle_work_es,particle_work_numerical)
+        work_rf_step=work_rf_step+particle_work_rf
+        work_es_step=work_es_step+particle_work_es
+        work_numerical_step=work_numerical_step+particle_work_numerical
+        if(particle_origin(ip_move)==1 .and. mirror_passed(ip_move)==0)then
+            if(x_old(3)<mirror_diagnostic_z .and. x(ip_move,3)>=mirror_diagnostic_z)then
+                mirror_passed(ip_move)=1
+                !$omp atomic update
+                diag_peak_pass_cum=diag_peak_pass_cum+1_8
+                if(mirror_predicted_pass(ip_move)==1)then
+                    !$omp atomic update
+                    diag_pred_pass_actual_pass=diag_pred_pass_actual_pass+1_8
+                else
+                    !$omp atomic update
+                    diag_pred_reflect_actual_pass=diag_pred_reflect_actual_pass+1_8
+                endif
+            endif
+        endif
     enddo
     !$omp end parallel do
+    particle_rf_work_tol=particle_rf_work_tol+work_rf_step
+    particle_es_work_tol=particle_es_work_tol+work_es_step
+    particle_numerical_work_tol=particle_numerical_work_tol+work_numerical_step
     call find_func_cputime_2_of_2(func_time(4))  !-----2/2
 end subroutine mover
 
@@ -280,7 +429,7 @@ subroutine find_x_to_grid !here x means (x,y,z)
     !$omp end parallel do
 end subroutine find_x_to_grid
 
-subroutine interpolation_E_B(ip_arg,B_mover,E_mover)
+subroutine interpolation_E_B(ip_arg,B_mover,E_mover,Erf_cart,Es_cart)
     USE the_whole_varibles
     implicit none
     integer, intent(in) :: ip_arg
@@ -289,7 +438,7 @@ subroutine interpolation_E_B(ip_arg,B_mover,E_mover)
     real*8::sinth,costh,erthz(1:3),xtp,ytp,rtp,th_tp
     complex*16::c1_6(1:6),Em_tp(1:3)
     complex*16::phase_factor !相位因子变量
-    real*8:: B_mover(1:3),E_mover(1:3)
+    real*8:: B_mover(1:3),E_mover(1:3),Erf_cart(1:3),Es_cart(1:3)
     Real*8::s1,s2,s3,s4
     Real*8::br,bz
     Real*8::Es_dc(1:3),Erf_cyl(1:3)
@@ -297,6 +446,8 @@ subroutine interpolation_E_B(ip_arg,B_mover,E_mover)
     !B_mover,E_mover - Bx By Bz Ex Ey Ez
     B_mover=0.0d0
     E_mover=0.0d0
+    Erf_cart=0.0d0
+    Es_cart=0.0d0
     Es_dc=0.0d0
     Erf_cyl=0.0d0
 
@@ -325,6 +476,8 @@ subroutine interpolation_E_B(ip_arg,B_mover,E_mover)
 
     Es_dc(1)=s3*Es_2D(ir1,iz1,1)+s1*Es_2D(ir2,iz2,1)+s2*Es_2D(ir2,iz1,1)+s4*Es_2D(ir1,iz2,1);
     Es_dc(3)=s3*Es_2D(ir1,iz1,2)+s1*Es_2D(ir2,iz2,2)+s2*Es_2D(ir2,iz1,2)+s4*Es_2D(ir1,iz2,2);
+    if(iswitch_electrostatic_field==0)Es_dc=0.0d0
+    if(iswitch_cancel_Es_before_peak==1 .and. x(ip_arg,3)<zBPeak+1.0d-3)Es_dc=0.0d0
     
     c1_6 = (0.0d0, 0.0d0)
 
@@ -353,7 +506,97 @@ subroutine interpolation_E_B(ip_arg,B_mover,E_mover)
     E_mover(1)=erthz(1)*costh-erthz(2)*sinth
     E_mover(2)=erthz(1)*sinth+erthz(2)*costh
     E_mover(3)=erthz(3)
+    Es_cart(1)=Es_dc(1)*costh-Es_dc(2)*sinth
+    Es_cart(2)=Es_dc(1)*sinth+Es_dc(2)*costh
+    Es_cart(3)=Es_dc(3)
+    Erf_cart(1)=Erf_cyl(1)*costh-Erf_cyl(2)*sinth
+    Erf_cart(2)=Erf_cyl(1)*sinth+Erf_cyl(2)*costh
+    Erf_cart(3)=Erf_cyl(3)
 end subroutine interpolation_E_B
+
+
+subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_cart)
+    USE the_whole_varibles
+    implicit none
+    real*8, intent(in) :: position(1:3),time_field
+    real*8, intent(out) :: B_mover(1:3),E_mover(1:3),Erf_cart(1:3),Es_cart(1:3)
+    integer :: ir1,ir2,iz1,iz2,m_loc
+    real*8 :: sinth,costh,erthz(1:3),xtp,ytp,rtp,th_tp
+    real*8 :: s1,s2,s3,s4,fr,fz,br,bz
+    real*8 :: Es_dc(1:3),Erf_cyl(1:3)
+    complex*16 :: c1_6(1:6),Em_tp(1:3),phase_factor,phase_rf1,phase_rf2
+
+    ! RK stages are evaluated away from the particle's beginning-of-step cell
+    ! and at different RF phases, so the cached particle weights cannot be used.
+    B_mover=0.0d0
+    E_mover=0.0d0
+    Erf_cart=0.0d0
+    Es_cart=0.0d0
+    Es_dc=0.0d0
+    Erf_cyl=0.0d0
+
+    xtp=position(1)
+    ytp=position(2)
+    rtp=sqrt(xtp*xtp+ytp*ytp)
+    if(rtp<r(1) .or. rtp>=r(nr) .or. position(3)<z(1) .or. position(3)>=z(nz))return
+
+    ir1=int((rtp-r(1))/dr)+1
+    iz1=int((position(3)-z(1))/dz)+1
+    ir2=ir1+1
+    iz2=iz1+1
+    if(ir1<1 .or. ir2>nr .or. iz1<1 .or. iz2>nz)return
+
+    fr=max(0.0d0,min(1.0d0,(rtp-r(ir1))/dr))
+    fz=max(0.0d0,min(1.0d0,(position(3)-z(iz1))/dz))
+    s1=fr*fz
+    s2=fr*(1.0d0-fz)
+    s3=(1.0d0-fr)*(1.0d0-fz)
+    s4=(1.0d0-fr)*fz
+
+    rtp=max(rtp,1.0d-20)
+    sinth=ytp/rtp
+    costh=xtp/rtp
+
+    br=s3*b0_DC(ir1,iz1,1)+s1*b0_DC(ir2,iz2,1)+s2*b0_DC(ir2,iz1,1)+s4*b0_DC(ir1,iz2,1)
+    bz=s3*b0_DC(ir1,iz1,3)+s1*b0_DC(ir2,iz2,3)+s2*b0_DC(ir2,iz1,3)+s4*b0_DC(ir1,iz2,3)
+    B_mover(1)=br*costh
+    B_mover(2)=br*sinth
+    B_mover(3)=bz
+
+    Es_dc(1)=s3*Es_2D(ir1,iz1,1)+s1*Es_2D(ir2,iz2,1)+s2*Es_2D(ir2,iz1,1)+s4*Es_2D(ir1,iz2,1)
+    Es_dc(3)=s3*Es_2D(ir1,iz1,2)+s1*Es_2D(ir2,iz2,2)+s2*Es_2D(ir2,iz1,2)+s4*Es_2D(ir1,iz2,2)
+    if(iswitch_electrostatic_field==0)Es_dc=0.0d0
+    if(iswitch_cancel_Es_before_peak==1 .and. position(3)<zBPeak+1.0d-3)Es_dc=0.0d0
+
+    c1_6=(0.0d0,0.0d0)
+    th_tp=atan2(ytp,xtp)
+    do m_loc=m_start,m_end
+        Em_tp=s3*e_output(m_loc,ir1,iz1,:)+s1*e_output(m_loc,ir2,iz2,:) &
+            +s2*e_output(m_loc,ir2,iz1,:)+s4*e_output(m_loc,ir1,iz2,:)
+        phase_factor=exp(cmplx(0.0d0,1.0d0)*m_loc*th_tp)
+        c1_6(1:3)=c1_6(1:3)+Em_tp*phase_factor
+    enddo
+    if(iswitch_RF2==1)then
+        c1_6(4:6)=s3*Erf6(ir1,iz1,4:6)+s1*Erf6(ir2,iz2,4:6) &
+            +s2*Erf6(ir2,iz1,4:6)+s4*Erf6(ir1,iz2,4:6)
+    endif
+
+    phase_rf1=exp(-i*2.0d0*pi*frequency*time_field)
+    phase_rf2=exp(-i*2.0d0*pi*frequency2*time_field)
+    Erf_cyl=state_power_on_off*(real(phase_rf1*c1_6(1:3))+real(phase_rf2*c1_6(4:6)))
+    if(iswitch_cancel_Erf_before_peak==1 .and. position(3)<zBPeak+1.0d-3)Erf_cyl=0.0d0
+    erthz=Es_dc+Erf_cyl
+
+    E_mover(1)=erthz(1)*costh-erthz(2)*sinth
+    E_mover(2)=erthz(1)*sinth+erthz(2)*costh
+    E_mover(3)=erthz(3)
+    Es_cart(1)=Es_dc(1)*costh-Es_dc(2)*sinth
+    Es_cart(2)=Es_dc(1)*sinth+Es_dc(2)*costh
+    Es_cart(3)=Es_dc(3)
+    Erf_cart(1)=Erf_cyl(1)*costh-Erf_cyl(2)*sinth
+    Erf_cart(2)=Erf_cyl(1)*sinth+Erf_cyl(2)*costh
+    Erf_cart(3)=Erf_cyl(3)
+end subroutine interpolation_E_B_at
 
 subroutine interpolation_play_fields(B_mover,Erf_cart,Es_cart)
     USE the_whole_varibles
@@ -466,6 +709,76 @@ subroutine push_RK4(ip_arg,B_mover,E_mover)
     v(ip_arg,1:3)=v(ip_arg,1:3)+dt/6.*(k1(4:6)+2.*k2(4:6)+2.*k3(4:6)+k4(4:6))
 end subroutine push_RK4
 
+
+subroutine evaluate_particle_rhs(position,velocity,time_field,dxdt,dvdt,Erf_stage,Es_stage)
+    USE the_whole_varibles
+    implicit none
+    real*8, intent(in) :: position(1:3),velocity(1:3),time_field
+    real*8, intent(out) :: dxdt(1:3),dvdt(1:3),Erf_stage(1:3),Es_stage(1:3)
+    real*8 :: B_stage(1:3),E_stage(1:3)
+
+    call interpolation_E_B_at(position,time_field,B_stage,E_stage,Erf_stage,Es_stage)
+    dxdt=velocity
+    dvdt(1)=q_mass_i*(E_stage(1)+velocity(2)*B_stage(3)-velocity(3)*B_stage(2))
+    dvdt(2)=q_mass_i*(E_stage(2)+velocity(3)*B_stage(1)-velocity(1)*B_stage(3))
+    dvdt(3)=q_mass_i*(E_stage(3)+velocity(1)*B_stage(2)-velocity(2)*B_stage(1))
+end subroutine evaluate_particle_rhs
+
+
+subroutine push_RK4_particle(ip_arg,time_start,dt_step,work_rf,work_es,work_numerical)
+    USE the_whole_varibles
+    implicit none
+    integer, intent(in) :: ip_arg
+    real*8, intent(in) :: time_start,dt_step
+    real*8, intent(out) :: work_rf,work_es,work_numerical
+    real*8 :: x0(1:3),v0(1:3),x_stage(1:3),v_stage(1:3)
+    real*8 :: kx(1:3,1:4),kv(1:3,1:4)
+    real*8 :: Erf_stage(1:3,1:4),Es_stage(1:3,1:4)
+    real*8 :: delta_ek
+
+    work_rf=0.0d0
+    work_es=0.0d0
+    work_numerical=0.0d0
+    if(dt_step<=0.0d0)return
+
+    x0=x(ip_arg,1:3)
+    v0=v(ip_arg,1:3)
+
+    call evaluate_particle_rhs(x0,v0,time_start,kx(:,1),kv(:,1),Erf_stage(:,1),Es_stage(:,1))
+
+    x_stage=x0+0.5d0*dt_step*kx(:,1)
+    v_stage=v0+0.5d0*dt_step*kv(:,1)
+    call evaluate_particle_rhs(x_stage,v_stage,time_start+0.5d0*dt_step, &
+        kx(:,2),kv(:,2),Erf_stage(:,2),Es_stage(:,2))
+
+    x_stage=x0+0.5d0*dt_step*kx(:,2)
+    v_stage=v0+0.5d0*dt_step*kv(:,2)
+    call evaluate_particle_rhs(x_stage,v_stage,time_start+0.5d0*dt_step, &
+        kx(:,3),kv(:,3),Erf_stage(:,3),Es_stage(:,3))
+
+    x_stage=x0+dt_step*kx(:,3)
+    v_stage=v0+dt_step*kv(:,3)
+    call evaluate_particle_rhs(x_stage,v_stage,time_start+dt_step, &
+        kx(:,4),kv(:,4),Erf_stage(:,4),Es_stage(:,4))
+
+    x(ip_arg,1:3)=x0+dt_step*(kx(:,1)+2.0d0*kx(:,2)+2.0d0*kx(:,3)+kx(:,4))/6.0d0
+    v(ip_arg,1:3)=v0+dt_step*(kv(:,1)+2.0d0*kv(:,2)+2.0d0*kv(:,3)+kv(:,4))/6.0d0
+
+    work_rf=charger_number*dt_step*( &
+        dot_product(v0,Erf_stage(:,1)) &
+        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,1),Erf_stage(:,2)) &
+        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,2),Erf_stage(:,3)) &
+        +dot_product(v0+dt_step*kv(:,3),Erf_stage(:,4)))/6.0d0
+    work_es=charger_number*dt_step*( &
+        dot_product(v0,Es_stage(:,1)) &
+        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,1),Es_stage(:,2)) &
+        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,2),Es_stage(:,3)) &
+        +dot_product(v0+dt_step*kv(:,3),Es_stage(:,4)))/6.0d0
+
+    delta_ek=mass_q_i_05*(sum(v(ip_arg,1:3)**2)-sum(v0**2))
+    work_numerical=delta_ek-work_rf-work_es
+end subroutine push_RK4_particle
+
 subroutine find_density_and_Es_2D
     USE the_whole_varibles
     implicit none
@@ -475,25 +788,6 @@ subroutine find_density_and_Es_2D
 
     te_min_set=2. !eV
     call density_Ek_2D_sub
-    !itp=2
-    do itp=1,2
-        if(itp==1)n_sm=3   !1st smooth  3
-        if(itp==2)n_sm=2   !2st smooth 2
-
-        ir1=1;ir2=nr_vac(1);iz1=1;iz2=nz;
-        call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,density_2D(ir1:ir2,iz1:iz2))
-        call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, Ek_ion_2D(ir1:ir2,iz1:iz2))
-        call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, u_pic(ir1:ir2,iz1:iz2,1))
-        call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, u_pic(ir1:ir2,iz1:iz2,2))
-
-        !ir1=1;ir2=nr_vac(2);iz1=nz_vac(1);iz2=nz;
-        !call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,density_2D(ir1:ir2,iz1:iz2))
-        !call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, Ek_ion_2D(ir1:ir2,iz1:iz2))
-        !call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, u_pic(ir1:ir2,iz1:iz2,1))
-        !call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2, u_pic(ir1:ir2,iz1:iz2,2))
-    enddo
-
-    
     if(i_switch_MHD_Te==0)then
         te_2D=te_ave
     elseif(i_switch_MHD_Te==2)then
@@ -517,7 +811,7 @@ subroutine find_density_and_Es_2D
 
 
     i0=1;i1=1;i2=nz; !r=0
-    call find_Es_bdry(i0,i1,i2,1)
+    Es_2D(1,1:nz,1)=0.0d0 ! cylindrical-axis symmetry: d(n)/dr = 0 at r=0
 
     i0=nr_vac(1);i1=1;i2=nz_vac(1); !r=r_vac(1)
     call find_Es_bdry(i0,i1,i2,2)
@@ -533,6 +827,16 @@ subroutine find_density_and_Es_2D
     call find_Es_bdry(i0,i1,i2,4)
     !i0=nz;i1=1;i2=nr_vac(2); !z=nz
     !call find_Es_bdry(i0,i1,i2,4)
+
+    max_abs_Er_near_axis=0.0d0
+    if(nr_vac(1)>=2)max_abs_Er_near_axis=maxval(abs(Es_2D(2,1:nz,1)))
+    if(nr_vac(1)>=3)then
+        max_abs_Er_plasma=maxval(abs(Es_2D(2:nr_vac(1)-1,1:nz,1)))
+        max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),2:nz-1,2)))
+    else
+        max_abs_Er_plasma=maxval(abs(Es_2D(1:nr_vac(1),1:nz,1)))
+        max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),1:nz,2)))
+    endif
 end subroutine find_density_and_Es_2D
 
 subroutine find_Es_center(ir1,ir2,iz1,iz2,iEs)
@@ -582,15 +886,27 @@ end subroutine find_Es_bdry
 subroutine density_Ek_2D_sub
     USE the_whole_varibles
     implicit none
-    real*8::sinth,costh,rtp,ur_tp
+    real*8::sinth,costh,rtp,ur_tp,cell_volume,cell_area,z_width,density_floor,filter_scale
     real*8::s1,s2,s3,s4,vtp2
-    integer::ir2,ir1,iz2,iz1,ip_dep
+    integer::ir2,ir1,iz2,iz1,ip_dep,n_sm,itp_s
     real*8, allocatable :: density_loc(:,:), Ek_ion_loc(:,:), Ek_ion_r_loc(:,:), u_pic_loc(:,:,:)
 
-    density_2D=0.2 !set a small value to avoid zero or very small density
+    density_2D=0.0d0
     Ek_ion_2D=0.
     Ek_ion_2D_r=0.
     u_pic=0.
+    density_expected_particle_count=0_8
+    do ip_dep=1,n_active
+        ! At this point the old cohort is at t-dt.  Particles born later in the
+        ! current step do not yet exist on this field time level and must not be
+        ! deposited as a delta-like sheet at z_inject_plane.
+        if(particle_origin(ip_dep)==1 .and. t_np(ip_dep)>t-dt)cycle
+        ir1=ir1_iz1_grid(ip_dep,1)
+        iz1=ir1_iz1_grid(ip_dep,2)
+        if(ir1>=1 .and. ir1<nr .and. iz1>=1 .and. iz1<nz)then
+            density_expected_particle_count=density_expected_particle_count+1_8
+        endif
+    enddo
 
     !s1-s4, squre of bottom left, bottom right, upper right, upper left
     ! ^
@@ -610,6 +926,7 @@ subroutine density_Ek_2D_sub
 
     !$omp do schedule(static)
     do ip_dep=1,n_active
+        if(particle_origin(ip_dep)==1 .and. t_np(ip_dep)>t-dt)cycle
         ir1=ir1_iz1_grid(ip_dep,1)
         iz1=ir1_iz1_grid(ip_dep,2)
         ir2=ir1+1
@@ -664,17 +981,175 @@ subroutine density_Ek_2D_sub
 
     deallocate(density_loc, Ek_ion_loc, Ek_ion_r_loc, u_pic_loc)
     !$omp end parallel
-    !Ek_ion_2D must be divided by the density without column coordinate coefficients (2pi*rdr)
-    Ek_ion_2D=Ek_ion_2D/density_2D; 
-    Ek_ion_2D_r=Ek_ion_2D_r/density_2D;
-
-    !Note that densities in column coordinates need to be divided by the (2pi*rdr)
-    do ir=2,nr!nrp
-        density_2D(ir,:)=density_2D(ir,:)/(pi*(r2(ir)**2-r2(ir-1)**2)*dz)
+    ! Convert conservative particle moments to densities before smoothing.  The
+    ! previous implementation normalised energy first and then box-smoothed it,
+    ! which gave sparse/empty cells equal statistical weight and produced
+    ! artificial temperature and drift ripples.
+    do ir=1,nr
+        if(ir==1)then
+            cell_area=pi*(0.5d0*dr)**2
+        elseif(ir==nrp)then
+            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
+        else
+            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
+        endif
+        do iz=1,nz
+            z_width=dz
+            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            cell_volume=cell_area*z_width
+            density_2D(ir,iz)=density_2D(ir,iz)/cell_volume
+            Ek_ion_2D(ir,iz)=Ek_ion_2D(ir,iz)/cell_volume
+            Ek_ion_2D_r(ir,iz)=Ek_ion_2D_r(ir,iz)/cell_volume
+            u_pic(ir,iz,1)=u_pic(ir,iz,1)/cell_volume
+            u_pic(ir,iz,2)=u_pic(ir,iz,2)/cell_volume
+        enddo
     enddo
-    ir=1;
-    density_2D(ir,:)=density_2D(ir+1,:)
+
+    density_raw_particle_integral=0.0d0
+    do ir=1,nr_vac(1)
+        if(ir==1)then
+            cell_area=pi*(0.5d0*dr)**2
+        elseif(ir==nrp)then
+            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
+        else
+            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
+        endif
+        do iz=1,nz
+            z_width=dz
+            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            density_raw_particle_integral=density_raw_particle_integral+density_2D(ir,iz)*cell_area*z_width
+        enddo
+    enddo
+
+    ir1=1;ir2=nr_vac(1);iz1=1;iz2=nz
+    do itp_s=1,2
+        if(itp_s==1)n_sm=3
+        if(itp_s==2)n_sm=2
+        call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,density_2D(ir1:ir2,iz1:iz2))
+        call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,Ek_ion_2D(ir1:ir2,iz1:iz2))
+        call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,Ek_ion_2D_r(ir1:ir2,iz1:iz2))
+        call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,u_pic(ir1:ir2,iz1:iz2,1))
+        call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,u_pic(ir1:ir2,iz1:iz2,2))
+    enddo
+
+    density_particle_integral=0.0d0
+    do ir=1,nr_vac(1)
+        if(ir==1)then
+            cell_area=pi*(0.5d0*dr)**2
+        elseif(ir==nrp)then
+            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
+        else
+            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
+        endif
+        do iz=1,nz
+            z_width=dz
+            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            cell_volume=cell_area*z_width
+            density_particle_integral=density_particle_integral+density_2D(ir,iz)*cell_volume
+        enddo
+    enddo
+    if(density_expected_particle_count>0_8)then
+        density_particle_relative_error=(density_particle_integral &
+            -real(density_expected_particle_count,8))/real(density_expected_particle_count,8)
+    else
+        density_particle_relative_error=0.0d0
+    endif
+    ! The node-wise box filter is useful for PIC noise but cylindrical control
+    ! volumes are unequal, so it does not preserve integral inventory by itself.
+    ! Apply one common renormalisation to density and all conservative moments;
+    ! local moment ratios are unchanged and sum(n*V) returns to its raw value.
+    if(density_particle_integral>tiny(1.0d0))then
+        filter_scale=density_raw_particle_integral/density_particle_integral
+        density_2D=density_2D*filter_scale
+        Ek_ion_2D=Ek_ion_2D*filter_scale
+        Ek_ion_2D_r=Ek_ion_2D_r*filter_scale
+        u_pic=u_pic*filter_scale
+    endif
+
+    density_floor=density_floor_fraction*maxval(density_2D(1:nr_vac(1),1:nz))
+    density_floor_added_integral=0.0d0
+    do ir=1,nr_vac(1)
+        if(ir==1)then
+            cell_area=pi*(0.5d0*dr)**2
+        elseif(ir==nrp)then
+            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
+        else
+            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
+        endif
+        do iz=1,nz
+            z_width=dz
+            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            density_floor_added_integral=density_floor_added_integral &
+                +max(density_floor-density_2D(ir,iz),0.0d0)*cell_area*z_width
+        enddo
+    enddo
+    density_2D=max(density_2D,max(density_floor,1.0d-30))
+    Ek_ion_2D=Ek_ion_2D/max(density_2D,1.0d-30)
+    Ek_ion_2D_r=Ek_ion_2D_r/max(density_2D,1.0d-30)
+    u_pic(:,:,1)=u_pic(:,:,1)/max(density_2D,1.0d-30)
+    u_pic(:,:,2)=u_pic(:,:,2)/max(density_2D,1.0d-30)
 end subroutine density_Ek_2D_sub
+
+subroutine smooth_2d_cylindrical(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in)
+    USE the_whole_varibles
+    implicit none
+    integer, intent(in) :: n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end
+    real*8, intent(inout) :: data_in(nr_sta:nr_end,nz_sta:nz_end)
+    integer :: ir_sm,iz_sm,k1,k2,k3,k4,ir_reg1,ir_reg2,iz_reg1,iz_reg2
+    real*8 :: cell_area,z_width,weight_sum
+    real*8 :: data_out(nr_sta:nr_end,nz_sta:nz_end)
+    real*8 :: volume_weight(nr_sta:nr_end,nz_sta:nz_end)
+
+    do ir_sm=nr_sta,nr_end
+        if(ir_sm==1)then
+            cell_area=pi*(0.5d0*dr)**2
+        elseif(ir_sm==nrp)then
+            cell_area=pi*(r(ir_sm)**2-(r(ir_sm)-0.5d0*dr)**2)
+        else
+            cell_area=pi*(r2(ir_sm)**2-r2(ir_sm-1)**2)
+        endif
+        do iz_sm=nz_sta,nz_end
+            z_width=dz
+            if(iz_sm==1 .or. iz_sm==nz)z_width=0.5d0*dz
+            volume_weight(ir_sm,iz_sm)=cell_area*z_width
+        enddo
+    enddo
+
+    ir_reg1=n_smr+nr_sta-1
+    ir_reg2=nr_end-n_smr
+    iz_reg1=n_smz+nz_sta-1
+    iz_reg2=nz_end-n_smz
+    !$omp parallel do default(shared) private(ir_sm,iz_sm,k1,k2,k3,k4,weight_sum) collapse(2) schedule(static)
+    do ir_sm=nr_sta,nr_end
+        do iz_sm=nz_sta,nz_end
+            if(ir_sm<=ir_reg1)then
+                k1=nr_sta
+                k2=ir_sm+(ir_sm-k1)
+            elseif(ir_sm>=ir_reg2)then
+                k2=nr_end
+                k1=ir_sm-(nr_end-ir_sm)
+            else
+                k1=ir_sm-n_smr
+                k2=ir_sm+n_smr
+            endif
+            if(iz_sm<=iz_reg1)then
+                k3=nz_sta
+                k4=iz_sm+(iz_sm-k3)
+            elseif(iz_sm>=iz_reg2)then
+                k4=nz_end
+                k3=iz_sm-(nz_end-iz_sm)
+            else
+                k3=iz_sm-n_smz
+                k4=iz_sm+n_smz
+            endif
+            weight_sum=sum(volume_weight(k1:k2,k3:k4))
+            data_out(ir_sm,iz_sm)=sum(data_in(k1:k2,k3:k4)*volume_weight(k1:k2,k3:k4)) &
+                /max(weight_sum,tiny(1.0d0))
+        enddo
+    enddo
+    !$omp end parallel do
+    data_in=data_out
+end subroutine smooth_2d_cylindrical
 
 !subroutine smooth_1d(n_sm,n_data,data_in)
     !implicit none
@@ -748,7 +1223,8 @@ subroutine escape_and_inject
     implicit none
     integer::ip2,iloss
     real*8::zb0,rb1,zb1,zb2,rtp,ztp,v2_lim,vtp2!rb3,zb3,rb4,zb4,
-    logical :: lost
+    real*8::lambda_hit,x_hit,y_hit,r_hit,baffle_half
+    logical :: lost,baffle_hit
     call find_func_cputime_1_of_2  !-------------------1/2
 
     v2_lim=(0.1*c)**2 !when ion velocity >0.1c (light velocity), make it escape.
@@ -760,23 +1236,45 @@ subroutine escape_and_inject
         vtp2=v(ip,1)**2+v(ip,2)**2+v(ip,3)**2
         ztp=x(ip,3)
         lost=.false.
+        baffle_hit=.false.
+
+        if(iswitch_particle_baffle==1)then
+            baffle_half=0.5d0*dzBaffle
+            if(abs(ztp-zBaffle)<=baffle_half .and. rtp>=rBaffle)baffle_hit=.true.
+            if((x_previous(ip,3)-zBaffle)*(ztp-zBaffle)<=0.0d0 .and. &
+                abs(ztp-x_previous(ip,3))>1.0d-30)then
+                lambda_hit=(zBaffle-x_previous(ip,3))/(ztp-x_previous(ip,3))
+                lambda_hit=max(0.0d0,min(1.0d0,lambda_hit))
+                x_hit=x_previous(ip,1)+lambda_hit*(x(ip,1)-x_previous(ip,1))
+                y_hit=x_previous(ip,2)+lambda_hit*(x(ip,2)-x_previous(ip,2))
+                r_hit=sqrt(x_hit*x_hit+y_hit*y_hit)
+                if(r_hit>=rBaffle)baffle_hit=.true.
+            endif
+        endif
         
         if(mass_q_i_05*vtp2>life_and_ek(ip,2)) life_and_ek(ip,2)=mass_q_i_05*vtp2
         
-        if     (  ztp<=zs )then
-            call register_particle_loss(1)
+        if(particle_origin(ip)==1 .and. z_inject_plane>zs+0.5d0*dz .and. &
+            ztp<z_inject_plane)then
+            call register_particle_loss(1,0)
+            lost=.true.
+        elseif (  ztp<=zs )then
+            call register_particle_loss(1,0)
             lost=.true.
         elseif (  ztp>=zd )then
-            call register_particle_loss(2)
+            call register_particle_loss(2,0)
             lost=.true.
-        elseif (  rtp>=rp .and. (ztp>zs .or. ztp<zd) )then
-            call register_particle_loss(3)
+        elseif (baffle_hit)then
+            call register_particle_loss(3,1)
+            lost=.true.
+        elseif (  rtp>=rp )then
+            call register_particle_loss(3,0)
             lost=.true.
         endif        
         if(.not. lost)then
             if(  isnan(x(ip,1)) .or. isnan(x(ip,2)) .or. isnan(x(ip,3)) .or.  vtp2>v2_lim .or. &
                 & isnan(v(ip,1)) .or. isnan(v(ip,2)) .or. isnan(v(ip,3))  )then
-                call register_particle_loss(4)
+                call register_particle_loss(4,0)
                 lost=.true.
             endif
         endif
@@ -787,6 +1285,12 @@ subroutine escape_and_inject
             ip=ip+1
         endif
     enddo
+    ! Error-diffusion injection keeps the long-time source flux within one
+    ! macro-particle of the requested non-integer deltaN_real.  Fixed NINT
+    ! nearly doubled cases whose target was just above 0.5 particle/step.
+    injection_particle_carry=injection_particle_carry+deltaN_real
+    deltaN=int(injection_particle_carry)
+    injection_particle_carry=injection_particle_carry-real(deltaN,8)
     call ensure_particle_capacity(n_active+deltaN)
     do ip=n_active+1,n_active+deltaN
         call injection_inlet_sub(ip)
@@ -813,15 +1317,19 @@ subroutine remove_particle(ip_remove)
         x_to_grid(ip_remove,1:2)=x_to_grid(n_active,1:2)
         ir1_iz1_grid(ip_remove,1:2)=ir1_iz1_grid(n_active,1:2)
         particle_id(ip_remove)=particle_id(n_active)
+        particle_origin(ip_remove)=particle_origin(n_active)
+        mirror_passed(ip_remove)=mirror_passed(n_active)
+        mirror_predicted_pass(ip_remove)=mirror_predicted_pass(n_active)
         vz_inject(ip_remove)=vz_inject(n_active)
+        x_previous(ip_remove,1:3)=x_previous(n_active,1:3)
     endif
     n_active=n_active-1
 end subroutine remove_particle
 
-subroutine register_particle_loss(iloss)
+subroutine register_particle_loss(iloss,loss_detail)
     USE the_whole_varibles
     implicit none
-    integer::iloss
+    integer::iloss,loss_detail
     real*8::rtp,delat_t
     !when the ion escapes and then inject a new particle
     !replace the information of old particle (ip) with new born particle  
@@ -846,7 +1354,35 @@ subroutine register_particle_loss(iloss)
     Ek_loss_tol(iloss)=Ek_loss_tol(iloss)+mass_q_i_05*sum(v(ip,1:3)**2)
     num_loss(iloss)=num_loss(iloss)+1
     N_lost_particles=N_lost_particles+1
-    if(iloss==2)then
+    if(particle_origin(ip)==1)then
+        select case(iloss)
+        case(1)
+            if(mirror_passed(ip)==0)diag_source_return_cum=diag_source_return_cum+1_8
+        case(2)
+            diag_downstream_exit_cum=diag_downstream_exit_cum+1_8
+        case(3)
+            if(loss_detail==1)then
+                diag_baffle_loss_cum=diag_baffle_loss_cum+1_8
+            elseif(x(ip,3)<mirror_diagnostic_z)then
+                diag_wall_upstream_cum=diag_wall_upstream_cum+1_8
+            else
+                diag_wall_downstream_cum=diag_wall_downstream_cum+1_8
+            endif
+        case(4)
+            diag_numeric_loss_cum=diag_numeric_loss_cum+1_8
+        end select
+        if(mirror_passed(ip)==0 .and. &
+            (iloss==1 .or. (iloss==3 .and. loss_detail==0 .and. x(ip,3)<mirror_diagnostic_z)))then
+            if(mirror_predicted_pass(ip)==1)then
+                diag_pred_pass_actual_reflect=diag_pred_pass_actual_reflect+1_8
+            else
+                diag_pred_reflect_actual_reflect=diag_pred_reflect_actual_reflect+1_8
+            endif
+        endif
+    endif
+    ! The initial fill has no corresponding inlet mass-flow record.  Including
+    ! its early flush in thrust/ISP creates a large startup-only false thrust.
+    if(iloss==2 .and. particle_origin(ip)==1)then
         perf_exit_momentum_z=perf_exit_momentum_z+v(ip,3)
         perf_source_gain_z=perf_source_gain_z+(v(ip,3)-vz_inject(ip))
         perf_exit_count=perf_exit_count+1.0d0
@@ -867,7 +1403,7 @@ subroutine update_performance_period
     ! Ts：下游出口离子相对其注入时的 z 动量增益(ICRH 段对穿出束的净加速)
     thrust_source=perf_source_gain_z*n_macro*mi/perf_dt
 
-    mdot_in=deltaN*n_macro*mi/dt
+    mdot_in=perf_inject_count*n_macro*mi/perf_dt
     mdot_out=perf_exit_count*n_macro*mi/perf_dt
 
     if(mdot_in>0.0d0)then
@@ -895,11 +1431,11 @@ end subroutine update_performance_period
 subroutine play_trajectory
     USE the_whole_varibles
     implicit none
-    integer*4 :: n_inject_steps,max_steps,i_step,ip_new_start,ip_new_end
+    integer*4 :: n_inject_steps,max_steps,i_step,ip_new_start,ip_new_end,n_inject_step
     integer*4 :: n_lost_step,n_lost_total,n_injected_total
     integer*4 :: ierror_play
     real*8 :: t_save,t_play0,t_play_max,rtp,costh,sinth,vr,vph,br,bz,bb,vl,vpr
-    real*8 :: state_power_save
+    real*8 :: state_power_save,replay_injection_carry
     real*8 :: B_play(1:3),Erf_play(1:3),Es_play(1:3),E_total(1:3)
     real*8 :: v_cross_b(1:3),force_lorentz(1:3),force_total(1:3)
     real*8 :: dW_Erf,dW_Es
@@ -910,7 +1446,7 @@ subroutine play_trajectory
     n_inject_steps=max(1,nint(trf/dt))
     t_play_max=1.2d0*(zd-zs)/max(abs(vz0),1.0d-30)
     max_steps=max(n_inject_steps,ceiling(t_play_max/dt))
-    call ensure_particle_capacity(max(deltaN*n_inject_steps,1))
+    call ensure_particle_capacity(max(ceiling(deltaN_real)*n_inject_steps,1))
 
     call make_replay_path(replayTrajectoryDir,'1play_trajectory.dat',fullpath)
     open(unit=46,file=fullpath,status='replace',iostat=ierror_play)
@@ -926,6 +1462,7 @@ subroutine play_trajectory
     np_e=0
     n_lost_total=0
     n_injected_total=0
+    replay_injection_carry=0.0d0
     particle_id_counter=0   ! 重播粒子 id 从 1 重新计数
 
     do i_step=1,max_steps
@@ -935,15 +1472,18 @@ subroutine play_trajectory
         n_lost_total=n_lost_total+n_lost_step
 
         if(i_step<=n_inject_steps)then
-            call ensure_particle_capacity(n_active+deltaN)
+            replay_injection_carry=replay_injection_carry+deltaN_real
+            n_inject_step=int(replay_injection_carry)
+            replay_injection_carry=replay_injection_carry-real(n_inject_step,8)
+            call ensure_particle_capacity(n_active+n_inject_step)
             ip_new_start=n_active+1
-            ip_new_end=n_active+deltaN
+            ip_new_end=n_active+n_inject_step
             do ip=ip_new_start,ip_new_end
                 call injection_inlet_sub(ip)
             enddo
             n_active=ip_new_end
             np_e=n_active
-            n_injected_total=n_injected_total+deltaN
+            n_injected_total=n_injected_total+n_inject_step
         endif
 
         if(i_step>n_inject_steps .and. n_injected_total>0)then
@@ -1110,8 +1650,8 @@ subroutine ensure_particle_capacity(required_capacity)
     USE the_whole_varibles
     implicit none
     integer*4 :: required_capacity, new_capacity
-    integer, allocatable :: np_tmp(:), ir_tmp(:,:), id_tmp(:)
-    real*8, allocatable :: x_tmp(:,:), v_tmp(:,:), v_e_tmp(:,:), t_tmp(:), xg_tmp(:,:), life_tmp(:,:), vzin_tmp(:)
+    integer, allocatable :: np_tmp(:), ir_tmp(:,:), id_tmp(:), origin_tmp(:), passed_tmp(:), predicted_tmp(:)
+    real*8, allocatable :: x_tmp(:,:), xprev_tmp(:,:), v_tmp(:,:), v_e_tmp(:,:), t_tmp(:), xg_tmp(:,:), life_tmp(:,:), vzin_tmp(:)
 
     if(required_capacity<=n_capacity)return
 
@@ -1119,8 +1659,10 @@ subroutine ensure_particle_capacity(required_capacity)
 
     allocate(np_tmp(1:new_capacity))
     allocate(id_tmp(1:new_capacity))
+    allocate(origin_tmp(1:new_capacity),passed_tmp(1:new_capacity),predicted_tmp(1:new_capacity))
     allocate(ir_tmp(1:new_capacity,1:2))
     allocate(x_tmp(1:new_capacity,1:3))
+    allocate(xprev_tmp(1:new_capacity,1:3))
     allocate(v_tmp(1:new_capacity,1:3))
     allocate(v_e_tmp(1:new_capacity,1:3))
     allocate(t_tmp(1:new_capacity))
@@ -1130,8 +1672,12 @@ subroutine ensure_particle_capacity(required_capacity)
 
     np_tmp=0
     id_tmp=0
+    origin_tmp=0
+    passed_tmp=0
+    predicted_tmp=0
     ir_tmp=0
     x_tmp=0.0d0
+    xprev_tmp=0.0d0
     v_tmp=0.0d0
     v_e_tmp=0.0d0
     t_tmp=0.0d0
@@ -1141,21 +1687,28 @@ subroutine ensure_particle_capacity(required_capacity)
 
     np_tmp(1:n_active)=np(1:n_active)
     id_tmp(1:n_active)=particle_id(1:n_active)
+    origin_tmp(1:n_active)=particle_origin(1:n_active)
+    passed_tmp(1:n_active)=mirror_passed(1:n_active)
+    predicted_tmp(1:n_active)=mirror_predicted_pass(1:n_active)
     vzin_tmp(1:n_active)=vz_inject(1:n_active)
     ir_tmp(1:n_active,1:2)=ir1_iz1_grid(1:n_active,1:2)
     x_tmp(1:n_active,1:3)=x(1:n_active,1:3)
+    xprev_tmp(1:n_active,1:3)=x_previous(1:n_active,1:3)
     v_tmp(1:n_active,1:3)=v(1:n_active,1:3)
     v_e_tmp(1:n_active,1:3)=v_e(1:n_active,1:3)
     t_tmp(1:n_active)=t_np(1:n_active)
     xg_tmp(1:n_active,1:2)=x_to_grid(1:n_active,1:2)
     life_tmp(1:n_active,1:2)=life_and_ek(1:n_active,1:2)
 
-    deallocate(np,particle_id,vz_inject,ir1_iz1_grid,x,v,v_e,t_np,x_to_grid,life_and_ek)
+    deallocate(np,particle_id,particle_origin,mirror_passed,mirror_predicted_pass,vz_inject, &
+        ir1_iz1_grid,x,x_previous,v,v_e,t_np,x_to_grid,life_and_ek)
     allocate(np(1:new_capacity))
     allocate(particle_id(1:new_capacity))
+    allocate(particle_origin(1:new_capacity),mirror_passed(1:new_capacity),mirror_predicted_pass(1:new_capacity))
     allocate(vz_inject(1:new_capacity))
     allocate(ir1_iz1_grid(1:new_capacity,1:2))
     allocate(x(1:new_capacity,1:3))
+    allocate(x_previous(1:new_capacity,1:3))
     allocate(v(1:new_capacity,1:3))
     allocate(v_e(1:new_capacity,1:3))
     allocate(t_np(1:new_capacity))
@@ -1164,9 +1717,13 @@ subroutine ensure_particle_capacity(required_capacity)
 
     np=np_tmp
     particle_id=id_tmp
+    particle_origin=origin_tmp
+    mirror_passed=passed_tmp
+    mirror_predicted_pass=predicted_tmp
     vz_inject=vzin_tmp
     ir1_iz1_grid=ir_tmp
     x=x_tmp
+    x_previous=xprev_tmp
     v=v_tmp
     v_e=v_e_tmp
     t_np=t_tmp
@@ -1175,18 +1732,47 @@ subroutine ensure_particle_capacity(required_capacity)
     n_capacity=new_capacity
 end subroutine ensure_particle_capacity
 
+subroutine mcc_main_accounted
+    use the_whole_varibles
+    implicit none
+    integer*4 :: ip_mcc
+    real*8 :: ek_before,ek_after
+
+    ek_before=0.0d0
+    !$omp parallel do default(shared) private(ip_mcc) reduction(+:ek_before) schedule(static)
+    do ip_mcc=1,n_active
+        ek_before=ek_before+mass_q_i_05*sum(v(ip_mcc,1:3)**2)
+    enddo
+    !$omp end parallel do
+
+    call mcc_main
+
+    ek_after=0.0d0
+    !$omp parallel do default(shared) private(ip_mcc) reduction(+:ek_after) schedule(static)
+    do ip_mcc=1,n_active
+        ek_after=ek_after+mass_q_i_05*sum(v(ip_mcc,1:3)**2)
+    enddo
+    !$omp end parallel do
+    ! This is the ion-side energy exchanged by the MCC operator (including its
+    ! finite-sample residual).  Keeping it separate prevents real i-e exchange
+    ! from being mislabeled as RK4 numerical heating.
+    particle_collision_work_tol=particle_collision_work_tol+ek_after-ek_before
+end subroutine mcc_main_accounted
+
 subroutine find_power
     use the_whole_varibles
     implicit none
     real*8 :: Ek_i_total, Ek_e_total
     real*8 :: Ek_loss_interval_joules, Ek_inject_interval_joules, energy_gain_interval
+    real*8 :: power_window
     integer :: ip_power
 
-    if(mod(t,10.*trf)<dt)then
+    power_window=real(power_window_periods,8)*trf
+    if(mod(t,power_window)<dt)then
         Ek_loss_interval_joules = sum(Ek_loss_tol(1:4)) * n_macro * qe_abs
         Ek_inject_interval_joules = Ek_inject_tol * n_macro * qe_abs
 
-        power_loss_ave(1:4)=n_macro*qe_abs*Ek_loss_tol(1:4)/(10.*trf)
+        power_loss_ave(1:4)=n_macro*qe_abs*Ek_loss_tol(1:4)/power_window
         Ek_loss_ave(1:4)=Ek_loss_tol(1:4)/num_loss(1:4)
         rec_t(30:33)=num_loss(1:4)
         Ek_loss_cumulative = Ek_loss_cumulative + sum(Ek_loss_tol(1:4))
@@ -1198,22 +1784,35 @@ subroutine find_power
         enddo
         !$omp end parallel do
         Ek_e_total = mass_q_e_05 * sum(v_e(1:n_active,1:3)**2)
-        Ek_total_current_joules = (Ek_i_total + Ek_e_total) * n_macro * qe_abs
+        Ek_total_current_joules = Ek_i_total * n_macro * qe_abs
 
         energy_gain_interval = (Ek_total_current_joules - Ek_total_last_joules) &
                              + Ek_loss_interval_joules - Ek_inject_interval_joules
         
-        if (10.*trf > 1.0e-12) then
-            absorbed_power = energy_gain_interval / (10.*trf)
+        if (power_window > 1.0e-12) then
+            absorbed_power = energy_gain_interval / power_window
+            particle_rf_power=particle_rf_work_tol*n_macro*qe_abs/power_window
+            particle_es_power=particle_es_work_tol*n_macro*qe_abs/power_window
+            particle_numerical_power=particle_numerical_work_tol*n_macro*qe_abs/power_window
+            particle_collision_power=particle_collision_work_tol*n_macro*qe_abs/power_window
         else
             absorbed_power = 0.0
+            particle_rf_power=0.0d0
+            particle_es_power=0.0d0
+            particle_numerical_power=0.0d0
+            particle_collision_power=0.0d0
         endif
+        particle_power_sample_t=t
 
         Ek_total_last_joules = Ek_total_current_joules
 
         num_loss=1e-2
         Ek_loss_tol=0.
         Ek_inject_tol=0.0d0
+        particle_rf_work_tol=0.0d0
+        particle_es_work_tol=0.0d0
+        particle_numerical_work_tol=0.0d0
+        particle_collision_work_tol=0.0d0
         
         call find_irf_now
         call record_loading_history(1)
@@ -1415,8 +2014,11 @@ subroutine findStatistic
         call calcRaw
         if(valid_particle)call depoStatistic
     end do
-    call restStatistic
     call smooStatistic
+    ! Smooth conservative particle moments and their weights first.  Smoothing
+    ! already-normalised velocities gives empty cells the same weight as dense
+    ! cells and biases both drift and temperature toward zero.
+    call restStatistic
 
     nu_depo=nu_depo+nu_now
     u2_depo=u2_depo+u2_now

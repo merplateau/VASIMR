@@ -53,10 +53,10 @@ subroutine grid_ini
     !drm=dr;dzm=dz;
     ds=dr*dz;
     do i_vac=1,n_vac
-        nr_vac(i_vac)=nint(real(nr)*real((r_vac(i_vac)-rs)/rl));
-        nz_vac(i_vac)=nint(real(nz)*real((z_vac(i_vac)-zs)/zl));
-        nr_met(i_vac)=nint(real(nr)*real((r_met(i_vac)-rs)/rl));
-        nz_met(i_vac)=nint(real(nz)*real((z_vac(i_vac)-zs)/zl));
+        nr_vac(i_vac)=1+nint(real(nr-1)*real((r_vac(i_vac)-rs)/rl));
+        nz_vac(i_vac)=1+nint(real(nz-1)*real((z_vac(i_vac)-zs)/zl));
+        nr_met(i_vac)=1+nint(real(nr-1)*real((r_met(i_vac)-rs)/rl));
+        nz_met(i_vac)=1+nint(real(nz-1)*real((z_vac(i_vac)-zs)/zl));
     enddo
 
     !!r1,r2,z1,z2
@@ -222,6 +222,7 @@ subroutine grid_ini
     s_drz=dr*dz
 
     Erf6=0.
+    e_output=0.0D0
     ni=0.;e_int=0.;Q_ie=0;
     e_AC=0.0D0; b_AC=0.0D0; jp_AC=0.0D0;
     ptotm=0.0D0;power_depo_rthz=0.

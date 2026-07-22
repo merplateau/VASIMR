@@ -34,10 +34,17 @@ subroutine initialize
         & export_real_B0, &
         & iswitch_baffle, &
         & iswitch_cancel_Erf_before_peak, &
+        & iswitch_electrostatic_field, &
+        & iswitch_cancel_Es_before_peak, &
+        & iswitch_rf_solver, &
+        & iswitch_online_diagnostics, &
+        & diagnostic_interval_periods, &
+        & power_window_periods, &
         & max_density_set, &
         & vz0, &
         & vl_in_FDFD, &
         & alpha_v, &
+        & density_floor_fraction, &
         & n_pic, &
         & z_inject_cener, &
         & z_resonance, &
@@ -62,7 +69,8 @@ subroutine initialize
         & CrCzType, &
         & Cr_guess, &
         & Cz_guess, &
-        & width_ne_r
+        & width_ne_r, &
+        & z_inject_plane
     
     namelist /dev/ &
         & dev_Only4CalMag, &
@@ -79,7 +87,8 @@ subroutine initialize
         & iswitch_zBaffle, &
         & zBaffle, &
         & dzBaffle, &
-        & rBaffle
+        & rBaffle, &
+        & iswitch_particle_baffle
     
 
     call start_ftime
@@ -90,6 +99,15 @@ subroutine initialize
     iswitch_frozen_field=0
     iswitch_baffle=0
     iswitch_cancel_Erf_before_peak=0
+    iswitch_electrostatic_field=1
+    iswitch_cancel_Es_before_peak=0
+    iswitch_rf_solver=1
+    iswitch_online_diagnostics=1
+    diagnostic_interval_periods=10
+    power_window_periods=10
+    ! Keep old EM-baffle cases transport-compatible.  A particle-absorbing
+    ! aperture is a separate physical model and must be enabled explicitly.
+    iswitch_particle_baffle=0
     iswitch_zBaffle=0
     zBaffle=-0.08d0
     dzBaffle=0.01d0
@@ -104,8 +122,12 @@ subroutine initialize
     iswitch_v_closure_type=1
     iswitch_T_closure_type=0
     alpha_v=1.0d0
+    density_floor_fraction=1.0d-4
+    Ti_inj_perp=0.1d0
+    Ti_inj_para=1.0d0
     TminLim=3.0d0
     width_ne_r=0.005d0
+    z_inject_plane=huge(1.0d0)
     export_real_B0=0
     iswitch_play_trajectory=0
 
@@ -124,6 +146,40 @@ subroutine initialize
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=configBaffle, iostat=nml_status)
     close(nmlid)
+
+    if(diagnostic_interval_periods<1)then
+        write(*,*) 'FATAL ERROR: diagnostic_interval_periods must be at least 1.'
+        error stop 22
+    endif
+    if(power_window_periods<1)then
+        write(*,*) 'FATAL ERROR: power_window_periods must be at least 1.'
+        error stop 27
+    endif
+    if(iswitch_electrostatic_field<0 .or. iswitch_electrostatic_field>1)then
+        write(*,*) 'FATAL ERROR: iswitch_electrostatic_field must be 0 or 1.'
+        error stop 23
+    endif
+    if(iswitch_rf_solver<0 .or. iswitch_rf_solver>1)then
+        write(*,*) 'FATAL ERROR: iswitch_rf_solver must be 0 or 1.'
+        error stop 24
+    endif
+    if(density_floor_fraction<0.0d0 .or. density_floor_fraction>=1.0d0)then
+        write(*,*) 'FATAL ERROR: density_floor_fraction must satisfy 0 <= value < 1.'
+        error stop 25
+    endif
+    if(iswitch_particle_baffle<0 .or. iswitch_particle_baffle>1)then
+        write(*,*) 'FATAL ERROR: iswitch_particle_baffle must be 0 or 1.'
+        error stop 26
+    endif
+    if(Ti_inj_perp<0.0d0 .or. Ti_inj_para<0.0d0)then
+        write(*,*) 'FATAL ERROR: injection temperatures must be non-negative.'
+        error stop 28
+    endif
+    if(iswitch_rf_solver==1 .and. CrCzType==2 .and. n0_set>0.0d0 .and. &
+        abs(max_density_set/n0_set-1.0d0)>1.0d-6)then
+        write(*,*) 'WARNING: max_density_set differs from n0_set in profile-integrated mode.'
+        write(*,*) 'The first analytic FDFD density and later PIC refresh will use different scales.'
+    endif
 
     if(len_trim(replayFieldDir)==0)replayFieldDir=outputDir
     if(len_trim(replayTrajectoryDir)==0)replayTrajectoryDir=outputDir
@@ -242,6 +298,7 @@ subroutine initialize
 
     call fdfd_ini
     call grid_ini
+    if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
     call antenna
     
     r_inject_cener=0.0;    !m, rc, central axial position of inject particle    
@@ -285,10 +342,21 @@ subroutine initialize
         B0_correction_factor=B_resonance/b0_DC(I_r,I_z,4)*1.0
         b0_DC=b0_DC*B0_correction_factor
     endif
+    ! Axisymmetry requires Br(r=0)=0.  Some imported field maps retain a small
+    ! interpolation residue on the axis, which otherwise creates a preferred
+    ! transverse direction in the particle mover.
+    b0_DC(1,:,1)=0.0d0
+    b0_DC(1,:,4)=abs(b0_DC(1,:,3))
     bz_max=maxval(b0_DC(1:2,1:nz,4))
     I_z=maxloc(b0_DC(1,1:nz,3),1)
     zBPeak=z(I_z)
     call setup_baffle
+    I_z=minloc(abs(z-z_inject_plane),1)
+    mirror_B_source=max(b0_DC(1,I_z,4),1.0d-30)
+    mirror_B_peak=max(maxval(b0_DC(1:2,I_z:nz,4)),mirror_B_source)
+    mirror_ratio_axis=mirror_B_peak/mirror_B_source
+    i2=maxloc(b0_DC(1,I_z:nz,4),1)+I_z-1
+    mirror_diagnostic_z=max(z_inject_plane,z(i2))
     if(export_real_B0==1)call record_real_B0
     
 
@@ -303,7 +371,8 @@ subroutine initialize
     if(i_switch_power_mode==0)then
         i_now=irf_set
     else
-        irf_set=sqrt(power/resistance);
+        ! irf_set is a peak sinusoidal current: <I(t)^2> = I_peak^2/2.
+        irf_set=sqrt(2.0d0*power/resistance);
         i_now=irf_set;
     endif
 
@@ -332,7 +401,7 @@ subroutine initialize
     call configure_variable_particles
     call allocate_particle_arrays
     
-    !vi_ex=sqrt(qe_abs*ti_ini/mi);     !expectation of vi :  average speed
+    vi_ex=sqrt(qe_abs*ti_ini/mi);     ! one-component thermal speed used in legacy outputs
     ve_ex=sqrt(qe_abs*te_ini/me);     !expectation of ve :  average speed
 
     vi_ex_inj_perp=sqrt(qe_abs*Ti_inj_perp/mi);
@@ -344,8 +413,8 @@ subroutine initialize
 
 
     call rec_para
-    open (unit=42,file=trim(outputDir)//trim('1time_average.dat'),status='unknown',iostat=ierror)
-    open (unit=43,file=trim(outputDir)//trim('1time_trajectory.dat'),status='unknown',iostat=ierror)
+    open (unit=42,file=trim(outputDir)//trim('1time_average.dat'),status='replace',iostat=ierror)
+    open (unit=43,file=trim(outputDir)//trim('1time_trajectory.dat'),status='replace',iostat=ierror)
     if(iswitch_log==1)then
         open (unit=44,file=trim(outputDir)//trim('1loading_history.dat'),status='replace',iostat=ierror)
         close(44)
@@ -369,7 +438,7 @@ subroutine setup_baffle
     implicit none
     integer*4 :: iz_b1, iz_b2
 
-    if(iswitch_baffle/=1)return
+    if(iswitch_baffle/=1 .and. iswitch_particle_baffle/=1)return
 
     if(iswitch_zBaffle==0)then
         zBaffle=zBPeak
@@ -711,13 +780,24 @@ subroutine power_ini
     enddo
     Ek_e_initial = mass_q_e_05 * sum(v_e(1:n_active,1:3)**2)
 
-    Ek_total_initial_joules = (Ek_i_initial + Ek_e_initial) * n_macro * qe_abs
+    ! Boundary injection/loss accounting is an ion balance.  The associated
+    ! v_e array is a closure sample, not a pushed electron population.
+    Ek_total_initial_joules = Ek_i_initial * n_macro * qe_abs
     Ek_total_last_joules = Ek_total_initial_joules
     Ek_total_current_joules = Ek_total_initial_joules
     
     Ek_loss_cumulative = 0.0
     Ek_inject_tol = 0.0d0
     absorbed_power = 0.0
+    particle_rf_power = 0.0d0
+    particle_es_power = 0.0d0
+    particle_numerical_power = 0.0d0
+    particle_collision_power = 0.0d0
+    particle_power_sample_t = 0.0d0
+    particle_rf_work_tol = 0.0d0
+    particle_es_work_tol = 0.0d0
+    particle_numerical_work_tol = 0.0d0
+    particle_collision_work_tol = 0.0d0
     thrust_source = 0.0d0
     thrust_total = 0.0d0
     ISP_global = 0.0d0
@@ -738,18 +818,35 @@ subroutine power_ini
     simulation_converged=0
     convergence_prompt_done=0
     convergence_exit_requested=0
+    diag_injected_cum=0_8
+    diag_predicted_pass_cum=0_8
+    diag_peak_pass_cum=0_8
+    diag_source_return_cum=0_8
+    diag_downstream_exit_cum=0_8
+    diag_wall_upstream_cum=0_8
+    diag_wall_downstream_cum=0_8
+    diag_baffle_loss_cum=0_8
+    diag_numeric_loss_cum=0_8
+    diag_pred_pass_actual_pass=0_8
+    diag_pred_pass_actual_reflect=0_8
+    diag_pred_reflect_actual_pass=0_8
+    diag_pred_reflect_actual_reflect=0_8
+    if(iswitch_online_diagnostics==1)call initialize_online_diagnostics
 end subroutine power_ini
 
 subroutine configure_variable_particles
     use the_whole_varibles
     implicit none
+    real*8 :: sigma_parallel,a_flux,normal_pdf,normal_cdf
+    real*8 :: source_shape_left,source_shape_right,background_ratio
+    integer*4 :: ir_source
 
     if (deltaNtype /= 1) then
         write(*,*) 'FATAL ERROR: only deltaNtype=1 is implemented.'
         stop 10
     endif
-    if (CrCzType /= 1) then
-        write(*,*) 'FATAL ERROR: only CrCzType=1 is implemented.'
+    if (CrCzType /= 1 .and. CrCzType /= 2) then
+        write(*,*) 'FATAL ERROR: CrCzType must be 1 (manual) or 2 (profile-integrated).'
         stop 11
     endif
     if (n0_set <= 0.0d0) then
@@ -759,6 +856,10 @@ subroutine configure_variable_particles
     if (ntar_set < 1.0d0) then
         write(*,*) 'FATAL ERROR: ntar_set must be at least 1.'
         stop 13
+    endif
+    if(width_ne_r<=0.0d0)then
+        write(*,*) 'FATAL ERROR: width_ne_r must be positive.'
+        stop 19
     endif
     if (vz0 <= 0.0d0) then
         write(*,*) 'FATAL ERROR: vz0 must be positive for inlet injection.'
@@ -772,29 +873,76 @@ subroutine configure_variable_particles
         stop 15
     endif
 
-    if (zs + vz0 * dt >= zd) then
+    if (z_inject_plane<zs .or. z_inject_plane>=zd) then
+        write(*,*) 'FATAL ERROR: z_inject_plane must lie inside [zs,zd).'
+        write(*,*) 'zs, z_inject_plane, zd = ',zs,z_inject_plane,zd
+        stop 16
+    endif
+    sigma_parallel=sqrt(max(qe_abs*Ti_inj_para/mi,0.0d0))
+    if(sigma_parallel>tiny(1.0d0))then
+        a_flux=vz0/sigma_parallel
+        normal_cdf=0.5d0*(1.0d0+erf(a_flux/sqrt(2.0d0)))
+        normal_pdf=exp(-0.5d0*a_flux*a_flux)/sqrt(2.0d0*pi)
+        ! Number flux of a drifting Maxwellian reservoir through a plane:
+        ! Gamma/n = u Phi(u/sigma) + sigma phi(u/sigma).
+        inlet_flux_speed=vz0*normal_cdf+sigma_parallel*normal_pdf
+    else
+        inlet_flux_speed=vz0
+    endif
+
+    ! Integrate the same Gaussian radial source shape used by the inlet CDF.
+    ! The small analytic-profile background is included and normalized so
+    ! n0_set denotes the on-axis inlet density.
+    background_ratio=1.0d17/max(n0_set,1.0d-30)
+    source_effective_area=0.0d0
+    do ir_source=1,nrp-1
+        source_shape_left=(background_ratio+exp(-(r(ir_source)-r_inject_cener)**2 &
+            /(2.0d0*width_ne_r**2)))/(1.0d0+background_ratio)
+        source_shape_right=(background_ratio+exp(-(r(ir_source+1)-r_inject_cener)**2 &
+            /(2.0d0*width_ne_r**2)))/(1.0d0+background_ratio)
+        ! Match the sampling CDF, which excludes the exact axis and wall nodes.
+        if(ir_source==1)source_shape_left=0.0d0
+        if(ir_source+1==nrp)source_shape_right=0.0d0
+        source_effective_area=source_effective_area+pi*(r(ir_source+1)**2-r(ir_source)**2) &
+            *0.5d0*(source_shape_left+source_shape_right)
+    enddo
+    source_area_manual_ratio=source_effective_area/max(2.0d0*pi*rp**2*Cr_guess,1.0d-30)
+
+    if (z_inject_plane + max(vz0+6.0d0*sigma_parallel,inlet_flux_speed) * dt >= zd) then
         write(*,*) 'FATAL ERROR: inlet injection layer reaches or exceeds zd.'
-        write(*,*) 'zs, zd, vz0*dt = ', zs, zd, vz0 * dt
+        write(*,*) 'z_inject_plane, zd, inlet_extent = ',z_inject_plane,zd, &
+            max(vz0+6.0d0*sigma_parallel,inlet_flux_speed)*dt
         stop 16
     endif
 
     n_active = nint(ntar_set)
-    Mig = 2.0d0 * pi * n0_set * rp**2 * zl * Cr * Cz / ntar_set
+    if(CrCzType==1)then
+        Mig=2.0d0*pi*n0_set*rp**2*zl*Cr*Cz/ntar_set
+    else
+        ! The automatic mode derives macro weight from the already-integrated
+        ! initial density profile instead of independent Cr/Cz guesses.
+        Mig=n0_set*ni_ave_ratio*pi*rp**2*zl/ntar_set
+    endif
     n_macro = Mig
-    deltaN_real = ntar_set * vz0 * dt / (zl * Cz)
-    deltaN = nint(deltaN_real)
+    if(CrCzType==1)then
+        deltaN_real=ntar_set*inlet_flux_speed*dt/(zl*Cz)
+    else
+        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro
+    endif
+    injection_particle_carry=0.0d0
+    deltaN=0
 
     if (n_macro <= 0.0d0) then
         write(*,*) 'FATAL ERROR: computed n_macro is not positive.'
         stop 17
     endif
-    if (deltaN < 1) then
-        write(*,*) 'FATAL ERROR: computed deltaN is smaller than 1.'
+    if (deltaN_real <= 0.0d0) then
+        write(*,*) 'FATAL ERROR: computed deltaN_real is not positive.'
         write(*,*) 'deltaN_real = ', deltaN_real
         stop 18
     endif
 
-    n_capacity = max(np_max, n_active + deltaN)
+    n_capacity = max(np_max, n_active + ceiling(deltaN_real))
 end subroutine configure_variable_particles
 
 subroutine allocate_particle_arrays
@@ -811,7 +959,9 @@ subroutine allocate_particle_arrays
     allocate(t_np(1:n_capacity))
     allocate(x_to_grid(1:n_capacity,1:2))
     allocate(particle_id(1:n_capacity))
+    allocate(particle_origin(1:n_capacity),mirror_passed(1:n_capacity),mirror_predicted_pass(1:n_capacity))
     allocate(vz_inject(1:n_capacity))
+    allocate(x_previous(1:n_capacity,1:3))
     x=0.0d0
     v=0.0d0
     v_e=0.0d0
@@ -819,7 +969,11 @@ subroutine allocate_particle_arrays
     x_to_grid=0.0d0
     ir1_iz1_grid=0
     particle_id=0
+    particle_origin=0
+    mirror_passed=0
+    mirror_predicted_pass=0
     vz_inject=0.0d0
+    x_previous=0.0d0
     np_loss_rec = n_capacity
     if (rec_xv_loss == 1) then
         allocate(xv_loss(1:np_loss_rec,1:7))
@@ -939,7 +1093,7 @@ end subroutine mkdir_one_dir
 subroutine setRec
     use the_whole_varibles
     implicit none
-    integer :: nmlid
+    integer :: nmlid,nml_status
 
     namelist /recConfig/ &
         & rec_xv_loss, &
@@ -962,10 +1116,10 @@ subroutine setRec
     rec_dielectric_stat = 1
     rec_deposition = 1
 
-    if (dev_Only4CalE == 1 .or. dev_Only4CalMag == 1) then
-        open(newunit=nmlid, file=trim(nmlfile), status="old")
-        read(nmlid, nml=recConfig)
-        close(nmlid)
-    end if
+    ! recConfig applies to normal runs as well.  The legacy condition silently
+    ! ignored user settings and generated hundreds of MB of unwanted snapshots.
+    open(newunit=nmlid, file=trim(nmlfile), status="old")
+    read(nmlid, nml=recConfig, iostat=nml_status)
+    close(nmlid)
 
 end subroutine setRec

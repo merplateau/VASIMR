@@ -64,7 +64,13 @@ module the_whole_varibles
     Integer :: Region,jieshu,iswitch_output_Region,nzmax_pt=0
     Integer, allocatable :: FindRegion(:,:)
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max
-    real*8 :: om,omc2,ds,time_Maxwell,ptotal,ptotal_inside,ptotal_boundary,Res_p,m_real
+    real*8 :: om,omc2,ds,time_Maxwell,ptotal,ptotal_inside,ptotal_boundary,ptotal_applied,Res_p,m_real
+    real*8 :: fdfd_relative_residual_max=0.0d0
+    real*8 :: fdfd_species_tensor_relative_error=0.0d0
+    real*8 :: ptotal_species(1:2)=0.0d0
+    real*8 :: ptotal_species_applied(1:2)=0.0d0
+    real*8 :: ptotal_unattributed_material=0.0d0, fdfd_current_peak=0.0d0
+    integer(kind=8) :: fdfd_duplicate_coo_count_max=0_8
     real*8, external :: DBesselJZero
     real*8, allocatable :: ni(:,:),b0_DC(:,:,:),te_in_FDFD(:,:)
     real*8, allocatable ::fvm(:,:),ptotm(:,:,:),power_depo_rthz(:,:,:),th(:),ptotal_m(:),max_eth(:)
@@ -86,6 +92,7 @@ module the_whole_varibles
     real*8 :: bz_max,ti_ini,te_ini,pn,B0_correction_factor,B_resonance,t_power_on,nn,max_density_set,ni_ave_ratio
     real*8 :: power,i_now,power_Joule,resistance,irf_set,irf2_set,t_power_end,Te_set,k_constant=20.0d0
     real*8 :: width_ne_r,width_ne_z,z_inject_cener ,r_inject_cener,width_ne_source_r,width_ne_source_z
+    real*8 :: z_inject_plane=huge(1.0d0)
 
     !!antenna and grid
     integer,parameter :: ns=3,nth=200,n3=3
@@ -96,6 +103,10 @@ module the_whole_varibles
     integer, allocatable :: nr_met(:),nz_met(:),nr_vac(:),nz_vac(:)
     integer, allocatable::i_plasma_region(:,:)
     integer*4 :: iswitch_baffle=0, iswitch_zBaffle=0, iswitch_cancel_Erf_before_peak=0
+    integer*4 :: iswitch_particle_baffle=0
+    integer*4 :: iswitch_electrostatic_field=1, iswitch_cancel_Es_before_peak=0
+    integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
+    integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
     real*8 :: irf_mean,n_mean=1
     real*8 :: rp,zp,d2r,d2z
     real*8 :: dr,dz,rs,rd,rl,zs,zd,zl,ra,za,r1,drz,dr22,dz22,dr_2,dz_2
@@ -118,14 +129,34 @@ module the_whole_varibles
     real*8:: t1_taup=0.
     real*8, allocatable :: life_and_ek(:,:)
     integer*4, allocatable :: particle_id(:)
+    integer*4, allocatable :: particle_origin(:), mirror_passed(:), mirror_predicted_pass(:)
     integer*4 :: particle_id_counter=0
     real*8, allocatable :: vz_inject(:)
+    real*8, allocatable :: x_previous(:,:)
     real*8 :: Ek_total_last_joules=0.0d0, Ek_total_current_joules=0.0d0
     real*8 :: thrust_source=0.0d0, thrust_total=0.0d0
     real*8 :: ISP_global=0.0d0, ISP_plume=0.0d0
     real*8 :: perf_exit_momentum_z=0.0d0, perf_inject_momentum_z=0.0d0
     real*8 :: perf_source_gain_z=0.0d0
     real*8 :: perf_exit_count=0.0d0, perf_inject_count=0.0d0, perf_t0=0.0d0
+    real*8 :: particle_rf_power=0.0d0, particle_es_power=0.0d0, particle_numerical_power=0.0d0
+    real*8 :: particle_collision_power=0.0d0
+    real*8 :: particle_power_sample_t=0.0d0
+    real*8 :: particle_rf_work_tol=0.0d0, particle_es_work_tol=0.0d0, particle_numerical_work_tol=0.0d0
+    real*8 :: particle_collision_work_tol=0.0d0
+    real*8 :: mirror_B_source=0.0d0, mirror_B_peak=0.0d0, mirror_ratio_axis=1.0d0
+    real*8 :: mirror_diagnostic_z=0.0d0
+    real*8 :: density_raw_particle_integral=0.0d0, density_particle_integral=0.0d0
+    real*8 :: density_floor_added_integral=0.0d0, density_particle_relative_error=0.0d0
+    real*8 :: max_abs_Er_near_axis=0.0d0, max_abs_Er_plasma=0.0d0, max_abs_Ez_plasma=0.0d0
+    integer(kind=8) :: density_expected_particle_count=0_8
+    integer(kind=8) :: diag_injected_cum=0_8, diag_predicted_pass_cum=0_8
+    integer(kind=8) :: diag_peak_pass_cum=0_8, diag_source_return_cum=0_8
+    integer(kind=8) :: diag_downstream_exit_cum=0_8, diag_wall_upstream_cum=0_8
+    integer(kind=8) :: diag_wall_downstream_cum=0_8, diag_baffle_loss_cum=0_8
+    integer(kind=8) :: diag_numeric_loss_cum=0_8
+    integer(kind=8) :: diag_pred_pass_actual_pass=0_8, diag_pred_pass_actual_reflect=0_8
+    integer(kind=8) :: diag_pred_reflect_actual_pass=0_8, diag_pred_reflect_actual_reflect=0_8
     real*8 :: loading_stability_data(1:3,1:20)=0.0d0
     real*8 :: loading_cv_percent=0.0d0, loading_s_percent=0.0d0
     real*8 :: loading_cv_history(1:20)=0.0d0, loading_s_history(1:20)=0.0d0
@@ -203,6 +234,7 @@ module the_whole_varibles
     integer :: m_specific
 
     real*8 :: vl_in_FDFD, alpha_v
+    real*8 :: density_floor_fraction=1.0d-4
 
     integer*4 :: iswitch_log
     integer*4 :: iswitch_play_trajectory
@@ -213,7 +245,8 @@ module the_whole_varibles
     integer*4 :: runRFonWhichPeriod
 
     real*8 :: Mig
-    real*8 :: deltaN_real
+    real*8 :: deltaN_real, inlet_flux_speed, injection_particle_carry=0.0d0
+    real*8 :: source_effective_area=0.0d0, source_area_manual_ratio=1.0d0
     integer*4 :: deltaNtype
     integer*4 :: deltaN
     integer*4 :: CrCzType
@@ -289,8 +322,13 @@ Program hypic
     endif
     
     if(iswitch_display/=0) write(*,*)'Fun_ini finished. Fun_fdfd is running.'
-    call maxwell_FDFD
-    if(iswitch_RF2==1 )call maxwell_FDFD
+    if(iswitch_rf_solver==1)then
+        call maxwell_FDFD
+        if(iswitch_RF2==1 )call maxwell_FDFD
+    else
+        call set_0
+        state_power_on_off=0.0d0
+    endif
     call particles_initialization
     call power_ini
 
@@ -299,23 +337,34 @@ Program hypic
     do while(1)
         it=it+1; t=t+dt
 
-        if(mod(t,dt_run_fdfd)<dt  .and. t>t_power_on .and. t<t_power_end )then
+        if(iswitch_rf_solver==1 .and. mod(t,dt_run_fdfd)<dt  .and. t>t_power_on .and. t<t_power_end )then
             call prepareStatisticForFDFD
             call set_ne_Te
             call maxwell_FDFD
             if(iswitch_RF2==1 )call maxwell_FDFD
         endif
 
+        ! RF time gating is independent of the comparatively infrequent FDFD
+        ! refresh.  Otherwise the last cached field can remain on forever after
+        ! t_power_end.
+        state_power_on_off=0.0d0
+        if(iswitch_rf_solver==1 .and. t>t_power_on .and. t<t_power_end)state_power_on_off=1.0d0
+
         call escape_and_inject
-        call accumulateStatisticBeforeFDFD
         call mover
-        if(iswitch_mcc/=0)call mcc_main
+        ! Statistics are endpoint quantities.  Sampling after the mover also
+        ! prevents newborn particles from appearing as a synchronous inlet sheet.
+        call accumulateStatisticBeforeFDFD
+        if(iswitch_mcc/=0)call mcc_main_accounted
 
         if(i_switch_MHD_Te==1 .and. mod(it, te_update_interval) == 0) then
         call find_te
         endif
 
-        call find_power      
+        call find_power
+        if(iswitch_online_diagnostics==1)then
+            if(mod(t,real(diagnostic_interval_periods,8)*trf)<dt)call record_online_diagnostics
+        endif
         call rec_time_ave     
         call rec_time_trajectory        
         call record_profiles

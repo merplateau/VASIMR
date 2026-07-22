@@ -396,6 +396,9 @@ subroutine find_Dielectric_tensor
     if (iswitch_vacum_dielectric_type == 11) si(:,:,:,:)=0.0D0*i
     if (iswitch_vacum_dielectric_type == 1) si_species(nrp+1:nr,:,:,:,:)=0.0D0*i
     if (iswitch_vacum_dielectric_type == 11) si_species(:,:,:,:,:)=0.0D0*i
+    fdfd_species_tensor_relative_error=maxval(abs(si(1:nrp-1,:,:,:) &
+        -si_species(1:nrp-1,:,1,:,:)-si_species(1:nrp-1,:,2,:,:))) &
+        /max(maxval(abs(si(1:nrp-1,:,:,:))),tiny(1.0d0))
     if (iswitch_baffle == 1) call apply_baffle_dielectric
 
     ep(:,:,1)=1.0D0+i/(epson0*om)*si(:,:,1,1)
@@ -434,8 +437,15 @@ subroutine set_0
     use the_whole_varibles
     implicit none
     ptotal=0.0D0
+    ptotal_applied=0.0D0
     ptotal_boundary=0.0D0
     ptotal_inside=0.0D0
+    fdfd_relative_residual_max=0.0d0
+    ptotal_species=0.0d0
+    ptotal_species_applied=0.0d0
+    ptotal_unattributed_material=0.0d0
+    fdfd_current_peak=0.0d0
+    fdfd_duplicate_coo_count_max=0_8
     !ptotal_BI=0.0D0
     power_depo_2D=0.0D0*i
     power_depo_rthz=0.
@@ -848,6 +858,11 @@ subroutine setTriplet(icount,jcount,value,A)
     Complex*16 :: value
     !type(sparse_complex) :: A(:)
 
+    if(A.nzmax>=size(A.col))then
+        write(*,*) 'FATAL ERROR: COO matrix capacity exhausted before reallocation.'
+        write(*,*) 'capacity,row,col = ',size(A.col),icount,jcount
+        error stop 32
+    endif
     A.nzmax=A.nzmax+1
     A.row(A.nzmax)=icount
     A.col(A.nzmax)=jcount
@@ -860,16 +875,15 @@ subroutine findnzmax(A)
     implicit none
     type(sparse_complex) :: A
     integer*4 :: icount2
-    Do icount2=1,A.n**2
-        if(icount2>size(A.col))then
+    ! A.n**2 overflows 32-bit integers on production grids.  The allocated
+    ! COO capacity is the only valid scan bound.
+    do icount2=1,size(A.col)
+        if(A.col(icount2)==0)then
             A.nzmax=icount2-1
-            EXIT
-        elseif(A.col(icount2)==0)then
-            A.nzmax=icount2-1
-            EXIT
+            return
         end if
-    End Do
-    continue
+    enddo
+    A.nzmax=size(A.col)
     !write(*,*)A.nzmax;pause!TEST!!!FOR TEST ONLY
 end subroutine findnzmax
 
@@ -909,13 +923,16 @@ end subroutine quicksort
 
 subroutine complex_coo_pardiso_solve(A,x_plasma,B_rf)
     use types
+    use the_whole_varibles, only: fdfd_relative_residual_max
     use omp_lib
     IMPLICIT NONE
     type(sparse_complex) :: A
     Complex*16 :: x_plasma(A.n),B_rf(A.n)
     type(sparse_complex) :: A_csr3
     integer*8 :: pt(64)
-    integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,iparm(64),error
+    integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,iparm(64),error,solve_error,row_idx,k_nz
+    real*8 :: residual_norm2,rhs_norm2,relative_residual
+    complex*16 :: ax_row
     integer*4,allocatable :: perm(:)
     allocate (A_csr3.row(1:A.n+1),A_csr3.col(1:A.nzmax),A_csr3.val(1:A.nzmax))
     allocate (perm(1:A.n))
@@ -927,6 +944,23 @@ subroutine complex_coo_pardiso_solve(A,x_plasma,B_rf)
     maxfct=1;mnum=1;mtype=13;phase=13;nrhs=1;iparm(:)=0;msglvl=0;pt(:)=0
     iparm(3)=omp_get_max_threads()
     call pardiso(pt,maxfct,mnum,mtype,phase,A_csr3.n,A_csr3.val,A_csr3.row,A_csr3.col,perm,nrhs,iparm,msglvl,B_rf,x_plasma,error)
+    solve_error=error
+    if(solve_error/=0)then
+        write(*,*) 'FATAL ERROR: PARDISO solve failed, error = ',solve_error
+        error stop 31
+    endif
+
+    residual_norm2=0.0d0
+    rhs_norm2=sum(abs(B_rf)**2)
+    do row_idx=1,A_csr3.n
+        ax_row=(0.0d0,0.0d0)
+        do k_nz=A_csr3.row(row_idx),A_csr3.row(row_idx+1)-1
+            ax_row=ax_row+A_csr3.val(k_nz)*x_plasma(A_csr3.col(k_nz))
+        enddo
+        residual_norm2=residual_norm2+abs(ax_row-B_rf(row_idx))**2
+    enddo
+    relative_residual=sqrt(residual_norm2/max(rhs_norm2,tiny(1.0d0)))
+    fdfd_relative_residual_max=max(fdfd_relative_residual_max,relative_residual)
     ! 释放 pardiso 内部内存(否则每次求解都泄漏因子内存，累积耗尽内存崩溃)
     phase=-1
     call pardiso(pt,maxfct,mnum,mtype,phase,A_csr3.n,A_csr3.val,A_csr3.row,A_csr3.col,perm,nrhs,iparm,msglvl,B_rf,x_plasma,error)
@@ -936,22 +970,44 @@ end subroutine complex_coo_pardiso_solve
 
 subroutine coo_to_csr(A,A_csr3)
     use types
+    use the_whole_varibles, only: fdfd_duplicate_coo_count_max
     implicit none
     type(sparse_complex) :: A,A_csr3
-    integer*4 :: col1,row1,rowcount,ncount,count1
-    Complex*16 :: val1
+    integer*4 :: rowcount,read_count,write_count,duplicate_count
+    logical :: is_duplicate
     integer*4 :: rownum(1:A.n+1)
     rownum=0
     call quicksort(A.row,A.col,A.val,1,A.nzmax)
-    DO rowcount=1,A.nzmax
-        rownum(A.row(rowcount))=rownum(A.row(rowcount))+1
-    End DO
+    write_count=0
+    duplicate_count=0
+    do read_count=1,A.nzmax
+        if(A.row(read_count)<1 .or. A.row(read_count)>A.n .or. &
+            A.col(read_count)<1 .or. A.col(read_count)>A.n)then
+            write(*,*) 'FATAL ERROR: COO index outside matrix bounds.'
+            write(*,*) 'entry,row,col,n = ',read_count,A.row(read_count),A.col(read_count),A.n
+            error stop 33
+        endif
+        is_duplicate=.false.
+        if(read_count>1)then
+            is_duplicate=A.row(read_count)==A.row(read_count-1) .and. &
+                A.col(read_count)==A.col(read_count-1)
+        endif
+        if(is_duplicate)then
+            A_csr3.val(write_count)=A_csr3.val(write_count)+A.val(read_count)
+            duplicate_count=duplicate_count+1
+        else
+            write_count=write_count+1
+            A_csr3.col(write_count)=A.col(read_count)
+            A_csr3.val(write_count)=A.val(read_count)
+            rownum(A.row(read_count))=rownum(A.row(read_count))+1
+        endif
+    enddo
+    A_csr3.nzmax=write_count
+    fdfd_duplicate_coo_count_max=max(fdfd_duplicate_coo_count_max,int(duplicate_count,8))
     A_csr3.row(1)=1
     do rowcount=1,A.n
         A_csr3.row(rowcount+1)=A_csr3.row(rowcount)+rownum(rowcount)
     end do
-    A_csr3.col(1:A.nzmax)=A.col(1:A.nzmax)
-    A_csr3.val(1:A.nzmax)=A.val(1:A.nzmax)
 end subroutine coo_to_csr
 
 subroutine reallocate(A,nzmax_input)
@@ -1121,7 +1177,7 @@ subroutine ptotalsolve
     use the_whole_varibles
     implicit none
     integer*4 :: ndirec1,ndirec2,n_boundary,i_species
-    real*8 :: ave_p,ptotal_pt
+    real*8 :: ave_p,ptotal_pt,cell_power,species_cell_power,z_cell
     complex*16 :: power_mode_2D(nr,nz)     ! 本 m 这一份的 2D 沉积，只用于 ptotal 积分
     n_boundary=nint(0.8*nrp)
     ave_p=0.5D0
@@ -1143,6 +1199,22 @@ subroutine ptotalsolve
                 end do
             end do
         end do
+        do i_species=1,2
+            do ir=1,nrp-1
+                do iz=1,nz-1
+                    species_cell_power=ds/4.0d0*real( &
+                        power_depo_species_m(ir,iz,i_species,m)*r(ir) &
+                        +power_depo_species_m(ir+1,iz,i_species,m)*r(ir+1) &
+                        +power_depo_species_m(ir,iz+1,i_species,m)*r(ir) &
+                        +power_depo_species_m(ir+1,iz+1,i_species,m)*r(ir+1))
+                    ptotal_species(i_species)=ptotal_species(i_species)+species_cell_power
+                    z_cell=0.5d0*(z(iz)+z(iz+1))
+                    if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
+                        ptotal_species_applied(i_species)=ptotal_species_applied(i_species)+species_cell_power
+                    endif
+                enddo
+            enddo
+        enddo
     endif
 
     power_depo_2D(:,:)=power_depo_rthz(:,:,1)+power_depo_rthz(:,:,2)+power_depo_rthz(:,:,3)
@@ -1151,8 +1223,13 @@ subroutine ptotalsolve
     ptotal_pt=ptotal
     do ir=1,nrp-1
         do iz=1,nz-1
-            ptotal=ptotal+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
+            cell_power=ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
                 &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+            ptotal=ptotal+cell_power
+            z_cell=0.5d0*(z(iz)+z(iz+1))
+            if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
+                ptotal_applied=ptotal_applied+cell_power
+            endif
         end do
     end do
     do ir=1,n_boundary-1
@@ -1211,7 +1288,7 @@ subroutine find_baffle_r_indices(iv,ir_b1,ir_b2)
     real*8 :: rb_inner
 
     rb_inner=max(rs,min(r_met(iv),rBaffle))
-    ir_b1=nint(real(nr)*real((rb_inner-rs)/rl))
+    ir_b1=1+nint(real(nr-1)*real((rb_inner-rs)/rl))
     ir_b1=max(1,min(nr,ir_b1))
     ir_b2=max(1,min(nr,nr_met(iv)))
 end subroutine find_baffle_r_indices

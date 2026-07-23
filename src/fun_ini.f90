@@ -1,7 +1,9 @@
 subroutine initialize
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer:: I_r,I_z,i1,i2,nmlid,nml_status
+    integer(kind=8) :: schedule_steps_8
     real*8  r_resonance,z_resonance,b0_set
     real*8  total_cycles,tau_ion_predicted
 
@@ -14,6 +16,7 @@ subroutine initialize
         & runRFonWhichPeriod, &
         & np_max, &
         & iswitch_dielectric, &
+        & iswitch_fdfd_electron_collisions, &
         & iswitch_v_closure_type, &
         & iswitch_T_closure_type, &
         & k_closure_type, &
@@ -102,6 +105,7 @@ subroutine initialize
     iswitch_electrostatic_field=1
     iswitch_cancel_Es_before_peak=0
     iswitch_rf_solver=1
+    iswitch_fdfd_electron_collisions=0
     iswitch_online_diagnostics=1
     diagnostic_interval_periods=10
     power_window_periods=10
@@ -155,6 +159,23 @@ subroutine initialize
         write(*,*) 'FATAL ERROR: power_window_periods must be at least 1.'
         error stop 27
     endif
+    if(.not.(convergeGateCV>0.0d0) .or. .not.(convergeGateS>0.0d0) .or. &
+        convergeGateTrf<0)then
+        write(*,*) 'FATAL ERROR: convergence CV/S gates must be positive and hold periods non-negative.'
+        error stop 49
+    endif
+    if(runHowManyPeriods<1)then
+        write(*,*) 'FATAL ERROR: runHowManyPeriods must be at least 1.'
+        error stop 29
+    endif
+    if(runRFonWhichPeriod<0)then
+        write(*,*) 'FATAL ERROR: runRFonWhichPeriod must be non-negative.'
+        error stop 30
+    endif
+    if(n_pic<1)then
+        write(*,*) 'FATAL ERROR: n_pic must be at least 1.'
+        error stop 31
+    endif
     if(iswitch_electrostatic_field<0 .or. iswitch_electrostatic_field>1)then
         write(*,*) 'FATAL ERROR: iswitch_electrostatic_field must be 0 or 1.'
         error stop 23
@@ -162,6 +183,31 @@ subroutine initialize
     if(iswitch_rf_solver<0 .or. iswitch_rf_solver>1)then
         write(*,*) 'FATAL ERROR: iswitch_rf_solver must be 0 or 1.'
         error stop 24
+    endif
+    if(iswitch_fdfd_electron_collisions<0 .or. iswitch_fdfd_electron_collisions>1)then
+        write(*,*) 'FATAL ERROR: iswitch_fdfd_electron_collisions must be 0 or 1.'
+        error stop 46
+    endif
+    if(iswitch_fdfd_electron_collisions==1 .and. iswitch_dielectric/=3)then
+        write(*,*) 'FATAL ERROR: iswitch_fdfd_electron_collisions controls only iswitch_dielectric=3.'
+        write(*,*) 'Models 1/2 retain legacy collisions; model 4 is kinetic and collisionless.'
+        error stop 47
+    endif
+    if(iswitch_rf_solver==1 .and. (iswitch_dielectric==3 .or. iswitch_dielectric==4))then
+        ! The validation model deliberately uses the antenna-imposed k_parallel.
+        ! The local secant root and file closure remain experimental and are not
+        ! admitted into production runs because they add an unconstrained source
+        ! of numerical and physical uncertainty.
+        if(k_closure_type/=1)then
+            write(*,*) 'FATAL ERROR: kinetic FDFD production runs require k_closure_type=1.'
+            write(*,*) 'Use the fixed antenna k_parallel from k_constant; local/file closures are disabled.'
+            error stop 57
+        endif
+        if(.not.ieee_is_finite(k_constant) .or. abs(k_constant)<=1.0d-12)then
+            write(*,*) 'FATAL ERROR: fixed antenna k_parallel must be finite and nonzero.'
+            write(*,*) 'k_constant [1/m] = ',k_constant
+            error stop 58
+        endif
     endif
     if(density_floor_fraction<0.0d0 .or. density_floor_fraction>=1.0d0)then
         write(*,*) 'FATAL ERROR: density_floor_fraction must satisfy 0 <= value < 1.'
@@ -175,16 +221,36 @@ subroutine initialize
         write(*,*) 'FATAL ERROR: injection temperatures must be non-negative.'
         error stop 28
     endif
-    if(iswitch_rf_solver==1 .and. CrCzType==2 .and. n0_set>0.0d0 .and. &
-        abs(max_density_set/n0_set-1.0d0)>1.0d-6)then
-        write(*,*) 'WARNING: max_density_set differs from n0_set in profile-integrated mode.'
-        write(*,*) 'The first analytic FDFD density and later PIC refresh will use different scales.'
+    if(.not.ieee_is_finite(n0_set) .or. n0_set<=0.0d0 .or. &
+        .not.ieee_is_finite(max_density_set) .or. max_density_set<=0.0d0)then
+        write(*,*) 'FATAL ERROR: n0_set and max_density_set must be finite and positive.'
+        error stop 59
+    endif
+    if(.not.ieee_is_finite(ntar_set) .or. ntar_set<1.0d0 .or. &
+        .not.ieee_is_finite(width_ne_r) .or. width_ne_r<=0.0d0 .or. &
+        .not.ieee_is_finite(vz0) .or. vz0<=0.0d0 .or. &
+        .not.ieee_is_finite(z_inject_plane))then
+        write(*,*) 'FATAL ERROR: inlet particle controls must be finite and physically valid.'
+        error stop 60
+    endif
+    if(CrCzType==2 .and. abs(max_density_set/n0_set-1.0d0)>1.0d-6)then
+        write(*,*) 'FATAL ERROR: profile-integrated mode requires max_density_set=n0_set.'
+        write(*,*) 'One peak-density convention is required for initial FDFD, PIC weight and inlet flux.'
+        error stop 61
+    endif
+    if(n0_set<=1.0d17 .or. max_density_set<=1.0d17)then
+        write(*,*) 'FATAL ERROR: analytic peak densities must exceed the 1e17 m^-3 background.'
+        write(*,*) 'n0_set, max_density_set = ',n0_set,max_density_set
+        error stop 62
     endif
 
     if(len_trim(replayFieldDir)==0)replayFieldDir=outputDir
     if(len_trim(replayTrajectoryDir)==0)replayTrajectoryDir=outputDir
 
+    call load_and_validate_build_provenance
     call mkdir_if_not_exist
+    call archive_input_nml
+    call record_build_provenance
     call setRec
 
     !np_max = 10000 !@namelist
@@ -195,14 +261,15 @@ subroutine initialize
     coeff_Te_2=me/mi
     coeff_Te_3=8/(3*sqrt(pi))*coeff_Te_2
 
-    trf=1/frequency
+    trf=1.0d0/frequency
     
     !iswitch_dielectric=3 !@namelist
     !iswitch_T_closure_type = 1 !@namelist
-    !k_closure_type=2 !@namelist
-    !k_closure_type =1: 每一点用 find_kfc 闭合 k_parallel
-    !               =0: 每一点用常数 k_constant 闭合 k_parallel
-    !               =2: 每一点用自定义的 kap 文件闭合 k_parallel
+    !k_closure_type=1 !@namelist
+    ! k_closure_type=1: fixed antenna k_parallel from k_constant (the only
+    ! supported kinetic FDFD production closure in this validation).
+    ! Historical values 0 (local secant root) and 2 (file input) are rejected
+    ! when the RF solver uses dielectric model 3 or 4.
     !k_constant=20.0d0 !@namelist
     
 
@@ -285,16 +352,16 @@ subroutine initialize
 
     !td=3.e-3; !@namelist indirect
     !s
-    td = trf * runHowManyPeriods
+    td = trf*real(runHowManyPeriods,8)
     ! t_power_on=1e-5; !@namelist
     !s
-    t_power_on =  trf * runRFonWhichPeriod
-    t_power_end=td*1.1
-    dt_trf=1e-2;!when setting dt_trf=0, set dt according to tau_ion_predicted; others, use the value
-    tau_ion_predicted=1e-2 !s, Predicted energy constraint time, or an typical ion existing time, used to find dt only when dt_trf=0.
-    dt_run_fdfd=10*trf
-    t_rec_evolution=1*trf !trf
-    t_rec_trajectory=trf/200!trf
+    t_power_on=trf*real(runRFonWhichPeriod,8)
+    t_power_end=td*1.1d0
+    dt_trf=1.0d-2 ! when zero, choose dt from tau_ion_predicted below
+    tau_ion_predicted=1.0d-2 ! s; used to choose dt only when dt_trf=0
+    dt_run_fdfd=10.0d0*trf
+    t_rec_evolution=1.0d0*trf
+    t_rec_trajectory=trf/200.0d0
 
     call fdfd_ini
     call grid_ini
@@ -381,22 +448,66 @@ subroutine initialize
     
     if(tau_ion_predicted>td)tau_ion_predicted=td !when tau_ion>td, use td
     total_cycles=tau_ion_predicted/trf
-    if(dt_trf<1e-10)then
+    if(dt_trf<1.0d-10)then
         !set dt (Trf), according to the nature of energy conservation (loss <1%) in the RK4 format
-        if(total_cycles<50)then
-            dt_trf=5e-2
-        elseif(total_cycles<1200)then
-            dt_trf=2.5e-2
-        elseif(total_cycles<1.5e5)then
-            dt_trf=1e-2
-        elseif(total_cycles<1.5e6)then
-            dt_trf=5e-3
+        if(total_cycles<50.0d0)then
+            dt_trf=5.0d-2
+        elseif(total_cycles<1200.0d0)then
+            dt_trf=2.5d-2
+        elseif(total_cycles<1.5d5)then
+            dt_trf=1.0d-2
+        elseif(total_cycles<1.5d6)then
+            dt_trf=5.0d-3
         else
-            dt_trf=2.5e-3
+            dt_trf=2.5d-3
         endif
     endif
-    
-    dt=dt_trf*trf;
+
+    ! All supported particle steps are an integer subdivision of one RF
+    ! period.  Snap to that exact ratio once, then schedule every periodic
+    ! event with integer step counts rather than MOD(t,period).
+    steps_per_rf_period=nint(1.0d0/dt_trf)
+    if(steps_per_rf_period<1 .or. &
+        abs(real(steps_per_rf_period,8)*dt_trf-1.0d0)>1.0d-12)then
+        write(*,*) 'FATAL ERROR: dt_trf must divide one RF period into an integer number of steps.'
+        write(*,*) 'dt_trf, nearest steps/period = ',dt_trf,steps_per_rf_period
+        error stop 32
+    endif
+    dt_trf=1.0d0/real(steps_per_rf_period,8)
+    dt=trf/real(steps_per_rf_period,8)
+
+    schedule_steps_8=int(runHowManyPeriods,8)*int(steps_per_rf_period,8)
+    if(schedule_steps_8>int(huge(total_run_steps),8))then
+        write(*,*) 'FATAL ERROR: requested run exceeds the integer step counter range.'
+        error stop 33
+    endif
+    total_run_steps=int(schedule_steps_8,4)
+
+    schedule_steps_8=int(diagnostic_interval_periods,8)*int(steps_per_rf_period,8)
+    if(schedule_steps_8>int(huge(diagnostic_interval_steps),8))error stop 34
+    diagnostic_interval_steps=int(schedule_steps_8,4)
+    schedule_steps_8=int(power_window_periods,8)*int(steps_per_rf_period,8)
+    if(schedule_steps_8>int(huge(power_window_steps),8))error stop 35
+    power_window_steps=int(schedule_steps_8,4)
+
+    performance_interval_steps=steps_per_rf_period
+    fdfd_interval_steps=max(1,nint(dt_run_fdfd/dt))
+    rec_evolution_steps=max(1,nint(t_rec_evolution/dt))
+    rec_trajectory_steps=max(1,nint(t_rec_trajectory/dt))
+
+    schedule_steps_8=int(runRFonWhichPeriod,8)*int(steps_per_rf_period,8)
+    if(schedule_steps_8>int(huge(rf_power_on_step),8))error stop 36
+    rf_power_on_step=int(schedule_steps_8,4)
+    ! t_power_end is 11/10 of td; this integer expression preserves the
+    ! original strict t<t_power_end condition without floating-point tests.
+    schedule_steps_8=(11_8*int(total_run_steps,8)-1_8)/10_8
+    if(schedule_steps_8>int(huge(rf_power_end_step),8))error stop 37
+    rf_power_end_step=int(schedule_steps_8,4)
+
+    ! Reconstruct reported physical times from the exact integer schedule.
+    td=real(total_run_steps,8)*dt
+    t_power_on=real(rf_power_on_step,8)*dt
+    t_power_end=1.1d0*td
 
     call configure_variable_particles
     call allocate_particle_arrays
@@ -409,7 +520,7 @@ subroutine initialize
 
     ek_ion_2D=ti_ini*1.5
     ek_ion_2D_r=ek_ion_2D/1.5
-    t_rec_profiles=td/real(n_pic)
+    t_rec_profiles=td/real(n_pic,8)
 
 
     call rec_para
@@ -493,13 +604,15 @@ end subroutine rec_para
 
 subroutine set_ne_Te_ini_file
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8  :: ni_int,volume,ni_bd
     real*8  :: sr(1:nr),sz(1:nz),sr_half(2:nr),sz_half(2:nz)
+    real*8  :: source_shape(1:nrp),source_half(2:nrp),source_peak
     
     real*8, allocatable :: ni_custom_profile(:,:)
 
-    integer :: file_unit, read_status
+    integer :: file_unit, read_status,iz_source
     character(len=100) :: input_filename
 
     allocate(ni_custom_profile(nrp, nz))
@@ -526,6 +639,16 @@ subroutine set_ne_Te_ini_file
     close(file_unit)
     write(*,*) 'Successfully read custom plasma density file.'
 
+    if(.not.all(ieee_is_finite(ni_custom_profile)) .or. &
+        minval(ni_custom_profile)<0.0d0 .or. maxval(ni_custom_profile)<=0.0d0)then
+        write(*,*) 'FATAL ERROR: custom plasma density must be finite, non-negative and nonzero.'
+        error stop 73
+    endif
+    ! The file covers only the plasma radius.  Give the outer computational
+    ! vacuum a deterministic negligible floor instead of the previous
+    ! uninitialised ni_bd value.
+    ni_bd=max(1.0d-12*maxval(ni_custom_profile),1.0d7)
+
 
     do ir=1,nr
         do iz=1,nz
@@ -551,7 +674,6 @@ subroutine set_ne_Te_ini_file
         enddo
     enddo
     
-    sr(1)=0;sr(nr)=0;
     sz(1)=0;sz(nz)=0;
 
     te_in_FDFD=te_ini
@@ -562,19 +684,35 @@ subroutine set_ne_Te_ini_file
     if (maxval(sr_half) > 1.0e-20) sr_half=sr_half/maxval(sr_half)
     if (maxval(sz_half) > 1.0e-20) sz_half=sz_half/maxval(sz_half)
 
-    ir=1;pdf_ne_r(ir)=0;
-    ir=2;pdf_ne_r(ir)=pi*((dr*0.5)**2)*sr_half(ir)
-    do ir=3,nr-1
-        pdf_ne_r(ir)=pdf_ne_r(ir-1)+2*pi*(r2(ir)**2-r2(ir-1)**2)*sr_half(ir)
+    pdf_ne_r(1)=0.0d0
+    do ir=2,nr
+        pdf_ne_r(ir)=pdf_ne_r(ir-1)+pi*(r(ir)**2-r(ir-1)**2)*sr_half(ir)
     enddo
-    ir=nr;pdf_ne_r(ir)=pdf_ne_r(ir-1)+2*pi*(r(ir)**2-r2(ir-1)**2)*sr_half(ir)
-    pdf_ne_r=pdf_ne_r/maxval(pdf_ne_r) !normalization
-    do ir=1,nr
-        if(abs(pdf_ne_r(ir)-1.)<1e-20)then
-            pdf_ne_r(ir+1:nr)=2.0
-            exit
-        endif
+    pdf_ne_r=pdf_ne_r/pdf_ne_r(nr)
+
+    ! The inlet source uses the radial shape at its own plane, normalised to
+    ! unit peak.  n0_set is therefore the independently controlled peak source
+    ! density, while the file supplies only its shape.
+    iz_source=minloc(abs(z-z_inject_plane),1)
+    source_shape=ni(1:nrp,iz_source)
+    source_peak=maxval(source_shape)
+    if(.not.ieee_is_finite(source_peak) .or. source_peak<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: file-defined inlet plane has zero or invalid density.'
+        error stop 69
+    endif
+    source_shape=source_shape/source_peak
+    source_half(2:nrp)=0.5d0*(source_shape(1:nrp-1)+source_shape(2:nrp))
+    pdf_ne_source_r(1)=0.0d0
+    do ir=2,nrp
+        pdf_ne_source_r(ir)=pdf_ne_source_r(ir-1) &
+            +pi*(r_particle_inj(ir)**2-r_particle_inj(ir-1)**2)*source_half(ir)
     enddo
+    source_effective_area=pdf_ne_source_r(nrp)
+    if(.not.ieee_is_finite(source_effective_area) .or. source_effective_area<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: file-defined inlet radial CDF has zero effective area.'
+        error stop 69
+    endif
+    pdf_ne_source_r=pdf_ne_source_r/source_effective_area
 
     iz=1;pdf_ne_z(iz)=0.
     iz=2;pdf_ne_z(iz)=0.5*dz*sz_half(iz)
@@ -591,7 +729,6 @@ subroutine set_ne_Te_ini_file
         endif
     enddo
 
-    pdf_ne_source_r = pdf_ne_r
     pdf_ne_source_z = pdf_ne_z
     
     ds=dr*dz
@@ -613,11 +750,16 @@ end subroutine set_ne_Te_ini_file
 
 subroutine set_ne_Te_ini
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    real*8  :: ni_int,volume,ni_bd
+    real*8  :: ni_int,volume,ni_bd,source_beta
     real*8  :: sr(1:nr),sz(1:nz),sr_half(2:nr),sz_half(2:nz)
 
     ni_bd=1e17; !m-3
+    if(max_density_set<=ni_bd)then
+        write(*,*) 'FATAL ERROR: analytic peak density must exceed its background density.'
+        error stop 74
+    endif
     !set initial plasma
     ! Gaussian distribution: ni(r,z)=n0*exp(-r^2/(2*rw^2))*exp(-(z-zc)^2/(2*zw^2))
     ni=1e7; !initial set to avoid null value
@@ -626,11 +768,11 @@ subroutine set_ne_Te_ini
             !if(i_plasma_region(ir,iz)>0.5)then
             tp1=exp(-(r(ir)-r_inject_cener)**2/(2*width_ne_r**2));
             tp2=exp(-(z(iz)-z_inject_cener)**2/(2*width_ne_z**2));
-            ni(ir,iz)=ni_bd+max_density_set*(tp1*tp2);
+            ni(ir,iz)=ni_bd+(max_density_set-ni_bd)*(tp1*tp2);
 
             !exp distribution
-            sr(ir)=1+max_density_set/ni_bd*tp1
-            sz(iz)=1+max_density_set/ni_bd*tp2
+            sr(ir)=ni_bd/max_density_set+(1.0d0-ni_bd/max_density_set)*tp1
+            sz(iz)=ni_bd/max_density_set+(1.0d0-ni_bd/max_density_set)*tp2
 
             !!uniform source term
             !sr(ir)=1
@@ -638,7 +780,6 @@ subroutine set_ne_Te_ini
             !endif
         enddo
     enddo
-    sr(1)=0;sr(nr)=0;
     sz(1)=0;sz(nz)=0;
 
     !ni=ni;
@@ -649,20 +790,15 @@ subroutine set_ne_Te_ini
     sr_half=sr_half/maxval(sr_half)
     sz_half=sz_half/maxval(sz_half)
 
-    !PDF: density distribution probability
-    ir=1;pdf_ne_r(ir)=0;
-    ir=2;pdf_ne_r(ir)=pi*((dr*0.5)**2)*sr_half(ir)
-    do ir=3,nr-1
-        pdf_ne_r(ir)=pdf_ne_r(ir-1)+2*pi*(r2(ir)**2-r2(ir-1)**2)*sr_half(ir)
+    ! Radial CDF increments are the exact annular areas between adjacent
+    ! interpolation nodes times the same face-centred source shape.  This makes
+    ! the sampled radial distribution and the automatic inlet flux use one
+    ! discrete measure instead of two only asymptotically equivalent rules.
+    pdf_ne_r(1)=0.0d0
+    do ir=2,nr
+        pdf_ne_r(ir)=pdf_ne_r(ir-1)+pi*(r(ir)**2-r(ir-1)**2)*sr_half(ir)
     enddo
-    ir=nr;pdf_ne_r(ir)=pdf_ne_r(ir-1)+2*pi*(r(ir)**2-r2(ir-1)**2)*sr_half(ir)
-    pdf_ne_r=pdf_ne_r/maxval(pdf_ne_r) !normalization
-    do ir=1,nr
-        if(abs(pdf_ne_r(ir)-1.)<1e-20)then
-            pdf_ne_r(ir+1:nr)=2
-            exit
-        endif
-    enddo
+    pdf_ne_r=pdf_ne_r/pdf_ne_r(nr)
 
     iz=1;pdf_ne_z(iz)=0.
     iz=2;pdf_ne_z(iz)=0.5*dz*sz_half(iz)
@@ -685,28 +821,28 @@ subroutine set_ne_Te_ini
     ! Gaussian distribution: ni(r,z)=n0*exp(-r^2/(2*rw^2))*exp(-(z-zc)^2/(2*zw^2))
     !pdf_ne_source_r=pdf_ne_r
 
+    ! Define n0_set as the peak inlet density.  The small analytic background
+    ! is included in the source shape but the shape remains peak-normalised,
+    ! so n0_set*A_eff and the radial CDF describe exactly the same profile even
+    ! when n0_set differs from max_density_set.
+    source_beta=ni_bd/n0_set
     do ir=1,nrp
-        tp1=exp(-(r(ir)-r_inject_cener)**2/(2*width_ne_r**2)); !exp distribution
-        sr(ir)=1+max_density_set/ni_bd*tp1
+        tp1=exp(-(r_particle_inj(ir)-r_inject_cener)**2/(2*width_ne_r**2));
+        sr(ir)=source_beta+(1.0d0-source_beta)*tp1
     enddo
-    sr(1)=0;sr(nrp)=0;
     sr_half(2:nrp)=0.5*(sr(1:nrp-1)+sr(2:nrp))
-    sr_half(2:nrp)=sr_half(2:nrp)/maxval(sr_half(2:nrp))
 
-    !PDF: density distribution probability
-    ir=1;pdf_ne_source_r(ir)=0;
-    ir=2;pdf_ne_source_r(ir)=pi*((dr*0.5)**2)*sr_half(ir)
-    do ir=3,nrp-1
-        pdf_ne_source_r(ir)=pdf_ne_source_r(ir-1)+2*pi*(r2(ir)**2-r2(ir-1)**2)*sr_half(ir)
+    pdf_ne_source_r(1)=0.0d0
+    do ir=2,nrp
+        pdf_ne_source_r(ir)=pdf_ne_source_r(ir-1) &
+            +pi*(r_particle_inj(ir)**2-r_particle_inj(ir-1)**2)*sr_half(ir)
     enddo
-    ir=nrp;pdf_ne_source_r(ir)=pdf_ne_source_r(ir-1)+2*pi*(r(ir)**2-r2(ir-1)**2)*sr_half(ir)
-    pdf_ne_source_r=pdf_ne_source_r/maxval(pdf_ne_source_r) !normalization
-    do ir=1,nrp
-        if(abs(pdf_ne_source_r(ir)-1.)<1e-20)then
-            pdf_ne_source_r(ir+1:nrp)=2
-            exit
-        endif
-    enddo
+    source_effective_area=pdf_ne_source_r(nrp)
+    if(.not.ieee_is_finite(source_effective_area) .or. source_effective_area<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: analytic inlet radial CDF has zero effective area.'
+        error stop 69
+    endif
+    pdf_ne_source_r=pdf_ne_source_r/source_effective_area
 
 
     do iz=1,nz
@@ -827,19 +963,24 @@ subroutine power_ini
     diag_wall_downstream_cum=0_8
     diag_baffle_loss_cum=0_8
     diag_numeric_loss_cum=0_8
+    diag_numeric_loss_all_cum=0_8
     diag_pred_pass_actual_pass=0_8
     diag_pred_pass_actual_reflect=0_8
     diag_pred_reflect_actual_pass=0_8
     diag_pred_reflect_actual_reflect=0_8
+    diag_turn_before_diag_cum=0_8
+    diag_pred_pass_source_return_cum=0_8
+    diag_pred_reflect_source_return_cum=0_8
+    diag_pred_pass_wall_before_diag_cum=0_8
+    diag_pred_reflect_wall_before_diag_cum=0_8
     if(iswitch_online_diagnostics==1)call initialize_online_diagnostics
 end subroutine power_ini
 
 subroutine configure_variable_particles
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8 :: sigma_parallel,a_flux,normal_pdf,normal_cdf
-    real*8 :: source_shape_left,source_shape_right,background_ratio
-    integer*4 :: ir_source
 
     if (deltaNtype /= 1) then
         write(*,*) 'FATAL ERROR: only deltaNtype=1 is implemented.'
@@ -890,22 +1031,12 @@ subroutine configure_variable_particles
         inlet_flux_speed=vz0
     endif
 
-    ! Integrate the same Gaussian radial source shape used by the inlet CDF.
-    ! The small analytic-profile background is included and normalized so
-    ! n0_set denotes the on-axis inlet density.
-    background_ratio=1.0d17/max(n0_set,1.0d-30)
-    source_effective_area=0.0d0
-    do ir_source=1,nrp-1
-        source_shape_left=(background_ratio+exp(-(r(ir_source)-r_inject_cener)**2 &
-            /(2.0d0*width_ne_r**2)))/(1.0d0+background_ratio)
-        source_shape_right=(background_ratio+exp(-(r(ir_source+1)-r_inject_cener)**2 &
-            /(2.0d0*width_ne_r**2)))/(1.0d0+background_ratio)
-        ! Match the sampling CDF, which excludes the exact axis and wall nodes.
-        if(ir_source==1)source_shape_left=0.0d0
-        if(ir_source+1==nrp)source_shape_right=0.0d0
-        source_effective_area=source_effective_area+pi*(r(ir_source+1)**2-r(ir_source)**2) &
-            *0.5d0*(source_shape_left+source_shape_right)
-    enddo
+    ! set_ne_Te_ini[_file] records the unnormalised total of the very same
+    ! annular weights used to construct pdf_ne_source_r.
+    if(.not.ieee_is_finite(source_effective_area) .or. source_effective_area<=0.0d0)then
+        write(*,*) 'FATAL ERROR: inlet source effective area is nonfinite or nonpositive.'
+        error stop 70
+    endif
     source_area_manual_ratio=source_effective_area/max(2.0d0*pi*rp**2*Cr_guess,1.0d-30)
 
     if (z_inject_plane + max(vz0+6.0d0*sigma_parallel,inlet_flux_speed) * dt >= zd) then
@@ -960,6 +1091,7 @@ subroutine allocate_particle_arrays
     allocate(x_to_grid(1:n_capacity,1:2))
     allocate(particle_id(1:n_capacity))
     allocate(particle_origin(1:n_capacity),mirror_passed(1:n_capacity),mirror_predicted_pass(1:n_capacity))
+    allocate(mirror_turn_state(1:n_capacity))
     allocate(vz_inject(1:n_capacity))
     allocate(x_previous(1:n_capacity,1:3))
     x=0.0d0
@@ -972,6 +1104,7 @@ subroutine allocate_particle_arrays
     particle_origin=0
     mirror_passed=0
     mirror_predicted_pass=0
+    mirror_turn_state=0
     vz_inject=0.0d0
     x_previous=0.0d0
     np_loss_rec = n_capacity
@@ -1064,15 +1197,19 @@ subroutine mkdir_if_not_exist
     use the_whole_varibles
     implicit none
 
-    call mkdir_one_dir(outputDir)
-    if(len_trim(replayFieldDir)>0)call mkdir_one_dir(replayFieldDir)
-    if(len_trim(replayTrajectoryDir)>0)call mkdir_one_dir(replayTrajectoryDir)
+    ! The primary output directory is an immutable case artifact.  Creating it
+    ! unconditionally makes a concurrent/repeated launch fail instead of
+    ! reaching the many legacy status='replace' output opens below.
+    call mkdir_one_dir(outputDir,.true.)
+    if(len_trim(replayFieldDir)>0)call mkdir_one_dir(replayFieldDir,.false.)
+    if(len_trim(replayTrajectoryDir)>0)call mkdir_one_dir(replayTrajectoryDir,.false.)
 end subroutine mkdir_if_not_exist
 
-subroutine mkdir_one_dir(dir_name)
+subroutine mkdir_one_dir(dir_name,must_be_new)
     implicit none
     character(len=*), intent(in) :: dir_name
-    integer :: cmdstat
+    logical, intent(in) :: must_be_new
+    integer :: cmdstat,exitstat
     integer :: n
     character(len=600) :: cmd, dir_path, probe_path
 
@@ -1086,9 +1223,227 @@ subroutine mkdir_one_dir(dir_name)
         probe_path = trim(dir_path)//'\.'
     end if
 
-    cmd = 'if not exist "' // trim(probe_path) // '" mkdir "' // trim(dir_path) // '"'
-    call execute_command_line(trim(cmd), exitstat=cmdstat)
+    if(must_be_new)then
+        cmd = 'mkdir "' // trim(dir_path) // '"'
+    else
+        cmd = 'if not exist "' // trim(probe_path) // '" mkdir "' // trim(dir_path) // '"'
+    endif
+    cmdstat=0
+    exitstat=0
+    call execute_command_line(trim(cmd), wait=.true., exitstat=exitstat, cmdstat=cmdstat)
+    if(cmdstat/=0 .or. exitstat/=0)then
+        if(must_be_new)then
+            write(*,*) 'FATAL ERROR: output directory already exists or could not be created.'
+        else
+            write(*,*) 'FATAL ERROR: replay directory could not be created.'
+        endif
+        write(*,*) 'directory = ',trim(dir_path)
+        write(*,*) 'command status, exit status = ',cmdstat,exitstat
+        error stop 71
+    endif
 end subroutine mkdir_one_dir
+
+subroutine load_and_validate_build_provenance
+    use the_whole_varibles
+    implicit none
+    integer :: at_position
+    logical, external :: path_leaf_equals,path_has_trailing_separator,is_hex_identity
+
+    call get_required_environment('HYPIC_BUILD_VERSION',build_version,72)
+    call get_required_environment('HYPIC_BUILD_TAG',build_tag,73)
+    call get_required_environment('HYPIC_BUILD_COMMIT',build_commit,74)
+    call get_required_environment('HYPIC_EXE_SHA256',build_exe_sha256,75)
+    call get_required_environment('HYPIC_MANIFEST_SHA256',build_manifest_sha256,76)
+    call get_required_environment('HYPIC_BUILD_TYPE',build_type,77)
+    call get_required_environment('HYPIC_CASE_NAME',run_case_name,78)
+    call get_required_environment('HYPIC_NML_SHA256',run_nml_sha256,79)
+
+    if(trim(build_tag)/='v'//trim(build_version))then
+        write(*,*) 'FATAL ERROR: build tag/version identity mismatch.'
+        write(*,*) 'version, tag = ',trim(build_version),' ',trim(build_tag)
+        error stop 80
+    endif
+    at_position=index(trim(run_case_name),'@')
+    if(at_position<=1 .or. at_position>=len_trim(run_case_name) .or. &
+        trim(run_case_name(1:at_position-1))/=trim(build_version))then
+        write(*,*) 'FATAL ERROR: case name does not match the executable build version.'
+        write(*,*) 'case, version = ',trim(run_case_name),' ',trim(build_version)
+        error stop 81
+    endif
+    if(.not.path_leaf_equals(nmlfile,trim(run_case_name)//'.nml'))then
+        write(*,*) 'FATAL ERROR: NML filename does not match HYPIC_CASE_NAME.'
+        write(*,*) 'NML, case = ',trim(nmlfile),' ',trim(run_case_name)
+        error stop 82
+    endif
+    if(.not.path_leaf_equals(outputDir,run_case_name) .or. &
+        .not.path_leaf_equals(replayFieldDir,run_case_name) .or. &
+        .not.path_leaf_equals(replayTrajectoryDir,run_case_name))then
+        write(*,*) 'FATAL ERROR: output/replay directory leaf must equal the case name.'
+        write(*,*) 'case = ',trim(run_case_name)
+        write(*,*) 'outputDir = ',trim(outputDir)
+        write(*,*) 'replayFieldDir = ',trim(replayFieldDir)
+        write(*,*) 'replayTrajectoryDir = ',trim(replayTrajectoryDir)
+        error stop 83
+    endif
+    if(.not.path_has_trailing_separator(outputDir) .or. &
+        .not.path_has_trailing_separator(replayFieldDir) .or. &
+        .not.path_has_trailing_separator(replayTrajectoryDir))then
+        write(*,*) 'FATAL ERROR: output/replay directories must end in a path separator.'
+        write(*,*) 'Legacy output routines append filenames directly to these paths.'
+        error stop 86
+    endif
+    if(.not.is_hex_identity(build_commit,40) .or. &
+        .not.is_hex_identity(build_exe_sha256,64) .or. &
+        .not.is_hex_identity(build_manifest_sha256,64) .or. &
+        .not.is_hex_identity(run_nml_sha256,64))then
+        write(*,*) 'FATAL ERROR: malformed Git/SHA256 build provenance.'
+        error stop 84
+    endif
+end subroutine load_and_validate_build_provenance
+
+subroutine get_required_environment(variable_name,variable_value,error_code)
+    implicit none
+    character(len=*), intent(in) :: variable_name
+    character(len=*), intent(out) :: variable_value
+    integer, intent(in) :: error_code
+    integer :: actual_length,env_status
+
+    variable_value=''
+    call get_environment_variable(trim(variable_name),variable_value, &
+        length=actual_length,status=env_status,trim_name=.true.)
+    if(env_status/=0 .or. actual_length<1 .or. actual_length>len(variable_value))then
+        write(*,*) 'FATAL ERROR: missing or truncated release provenance environment.'
+        write(*,*) 'variable = ',trim(variable_name)
+        error stop error_code
+    endif
+end subroutine get_required_environment
+
+logical function path_leaf_equals(path_value,expected_leaf)
+    implicit none
+    character(len=*), intent(in) :: path_value,expected_leaf
+    integer :: first,last,j
+
+    path_leaf_equals=.false.
+    last=len_trim(path_value)
+    do while(last>0 .and. (path_value(last:last)=='\' .or. path_value(last:last)=='/'))
+        last=last-1
+    enddo
+    if(last<1)return
+    first=1
+    do j=last,1,-1
+        if(path_value(j:j)=='\' .or. path_value(j:j)=='/')then
+            first=j+1
+            exit
+        endif
+    enddo
+    if(first>last)return
+    path_leaf_equals=trim(path_value(first:last))==trim(expected_leaf)
+end function path_leaf_equals
+
+logical function path_has_trailing_separator(path_value)
+    implicit none
+    character(len=*), intent(in) :: path_value
+    integer :: last
+
+    path_has_trailing_separator=.false.
+    last=len_trim(path_value)
+    if(last<1)return
+    path_has_trailing_separator=path_value(last:last)=='\' .or. path_value(last:last)=='/'
+end function path_has_trailing_separator
+
+logical function is_hex_identity(value,required_length)
+    implicit none
+    character(len=*), intent(in) :: value
+    integer, intent(in) :: required_length
+    integer :: j
+
+    is_hex_identity=.false.
+    if(len_trim(value)/=required_length)return
+    do j=1,required_length
+        if(index('0123456789abcdefABCDEF',value(j:j))==0)return
+    enddo
+    is_hex_identity=.true.
+end function is_hex_identity
+
+subroutine archive_input_nml
+    use the_whole_varibles
+    implicit none
+    integer :: cmdstat,exitstat
+    character(len=900) :: copy_command,archive_path
+
+    archive_path=trim(outputDir)//'1input.nml'
+    copy_command='copy /B "'//trim(nmlfile)//'" "'//trim(archive_path)// &
+        '" >nul && attrib +R "'//trim(archive_path)//'"'
+    cmdstat=0
+    exitstat=0
+    call execute_command_line(trim(copy_command),wait=.true.,exitstat=exitstat,cmdstat=cmdstat)
+    if(cmdstat/=0 .or. exitstat/=0)then
+        write(*,*) 'FATAL ERROR: input NML could not be archived in the immutable case output.'
+        write(*,*) 'source, destination = ',trim(nmlfile),' ',trim(archive_path)
+        error stop 89
+    endif
+end subroutine archive_input_nml
+
+subroutine record_build_provenance
+    use the_whole_varibles
+    implicit none
+    integer :: provenance_unit,open_status,write_status,close_status,cmdstat,exitstat
+    character(len=700) :: provenance_path,attrib_command
+
+    if(outputDir(len_trim(outputDir):len_trim(outputDir))=='\' .or. &
+        outputDir(len_trim(outputDir):len_trim(outputDir))=='/')then
+        provenance_path=trim(outputDir)//'1build_provenance.dat'
+    else
+        provenance_path=trim(outputDir)//'\1build_provenance.dat'
+    endif
+    open(newunit=provenance_unit,file=trim(provenance_path),status='new', &
+        action='write',iostat=open_status)
+    if(open_status/=0)then
+        write(*,*) 'FATAL ERROR: immutable build provenance file could not be created.'
+        write(*,*) 'path, iostat = ',trim(provenance_path),open_status
+        error stop 85
+    endif
+    write(provenance_unit,'(a)',iostat=write_status) 'schema=1'
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'case='//trim(run_case_name)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'version='//trim(build_version)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'tag='//trim(build_tag)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'commit='//trim(build_commit)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'exe_sha256='//trim(build_exe_sha256)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'manifest_sha256='//trim(build_manifest_sha256)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'build_type='//trim(build_type)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'nml_path='//trim(nmlfile)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'nml_sha256='//trim(run_nml_sha256)
+    if(write_status/=0)goto 900
+    close(provenance_unit,iostat=close_status)
+    if(close_status/=0)then
+        write(*,*) 'FATAL ERROR: immutable build provenance file could not be closed.'
+        error stop 87
+    endif
+    attrib_command='attrib +R "'//trim(provenance_path)//'"'
+    cmdstat=0
+    exitstat=0
+    call execute_command_line(trim(attrib_command),wait=.true.,exitstat=exitstat,cmdstat=cmdstat)
+    if(cmdstat/=0 .or. exitstat/=0)then
+        write(*,*) 'FATAL ERROR: build provenance file could not be marked read-only.'
+        error stop 92
+    endif
+    return
+
+900 continue
+    close(provenance_unit,iostat=close_status)
+    write(*,*) 'FATAL ERROR: immutable build provenance file could not be written.'
+    write(*,*) 'path, iostat = ',trim(provenance_path),write_status
+    error stop 88
+end subroutine record_build_provenance
 
 subroutine setRec
     use the_whole_varibles

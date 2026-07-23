@@ -66,6 +66,7 @@ module the_whole_varibles
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max
     real*8 :: om,omc2,ds,time_Maxwell,ptotal,ptotal_inside,ptotal_boundary,ptotal_applied,Res_p,m_real
     real*8 :: fdfd_relative_residual_max=0.0d0
+    real*8 :: fdfd_axis_regularity_relative_error=0.0d0
     real*8 :: fdfd_species_tensor_relative_error=0.0d0
     real*8 :: ptotal_species(1:2)=0.0d0
     real*8 :: ptotal_species_applied(1:2)=0.0d0
@@ -87,6 +88,10 @@ module the_whole_varibles
     !initial
     integer:: iswitch_display,i_switch_B0,iswitch_dielectric,i_switch_power_mode,i_switch_MHD_Te,use_file_defined_density
     integer:: export_real_B0
+    ! This switch controls collisions only in the cold-electron part of
+    ! iswitch_dielectric=3.  Cold models 1/2 retain their legacy collisional
+    ! response, while the kinetic-electron model 4 remains collisionless.
+    integer :: iswitch_fdfd_electron_collisions = 0
     integer :: iswitch_v_closure_type
     integer :: k_closure_type = 1
     real*8 :: bz_max,ti_ini,te_ini,pn,B0_correction_factor,B_resonance,t_power_on,nn,max_density_set,ni_ave_ratio
@@ -104,12 +109,15 @@ module the_whole_varibles
     integer, allocatable::i_plasma_region(:,:)
     integer*4 :: iswitch_baffle=0, iswitch_zBaffle=0, iswitch_cancel_Erf_before_peak=0
     integer*4 :: iswitch_particle_baffle=0
+    integer*4 :: iswitch_wall_expansion=0
     integer*4 :: iswitch_electrostatic_field=1, iswitch_cancel_Es_before_peak=0
     integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
     real*8 :: irf_mean,n_mean=1
     real*8 :: rp,zp,d2r,d2z
     real*8 :: dr,dz,rs,rd,rl,zs,zd,zl,ra,za,r1,drz,dr22,dz22,dr_2,dz_2
+    real*8 :: wall_expansion_z=0.0d0, wall_expansion_slope=0.0d0
+    real*8 :: wall_expansion_max_radius=0.0d0
     real*8 :: zBaffle=-0.08d0, dzBaffle=0.01d0, rBaffle=-1.0d0, zBPeak=0.0d0
     real*8 :: tp1,tp2,tp3
     real*8, allocatable :: r(:),z(:),r2(:)
@@ -120,6 +128,14 @@ module the_whole_varibles
     integer :: date_time(8,2), timefunc_int(8,2),func_time_count(8,2),i_count=0;
     real*8 :: timefunc_int_real(8,2),time_run
     real*8 :: t=0,dt,td,run_time_0=0,run_time_1
+    ! Periodic simulation events are scheduled by integer time-step counts.
+    ! Physical time is reconstructed as t=it*dt, so binary floating-point
+    ! roundoff cannot delay a one-period event by one full particle step.
+    integer*4 :: steps_per_rf_period=1, total_run_steps=0
+    integer*4 :: fdfd_interval_steps=1, diagnostic_interval_steps=1
+    integer*4 :: power_window_steps=1, performance_interval_steps=1
+    integer*4 :: rec_evolution_steps=1, rec_trajectory_steps=1
+    integer*4 :: rf_power_on_step=0, rf_power_end_step=0
     Real*8 :: func_time(1:10)=0, time_diff(1:2)=0,fun_te_time(1:10)=0,time_te_diff(1:2)=0
     Real*8 :: tau_E_ave=1e-6,tau_p_ave=1e-6
     integer*4:: n_pic,ip_loss_rec=0 ,ip_loss_for_tau_p=0
@@ -130,6 +146,8 @@ module the_whole_varibles
     real*8, allocatable :: life_and_ek(:,:)
     integer*4, allocatable :: particle_id(:)
     integer*4, allocatable :: particle_origin(:), mirror_passed(:), mirror_predicted_pass(:)
+    ! 0: never observed downstream-going, 1: armed, 2: first pre-diagnostic turn counted.
+    integer*4, allocatable :: mirror_turn_state(:)
     integer*4 :: particle_id_counter=0
     real*8, allocatable :: vz_inject(:)
     real*8, allocatable :: x_previous(:,:)
@@ -154,10 +172,22 @@ module the_whole_varibles
     integer(kind=8) :: diag_peak_pass_cum=0_8, diag_source_return_cum=0_8
     integer(kind=8) :: diag_downstream_exit_cum=0_8, diag_wall_upstream_cum=0_8
     integer(kind=8) :: diag_wall_downstream_cum=0_8, diag_baffle_loss_cum=0_8
-    integer(kind=8) :: diag_numeric_loss_cum=0_8
+    ! The injected-only counter participates in the inlet fate closure.  The
+    ! all-origin counter independently exposes numerical loss of initial fill.
+    integer(kind=8) :: diag_numeric_loss_cum=0_8,diag_numeric_loss_all_cum=0_8
+    ! Legacy mixed-failure counters remain allocated for source compatibility,
+    ! but are no longer updated or written; use the split terminal counters.
     integer(kind=8) :: diag_pred_pass_actual_pass=0_8, diag_pred_pass_actual_reflect=0_8
     integer(kind=8) :: diag_pred_reflect_actual_pass=0_8, diag_pred_reflect_actual_reflect=0_8
-    real*8 :: loading_stability_data(1:3,1:20)=0.0d0
+    integer(kind=8) :: diag_turn_before_diag_cum=0_8
+    integer(kind=8) :: diag_pred_pass_source_return_cum=0_8
+    integer(kind=8) :: diag_pred_reflect_source_return_cum=0_8
+    integer(kind=8) :: diag_pred_pass_wall_before_diag_cum=0_8
+    integer(kind=8) :: diag_pred_reflect_wall_before_diag_cum=0_8
+    ! particle loading, FDFD loading, kinetic energy per active particle,
+    ! and active inventory.  An open source/loss system is not steady merely
+    ! because its loading happens to be flat while its inventory still drifts.
+    real*8 :: loading_stability_data(1:4,1:20)=0.0d0
     real*8 :: loading_cv_percent=0.0d0, loading_s_percent=0.0d0
     real*8 :: loading_cv_history(1:20)=0.0d0, loading_s_history(1:20)=0.0d0
     real*8 :: convergence_start_t=-1.0d0
@@ -228,6 +258,17 @@ module the_whole_varibles
     character(len=256) :: kapDir
     character(len=256) :: plasmaLoadDir
 
+    ! Immutable release/case identity supplied by run.bat after it validates
+    ! the tagged build manifest and hashes the executable and input NML.
+    character(len=32)  :: build_version=''
+    character(len=40)  :: build_tag=''
+    character(len=64)  :: build_commit=''
+    character(len=64)  :: build_exe_sha256=''
+    character(len=64)  :: build_manifest_sha256=''
+    character(len=32)  :: build_type=''
+    character(len=64)  :: run_case_name=''
+    character(len=64)  :: run_nml_sha256=''
+
     integer*4 :: mTruncation
 
     integer :: iswitch_specific_mode
@@ -293,6 +334,36 @@ module the_whole_varibles
 
     real*8 :: Ti_inj_perp, Ti_inj_para
     real*8 :: vi_ex_inj_perp, vi_ex_inj_para
+
+contains
+
+    pure logical function scheduled_fraction_event(step,total_steps,event_count)
+        implicit none
+        integer(kind=8), intent(in) :: step,total_steps,event_count
+
+        scheduled_fraction_event=.false.
+        if(step<1 .or. step>total_steps .or. total_steps<1 .or. event_count<1)return
+        scheduled_fraction_event=(step*event_count)/total_steps &
+            > ((step-1_8)*event_count)/total_steps
+    end function scheduled_fraction_event
+
+    pure real*8 function wall_radius(z_query)
+        implicit none
+        real*8, intent(in) :: z_query
+
+        wall_radius=rp
+        if(iswitch_wall_expansion==1 .and. z_query>wall_expansion_z)then
+            wall_radius=min(wall_expansion_max_radius, &
+                rp+wall_expansion_slope*(z_query-wall_expansion_z))
+        endif
+    end function wall_radius
+
+    pure logical function particle_inside_wall(x_query,y_query,z_query)
+        implicit none
+        real*8, intent(in) :: x_query,y_query,z_query
+
+        particle_inside_wall=sqrt(x_query*x_query+y_query*y_query)<wall_radius(z_query)
+    end function particle_inside_wall
 end module the_whole_varibles
 
 Program hypic
@@ -332,12 +403,14 @@ Program hypic
     call particles_initialization
     call power_ini
 
-    it=0;t=0;
+    it=0;t=0.0d0
     if(iswitch_display/=0) write(*,*)'Main loop is running.'
-    do while(1)
-        it=it+1; t=t+dt
+    do while(it<total_run_steps)
+        it=it+1
+        t=real(it,8)*dt
 
-        if(iswitch_rf_solver==1 .and. mod(t,dt_run_fdfd)<dt  .and. t>t_power_on .and. t<t_power_end )then
+        if(iswitch_rf_solver==1 .and. mod(it,fdfd_interval_steps)==0 .and. &
+            it>rf_power_on_step .and. it<=rf_power_end_step)then
             call prepareStatisticForFDFD
             call set_ne_Te
             call maxwell_FDFD
@@ -348,7 +421,8 @@ Program hypic
         ! refresh.  Otherwise the last cached field can remain on forever after
         ! t_power_end.
         state_power_on_off=0.0d0
-        if(iswitch_rf_solver==1 .and. t>t_power_on .and. t<t_power_end)state_power_on_off=1.0d0
+        if(iswitch_rf_solver==1 .and. it>rf_power_on_step .and. &
+            it<=rf_power_end_step)state_power_on_off=1.0d0
 
         call escape_and_inject
         call mover
@@ -363,7 +437,7 @@ Program hypic
 
         call find_power
         if(iswitch_online_diagnostics==1)then
-            if(mod(t,real(diagnostic_interval_periods,8)*trf)<dt)call record_online_diagnostics
+            if(mod(it,diagnostic_interval_steps)==0)call record_online_diagnostics
         endif
         call rec_time_ave     
         call rec_time_trajectory        
@@ -371,7 +445,6 @@ Program hypic
         call display_main
         if(simulation_converged==1 .and. convergence_prompt_done==0) call handle_convergence_prompt
         if(convergence_exit_requested==1) exit
-        if( t>td ) exit
     enddo
 
     ! call resetParameters
@@ -382,5 +455,6 @@ Program hypic
     close(43)
     call display_main
     if(iswitch_play_trajectory==1) call play_trajectory
+    call record_run_status
     write(*,*) 'code running has finished !!! '
 End Program hypic

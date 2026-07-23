@@ -1,9 +1,10 @@
 subroutine grid_ini
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer::ir1,ir2,ir3,iz1,iz2,i1,i2,i4
 
-    real*8 :: r_var_1, r_met_1, z_vac_1
+    real*8 :: r_var_1, r_met_1, z_vac_1,r_grid_boundary,alignment_tolerance
     integer :: nmlid
 
     namelist /gridConfig/ &
@@ -11,15 +12,30 @@ subroutine grid_ini
         & r_met_1, &
         & z_vac_1, &
         & nr,      &
-        & nz
+        & nz, &
+        & iswitch_wall_expansion, &
+        & wall_expansion_z, &
+        & wall_expansion_slope, &
+        & wall_expansion_max_radius
 
     ! default value, can be changed by namelist 
     nr=101
-    nz=301 
+    nz=301
+    iswitch_wall_expansion=0
+    wall_expansion_z=0.0d0
+    wall_expansion_slope=0.0d0
+    wall_expansion_max_radius=0.0d0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=gridConfig)
     close(nmlid)    
+
+    if(.not.ieee_is_finite(r_var_1) .or. .not.ieee_is_finite(r_met_1) .or. &
+        .not.ieee_is_finite(z_vac_1) .or. r_var_1<=0.0d0 .or. &
+        r_met_1<=r_var_1 .or. z_vac_1<=0.0d0 .or. nr<3 .or. nz<3)then
+        write(*,*) 'FATAL ERROR: grid dimensions must be finite, ordered, positive, and have at least 3 nodes.'
+        error stop 39
+    endif
 
 
     !Device configuration
@@ -73,6 +89,20 @@ subroutine grid_ini
     rp=maxval(r_vac)
     nrp=1+nint((nr-1)*(rp-rs)/rl)  ;
     !nrp=maxval(nr_vac)
+    if(nrp<2 .or. nrp>=nr)then
+        write(*,*) 'FATAL ERROR: plasma-wall grid index must lie strictly inside the radial domain.'
+        write(*,*) 'rp, nrp, nr = ',rp,nrp,nr
+        error stop 46
+    endif
+    r_grid_boundary=rs+dr*real(nrp-1,8)
+    alignment_tolerance=1.0d-10*max(abs(rp),abs(dr),tiny(1.0d0))
+    if(abs(r_grid_boundary-rp)>alignment_tolerance)then
+        write(*,*) 'FATAL ERROR: rp must coincide with a radial grid node.'
+        write(*,*) 'Particle wall and FDFD/source boundary would otherwise disagree.'
+        write(*,*) 'requested rp, nearest grid radius, difference = ', &
+            rp,r_grid_boundary,r_grid_boundary-rp
+        error stop 47
+    endif
 
 
     allocate (r(1:nr),z(1:nz),r2(1:nr),th(1:nth),r_particle_inj(1:nrp))
@@ -89,6 +119,40 @@ subroutine grid_ini
     do iz=1,nz
         z(iz)=zs+dz*(real(iz)-1.)
     end do
+
+    if(iswitch_wall_expansion/=0 .and. iswitch_wall_expansion/=1)then
+        write(*,*) 'FATAL ERROR: iswitch_wall_expansion must be 0 or 1.'
+        error stop 40
+    endif
+    if(iswitch_wall_expansion==1)then
+        if(.not.ieee_is_finite(wall_expansion_z) .or. &
+            .not.ieee_is_finite(wall_expansion_slope) .or. &
+            .not.ieee_is_finite(wall_expansion_max_radius))then
+            write(*,*) 'FATAL ERROR: particle-wall expansion controls must be finite.'
+            error stop 48
+        endif
+        if(wall_expansion_z<zs .or. wall_expansion_z>=zd)then
+            write(*,*) 'FATAL ERROR: wall_expansion_z must lie inside [zs,zd).'
+            error stop 41
+        endif
+        if(wall_expansion_slope<=0.0d0)then
+            write(*,*) 'FATAL ERROR: wall_expansion_slope must be positive.'
+            error stop 42
+        endif
+        if(wall_expansion_max_radius<=rp)then
+            write(*,*) 'FATAL ERROR: wall_expansion_max_radius must be greater than rp.'
+            error stop 43
+        endif
+        if(wall_expansion_max_radius>r(nr)-dr)then
+            write(*,*) 'FATAL ERROR: wall_expansion_max_radius exceeds r(nr)-dr.'
+            error stop 44
+        endif
+        if(iswitch_electrostatic_field/=0 .or. iswitch_rf_solver/=0 .or. iswitch_mcc/=0)then
+            write(*,*) 'FATAL ERROR: particle-only wall expansion requires Es, RF, and MCC off.'
+            write(*,*) 'Set iswitch_electrostatic_field=0, iswitch_rf_solver=0, iswitch_mcc=0.'
+            error stop 45
+        endif
+    endif
 
     d2r=2.*dr ; d2z=2.*dz;
     dr22=dr**2; dz22=dz**2;

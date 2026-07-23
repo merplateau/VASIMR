@@ -6,6 +6,7 @@ subroutine display_main
     logical,save::first_log_display=.true.
     real*8::r_max(1:n6),tau_eq(1:nr,1:nz),nu_0,veq,loss_power
     real*8::eta_hours,absorbed_loading,deposited_loading
+    real*8::ek_i_display,ek_e_display,ti_display,te_display
     call find_func_cputime_1_of_2  !-------------------1/2
 
     loss_power=power_loss_ave(3)
@@ -17,16 +18,20 @@ subroutine display_main
 
         !if((mod(t,t_show)<dt .or. it==1) .and. (iswitch_display/=0))then
 
-        Ek_i_ave=0.
+        ek_i_display=0.0d0
         do ip=1,n_active
-            Ek_i_ave=Ek_i_ave+mass_q_i_05*sum(v(ip,1:3)**2); !ev
+            ek_i_display=ek_i_display+mass_q_i_05*sum(v(ip,1:3)**2) !eV
         enddo
-        Ek_e_ave=mass_q_e_05*sum(v_e(1:n_active,1:3)**2); !ev
-
-        Ek_i_ave=Ek_i_ave/real(n_active) !ev
-        Ek_e_ave=Ek_e_ave/real(n_active) !ev
-        ti_ave=Ek_i_ave/1.5
-        te_ave=Ek_e_ave/1.5
+        ek_e_display=mass_q_e_05*sum(v_e(1:n_active,1:3)**2) !eV
+        if(n_active>0)then
+            ek_i_display=ek_i_display/real(n_active,8)
+            ek_e_display=ek_e_display/real(n_active,8)
+        else
+            ek_i_display=0.0d0
+            ek_e_display=0.0d0
+        endif
+        ti_display=ek_i_display/1.5d0
+        te_display=ek_e_display/1.5d0
 
         tau_eq=sqrt(-1.)
         do ir=1,nr
@@ -86,8 +91,9 @@ subroutine display_main
             write(*, "('ln_A =', f10.2)") ln_A
             write(*,*)
 
-            write(*, "('T_i =', es10.2,' eV,  ','T_e =', es10.2,' eV')") ti_ave,te_ave
-            write(*, "('<Ek_ion> =', es10.2,' eV,  ','<Ek_ele> =', es10.2,' eV')") Ek_i_ave, Ek_e_ave
+            write(*, "('T_i =', es10.2,' eV,  ','T_e =', es10.2,' eV')") ti_display,te_display
+            write(*, "('<Ek_ion> =', es10.2,' eV,  ','<Ek_ele> =', es10.2,' eV')") &
+                ek_i_display,ek_e_display
             write(*, "('max te_in_FDFD =', es10.2,' eV,  ','min T_e =', es10.2,' eV')") maxval(te_mhd),minval(te_mhd)
             write(*, "('average kinetic energy of emitted ions =', es10.2,' eV')") Ek_loss_ave(4)
             !write(*, "('propulsive efficiency =', f7.1,' %')") 100*(power_loss_ave(2)+power_loss_ave(4))/(sum(power_loss_ave(1:4))+1e-10)
@@ -151,8 +157,16 @@ subroutine display_main
                 esc//'[2K', tp1*100.0d0, eta_hours, max(ifig-1,0), n_pic
             write(*, "(a)") esc//'[2K'
             write(*, "(a,'-PARAMETER--------------------------------------------------------VALUE-')") esc//'[2K'
-            write(*, "(a,' P/ABS, P/DEP',38x,f7.2,', ',f7.2,' mOhm')") &
-                esc//'[2K', absorbed_loading, deposited_loading
+            if(abs(absorbed_loading)<9999.995d0 .and. abs(deposited_loading)<9999.995d0)then
+                write(*, "(a,' P/ABS, P/DEP',38x,f7.2,', ',f7.2,' mOhm')") &
+                    esc//'[2K', absorbed_loading, deposited_loading
+            else
+                ! A deliberately pathological boundary regression can exceed
+                ! the compact fixed-point field.  Scientific fallback keeps
+                ! diagnostics alive instead of raising a formatted-I/O error.
+                write(*, "(a,' P/ABS, P/DEP',32x,es10.2,', ',es10.2,' mOhm')") &
+                    esc//'[2K', absorbed_loading, deposited_loading
+            endif
             write(*, "(a,' T/ICR, T/ALL',38x,f7.3,', ',f7.2,' mN  ')") &
                 esc//'[2K', thrust_source*1.0d3, thrust_total*1.0d3
             write(*, "(a,' ISP/G, ISP/P',38x,f7.1,', ',f7.1,' s   ')") &
@@ -241,6 +255,34 @@ subroutine handle_convergence_prompt
     endif
 end subroutine handle_convergence_prompt
 
+
+subroutine record_run_status
+    USE the_whole_varibles
+    implicit none
+    integer :: ios_status
+    character(len=32) :: completion_reason
+
+    completion_reason='stopped'
+    if(it>=total_run_steps)then
+        completion_reason='max_steps'
+    else if(simulation_converged==1 .and. convergence_exit_requested==1)then
+        completion_reason='converged'
+    endif
+
+    ! This file is written only on the normal program epilogue.  Its absence
+    ! distinguishes an interrupted/crashed run from a clean early convergence.
+    open(unit=92,file=trim(outputDir)//trim('1run_status.dat'), &
+        status='replace',action='write',iostat=ios_status)
+    if(ios_status/=0)return
+    write(92,'(a)') 'status clean_complete'
+    write(92,'(a,1x,a)') 'reason',trim(completion_reason)
+    write(92,'(a,1x,i0)') 'final_it',it
+    write(92,'(a,1x,i0)') 'total_run_steps',total_run_steps
+    write(92,'(a,1x,i0)') 'simulation_converged',simulation_converged
+    close(92)
+end subroutine record_run_status
+
+
 subroutine lowercase_inplace(text)
     implicit none
     character(len=*),intent(inout)::text
@@ -261,10 +303,8 @@ subroutine record_loading_history(event_type)
     integer*4 :: event_type
     integer*4 :: ip_rec
     integer*4 :: ierror_log
-    real*8 :: absorbed_loading, deposited_loading
+    real*8 :: absorbed_loading, deposited_loading, Ek_per_active_particle_joules
     real*8 :: Ek_i_total, Ek_e_total
-
-    if(iswitch_log/=1)return
 
     Ek_i_total=0.0d0
     do ip_rec=1,n_active
@@ -272,6 +312,10 @@ subroutine record_loading_history(event_type)
     enddo
     Ek_e_total=mass_q_e_05*sum(v_e(1:n_active,1:3)**2)
     Ek_total_current_joules=Ek_i_total*n_macro*qe_abs
+    ! Keep total kinetic energy in the history file for inventory and energy
+    ! accounting, but use energy per active particle for stability so open-system
+    ! particle accumulation is not mistaken for a thermal-energy drift.
+    Ek_per_active_particle_joules=Ek_total_current_joules/max(real(n_active,8),1.0d0)
 
     absorbed_loading=0.0d0
     deposited_loading=0.0d0
@@ -283,8 +327,12 @@ subroutine record_loading_history(event_type)
     ! Maxwell/FDFD refreshes can occur between particle power windows.  They are
     ! useful log events, but must not be mixed into the particle convergence CV.
     if(event_type==1)then
-        call update_loading_stability(absorbed_loading,deposited_loading,Ek_total_current_joules)
+        call update_loading_stability(absorbed_loading,deposited_loading,Ek_per_active_particle_joules)
     endif
+
+    ! Convergence is a runtime-control feature.  Keep updating it even when the
+    ! optional history file is disabled; iswitch_log gates only the file write.
+    if(iswitch_log/=1)return
 
 300 format(i4,1x,e14.7,1x,i12,3(1x,e14.7))
     open(unit=44,file=trim(outputDir)//trim('1loading_history.dat'), &
@@ -297,15 +345,42 @@ end subroutine record_loading_history
 
 subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     USE the_whole_varibles
+    USE, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer*4 :: n_hist,i_comp,i_hist
-    real*8 :: absorbed_loading,deposited_loading,ek_total
-    real*8 :: values(1:3),mean_x,std_x,cv_x,s_x
-    real*8 :: sum_i,sum_i2,sum_x,sum_ix,denom,a_fit
+    real*8,intent(in) :: absorbed_loading,deposited_loading,ek_total
+    real*8 :: values(1:4),mean_x,std_x,cv_x,s_x
+    real*8 :: sum_i,sum_i2,sum_x,sum_ix,denom,a_fit,scale_x,mean_floor,variance_x
+    logical :: window_valid
+    real*8,parameter :: invalid_stability_percent=99.0d0
+    real*8,parameter :: relative_mean_floor=1.0d-12
+    ! Loading components are in mOhm; energy is J per active macro-particle;
+    ! the fourth component is the active macro-particle inventory.
+    ! These floors reject numerical zero while staying many orders below the
+    ! physical values in the production cases.
+    real*8,parameter :: absolute_mean_floor(1:4)= &
+        (/1.0d-12,1.0d-12,1.0d-30,1.0d0/)
 
     values(1)=absorbed_loading
     values(2)=deposited_loading
     values(3)=ek_total
+    values(4)=real(n_active,8)
+    if(.not. all(ieee_is_finite(values)))then
+        error stop 'nonfinite input in update_loading_stability'
+    endif
+
+    ! An RF-off power window is not a zero-loading sample.  Reset the complete
+    ! rolling state so the first powered window starts with a clean history.
+    if(iswitch_rf_solver/=1 .or. state_power_on_off<=0.5d0)then
+        loading_stability_data(:,1:20)=0.0d0
+        loading_cv_history(1:20)=0.0d0
+        loading_s_history(1:20)=0.0d0
+        loading_cv_percent=0.0d0
+        loading_s_percent=0.0d0
+        loading_stability_count=0
+        convergence_start_t=-1.0d0
+        return
+    endif
 
     if(loading_stability_count<20)then
         loading_stability_count=loading_stability_count+1
@@ -320,10 +395,18 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     loading_cv_percent=0.0d0
     loading_s_percent=0.0d0
     if(n_hist<2)then
-        loading_cv_history(n_hist)=0.0d0
-        loading_s_history(n_hist)=0.0d0
+        if(any(values<=max(absolute_mean_floor, &
+            relative_mean_floor*abs(values))))then
+            loading_cv_percent=invalid_stability_percent
+            loading_s_percent=invalid_stability_percent
+        endif
+        loading_cv_history(n_hist)=loading_cv_percent
+        loading_s_history(n_hist)=loading_s_percent
         convergence_start_t=-1.0d0
         return
+    endif
+    if(.not. all(ieee_is_finite(loading_stability_data(:,1:n_hist))))then
+        error stop 'nonfinite loading stability history'
     endif
 
     sum_i=0.0d0
@@ -333,30 +416,62 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         sum_i2=sum_i2+real(i_hist*i_hist,8)
     enddo
     denom=real(n_hist,8)*sum_i2-sum_i*sum_i
+    if(.not. ieee_is_finite(denom) .or. denom<=0.0d0)then
+        error stop 'invalid loading stability regression denominator'
+    endif
 
-    do i_comp=1,3
+    window_valid=.true.
+    do i_comp=1,size(values)
+        scale_x=maxval(abs(loading_stability_data(i_comp,1:n_hist)))
         sum_x=sum(loading_stability_data(i_comp,1:n_hist))
         mean_x=sum_x/real(n_hist,8)
-        std_x=sqrt(sum((loading_stability_data(i_comp,1:n_hist)-mean_x)**2)/real(n_hist,8))
-        if(abs(mean_x)>1.0d-300)then
-            cv_x=std_x/abs(mean_x)
-        else
-            cv_x=0.0d0
+        mean_floor=max(absolute_mean_floor(i_comp),relative_mean_floor*scale_x)
+        if(.not. ieee_is_finite(scale_x) .or. .not. ieee_is_finite(sum_x) .or. &
+            .not. ieee_is_finite(mean_x) .or. .not. ieee_is_finite(mean_floor))then
+            error stop 'nonfinite loading stability mean'
         endif
+        ! All four stability observables are physically positive.  A zero,
+        ! negative, or cancellation-scale mean cannot demonstrate convergence.
+        if(mean_x<=mean_floor)then
+            window_valid=.false.
+            exit
+        endif
+
+        variance_x=sum((loading_stability_data(i_comp,1:n_hist)-mean_x)**2) &
+            /real(n_hist,8)
+        if(.not. ieee_is_finite(variance_x) .or. variance_x<0.0d0)then
+            error stop 'invalid loading stability variance'
+        endif
+        std_x=sqrt(variance_x)
+        cv_x=std_x/abs(mean_x)
         loading_cv_percent=max(loading_cv_percent,100.0d0*cv_x)
 
         sum_ix=0.0d0
         do i_hist=1,n_hist
             sum_ix=sum_ix+real(i_hist,8)*loading_stability_data(i_comp,i_hist)
         enddo
-        if(denom>0.0d0 .and. abs(mean_x)>1.0d-300)then
-            a_fit=(real(n_hist,8)*sum_ix-sum_i*sum_x)/denom
-            s_x=abs(a_fit)*real(n_hist-1,8)/abs(mean_x)
-        else
-            s_x=0.0d0
+        a_fit=(real(n_hist,8)*sum_ix-sum_i*sum_x)/denom
+        s_x=abs(a_fit)*real(n_hist-1,8)/abs(mean_x)
+        if(.not. ieee_is_finite(std_x) .or. .not. ieee_is_finite(cv_x) .or. &
+            .not. ieee_is_finite(sum_ix) .or. .not. ieee_is_finite(a_fit) .or. &
+            .not. ieee_is_finite(s_x))then
+            error stop 'nonfinite derived loading stability statistic'
         endif
         loading_s_percent=max(loading_s_percent,100.0d0*s_x)
     enddo
+
+    if(.not. window_valid)then
+        loading_cv_percent=invalid_stability_percent
+        loading_s_percent=invalid_stability_percent
+        loading_cv_history(n_hist)=loading_cv_percent
+        loading_s_history(n_hist)=loading_s_percent
+        convergence_start_t=-1.0d0
+        return
+    endif
+    if(.not. ieee_is_finite(loading_cv_percent) .or. &
+        .not. ieee_is_finite(loading_s_percent))then
+        error stop 'nonfinite aggregate loading stability statistic'
+    endif
 
     loading_cv_history(n_hist)=loading_cv_percent
     loading_s_history(n_hist)=loading_s_percent
@@ -365,7 +480,8 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     ! terminate a mirror test before particles have reached the diagnostic plane.
     if(iswitch_rf_solver==1 .and. state_power_on_off>0.5d0 .and. &
         convergence_prompt_done==0 .and. simulation_converged==0)then
-        if(loading_cv_percent<convergeGateCV .and. loading_s_percent<convergeGateS)then
+        if(loading_stability_count==size(loading_stability_data,2) .and. &
+            loading_cv_percent<convergeGateCV .and. loading_s_percent<convergeGateS)then
             if(convergence_start_t<0.0d0)convergence_start_t=t
             if(t-convergence_start_t>=real(convergeGateTrf,8)*trf)then
                 simulation_converged=1
@@ -386,12 +502,17 @@ subroutine initialize_online_diagnostics
         status='replace',action='write',iostat=ios_diag)
     if(ios_diag/=0)return
     write(48,'(a)') '# VASIMR 6.0 online physics diagnostics'
-    write(48,'(a)') '# Fate counts below include inlet-injected particles only; n_active also includes active_initial.'
+    write(48,'(a)') '# Fate counts include inlet-injected particles only; numerical_all and n_active include all origins.'
+    write(48,'(a)') '# turn_before_diag is a nonterminal first-turn event and is excluded from resolved_fraction.'
+    write(48,'(a)') '# resolved_fraction uses crossed_diag versus source-return and radial-wall terminal outcomes before diag.'
     write(48,'(a)') '# Particle powers are the most recent power-window sample; power_sample_age_periods reports its age.'
+    write(48,'(a)') '# Loading CV/S are maxima over particle loading, FDFD loading, per-active energy, and active inventory.'
+    write(48,'(a)') '# The rolling window contains at most 20 RF-on power samples; S is fitted end-to-end drift percent.'
     write(48,'(a)') '# t_s periods it n_active active_initial injected predicted_mirror_pass crossed_diag returned_source ' // &
-        'exit_downstream wall_upstream wall_downstream baffle numerical active_unpassed active_passed ' // &
-        'active_unpassed_vzneg pred_pass_actual_pass pred_pass_actual_reflect ' // &
-        'pred_reflect_actual_pass pred_reflect_actual_reflect density_expected_count coo_duplicate_count_max ' // &
+        'exit_downstream wall_upstream wall_downstream baffle numerical numerical_all active_unpassed active_passed ' // &
+        'active_unpassed_vzneg turn_before_diag pred_pass_crossed_diag pred_reflect_crossed_diag ' // &
+        'pred_pass_fail_source_return pred_reflect_fail_source_return pred_pass_fail_wall_before_diag ' // &
+        'pred_reflect_fail_wall_before_diag density_expected_count coo_duplicate_count_max ' // &
         'predicted_fraction resolved_fraction ' // &
         'B_source_T B_peak_T mirror_ratio ' // &
         'inlet_flux_speed_mps source_effective_area_m2 source_area_manual_ratio deltaN_real ' // &
@@ -402,7 +523,9 @@ subroutine initialize_online_diagnostics
         'P_FDFD_medium_W P_FDFD_medium_spatial_W P_FDFD_ion_W P_FDFD_electron_W ' // &
         'P_FDFD_plasma_spatial_W P_FDFD_unattributed_material_W plasma_to_medium_ratio ' // &
         'species_tensor_relative_error R_RF_ohm R_FDFD_medium_ohm R_FDFD_plasma_ohm ' // &
-        'R_FDFD_plasma_spatial_ohm FDFD_relative_residual energy_closure_W'
+        'R_FDFD_plasma_spatial_ohm FDFD_relative_residual ' // &
+        'FDFD_axis_regularity_relative_error loading_stability_samples ' // &
+        'loading_cv_percent loading_s_percent simulation_converged energy_closure_W'
     close(48)
 end subroutine initialize_online_diagnostics
 
@@ -435,8 +558,9 @@ subroutine record_online_diagnostics
 
     predicted_fraction=0.0d0
     if(diag_injected_cum>0_8)predicted_fraction=real(diag_predicted_pass_cum,8)/real(diag_injected_cum,8)
-    resolved_count=diag_pred_pass_actual_pass+diag_pred_pass_actual_reflect+ &
-        diag_pred_reflect_actual_pass+diag_pred_reflect_actual_reflect
+    resolved_count=diag_pred_pass_actual_pass+diag_pred_reflect_actual_pass+ &
+        diag_pred_pass_source_return_cum+diag_pred_reflect_source_return_cum+ &
+        diag_pred_pass_wall_before_diag_cum+diag_pred_reflect_wall_before_diag_cum
     resolved_fraction=0.0d0
     if(resolved_count>0_8)then
         resolved_fraction=real(diag_pred_pass_actual_pass+diag_pred_reflect_actual_pass,8)/real(resolved_count,8)
@@ -484,12 +608,15 @@ subroutine record_online_diagnostics
     open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
         status='unknown',position='append',action='write',iostat=ios_diag)
     if(ios_diag/=0)return
-    write(48,'(2(es24.16e3,1x),2(i0,1x),19(i0,1x),39(es24.16e3,1x))') &
+    write(48,'(2(es24.16e3,1x),2(i0,1x),23(i0,1x),44(es24.16e3,1x))') &
         t,t/trf,it,n_active,active_initial,diag_injected_cum,diag_predicted_pass_cum,diag_peak_pass_cum, &
         diag_source_return_cum,diag_downstream_exit_cum,diag_wall_upstream_cum,diag_wall_downstream_cum, &
-        diag_baffle_loss_cum,diag_numeric_loss_cum,active_unpassed,active_passed,active_unpassed_vzneg, &
-        diag_pred_pass_actual_pass,diag_pred_pass_actual_reflect,diag_pred_reflect_actual_pass, &
-        diag_pred_reflect_actual_reflect,density_expected_particle_count,fdfd_duplicate_coo_count_max, &
+        diag_baffle_loss_cum,diag_numeric_loss_cum,diag_numeric_loss_all_cum, &
+        active_unpassed,active_passed,active_unpassed_vzneg, &
+        diag_turn_before_diag_cum,diag_pred_pass_actual_pass,diag_pred_reflect_actual_pass, &
+        diag_pred_pass_source_return_cum,diag_pred_reflect_source_return_cum, &
+        diag_pred_pass_wall_before_diag_cum,diag_pred_reflect_wall_before_diag_cum, &
+        density_expected_particle_count,fdfd_duplicate_coo_count_max, &
         predicted_fraction,resolved_fraction,mirror_B_source,mirror_B_peak,mirror_ratio_axis, &
         inlet_flux_speed,source_effective_area,source_area_manual_ratio,deltaN_real,phi_barrier,phi_barrier_max, &
         maxval(abs(Es_2D(1,:,1))),max_abs_Er_near_axis,max_abs_Er_plasma,max_abs_Ez_plasma, &
@@ -499,7 +626,9 @@ subroutine record_online_diagnostics
         ptotal,ptotal_applied, &
         ptotal_species(1),ptotal_species(2),sum(ptotal_species_applied),ptotal_unattributed_material, &
         species_power_ratio,fdfd_species_tensor_relative_error,r_rf,r_fdfd_medium,r_fdfd_plasma, &
-        r_fdfd_plasma_spatial,fdfd_relative_residual_max,energy_closure
+        r_fdfd_plasma_spatial,fdfd_relative_residual_max,fdfd_axis_regularity_relative_error, &
+        real(loading_stability_count,8), &
+        loading_cv_percent,loading_s_percent,real(simulation_converged,8),energy_closure
     close(48)
 end subroutine record_online_diagnostics
 
@@ -533,21 +662,25 @@ subroutine rec_time_ave
     real*8::triple_product
 302 format(<nrec_t>(e14.7,' '))
 
-    if(mod(t,t_rec_evolution)<dt .or. it==1)then
+    if(mod(it,rec_evolution_steps)==0 .or. it==1)then
         z_count=zl/nz_len
         dzn=zl/(nz_len-1)
         do iz=1,nz_len
-            z_c(iz)=(iz-1)*dzn
+            z_c(iz)=zs+(iz-1)*dzn
         enddo
         density=0;
         ek_ave=0.;
         ek_tol=0.;
         ek_x=0.;ek_y=0.;ek_z=0.;
         do ip=1,n_active
-            k1=int((x(ip,3)-z_count)/dzn)+1
-            k2=int((x(ip,3)+z_count)/dzn)
-            if(k1<0.5)k1=1
+            ! z_c is defined on [zs,ze].  The previous index formula silently
+            ! assumed zs=0, which folded the negative-z half of the domain into
+            ! the first/empty bins.  Use the exact centre interval instead.
+            k1=ceiling((x(ip,3)-z_count-zs)/dzn)+1
+            k2=floor((x(ip,3)+z_count-zs)/dzn)+1
+            if(k1<1)k1=1
             if(k2>nz_len)k2=nz_len
+            if(k1>k2)cycle
             density(k1:k2)=density(k1:k2)+1
 
             tp1=mass_q_i_05*v(ip,1)**2
@@ -560,11 +693,14 @@ subroutine rec_time_ave
             ek_z=ek_z+tp3
         enddo
         ek_ave(:)=ek_tol(:)/(1e-5+density)
-        ek_x=ek_x/real(n_active)
-        ek_y=ek_y/real(n_active)
-        ek_z=ek_z/real(n_active)
-
-        Ek_e_ave=mass_q_e_05*sum(v_e(1:n_active,1:3)**2)/real(n_active); !ev
+        if(n_active>0)then
+            ek_x=ek_x/real(n_active,8)
+            ek_y=ek_y/real(n_active,8)
+            ek_z=ek_z/real(n_active,8)
+            Ek_e_ave=mass_q_e_05*sum(v_e(1:n_active,1:3)**2)/real(n_active,8) !eV
+        else
+            Ek_e_ave=0.0d0
+        endif
 
         ek_acceleration=0
         ip_acceleration=0
@@ -630,16 +766,21 @@ subroutine rec_time_trajectory
     real*8::sinth,costh,xtp,ytp,rtp
 303 format(<nrec_p>(e14.7,' '))
 
-    if(mod(t,t_rec_trajectory)<dt )then
+    if(mod(it,rec_trajectory_steps)==0)then
+        rec_p=0.0d0
+        rec_p(1)=t/trf
+        if(n_active>0)then
         ip=1
-        call interpolation_E_B(ip,B_mover,E_mover,Erf_mover,Es_mover)
+        ! The mover has already advanced x to time t, while interpolation_E_B
+        ! uses the beginning-of-step cached cell weights.  Recompute the field
+        ! at the recorded endpoint so trajectory position and E/B are collocated.
+        call interpolation_E_B_at(x(ip,1:3),t,B_mover,E_mover,Erf_mover,Es_mover)
         xtp=x(ip,1)
         ytp=x(ip,2)
         rtp=sqrt(xtp**2+ytp**2)+1e-20
         sinth=ytp/rtp
         costh=xtp/rtp
 
-        rec_p(1)=t/trf
         rec_p(2:4)=x(ip,1:3)
         rec_p(5:7)=v(ip,1:3)
         rec_p(8:10)=B_mover(1:3)
@@ -647,13 +788,17 @@ subroutine rec_time_trajectory
         !rec_p(9)=-v(ip,1)*sinth+v(ip,2)*costh
         !rec_p(10)=E_mover(1)*costh+E_mover(2)*sinth  !Er
         !rec_p(11)=-E_mover(1)*sinth+E_mover(2)*costh !Eth
+        ! Slot 1 can be replaced by swap-delete when another particle is lost.
+        ! Record its stable identifier so a discontinuity is explicit instead
+        ! of being misread as one physical trajectory.  Column 11 was unused.
+        rec_p(11)=real(particle_id(ip),8)
         rec_p(12:14)=E_mover(1:3)
 
-        rec_p(15:20)=0.0
         if(n_active>=2)then
             ip=2
             rec_p(15:17)=x(ip,1:3)
             rec_p(18:20)=v(ip,1:3)
+        endif
         endif
         write (43,303)rec_p
     endif
@@ -685,7 +830,9 @@ subroutine record_profiles
 
     ! Periodically averaged Ek and density is important
     ! Designed for not to be ignored
-    if((mod((t+trf),(t_rec_profiles))<dt) .and. it>1 .and. trigger==0)then
+    if(scheduled_fraction_event(int(it,8)+int(steps_per_rf_period,8), &
+        int(total_run_steps,8),int(n_pic,8)) .and. &
+        it>1 .and. trigger==0)then
         trigger = 1
         acc_number=0
         ek_ave=0.
@@ -699,7 +846,7 @@ subroutine record_profiles
 
 
     ! main program for profile recording
-    if(mod(t,t_rec_profiles)<dt .or. it==1)then
+    if(scheduled_fraction_event(int(it,8),int(total_run_steps,8),int(n_pic,8)) .or. it==1)then
         trigger = 0
         !call escape_periodicity !energy conservation
 

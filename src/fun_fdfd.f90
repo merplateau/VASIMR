@@ -42,6 +42,25 @@ subroutine fdfd_ini
     read(nmlid, nml=boundaryConfig)
     close(nmlid)
 
+    ! The present matrix assembly implements one fixed plasma/vacuum interface:
+    ! vacuum div(E)=0 at the shared radial face together with J_r=0 on the
+    ! plasma tensor.  Historical input decks label that implementation 43/2,
+    ! but the two switches never selected alternative equations.  Reject any
+    ! other value instead of silently claiming an unimplemented boundary.
+    if(switch_plasma_vacuum_boundary/=43)then
+        write(*,*) 'FATAL ERROR: only the fixed plasma/vacuum boundary token 43 is implemented.'
+        error stop 51
+    endif
+    if(switch_divE/=2)then
+        write(*,*) 'FATAL ERROR: only the fixed div(E) boundary token 2 is implemented.'
+        error stop 52
+    endif
+    if(switch_r_0_boundary/=1)then
+        write(*,*) 'FATAL ERROR: only switch_r_0_boundary=1 is validated for production.'
+        write(*,*) 'Mode 2 replaces the smooth-axis row with a pathological axis-point PDE.'
+        error stop 53
+    endif
+
     !switch_plasma_vacuum_boundary=43 !switch boundary of plasma-vacuum rp; 0:nothing more; 1:tangent continuous ;2:tangent continuous + Div(E)=0(vacuum);
     !3 :tangent continuous + Div(E)=0 + Jpn=0
     !4 :tangent continuous + Div(E)=0 + pdv{Dn}{r}continuous
@@ -63,6 +82,7 @@ end subroutine fdfd_ini
 subroutine maxwell_FDFD
     use the_whole_varibles
     IMPLICIT NONE
+    real*8 :: axis_regularity_numerator,axis_regularity_denominator
     call find_func_cputime_1_of_2  !-------------------1/2
 
 
@@ -81,17 +101,26 @@ subroutine maxwell_FDFD
     call find_Dielectric_tensor
     call set_0
 
+    axis_regularity_numerator=0.0d0
+    axis_regularity_denominator=0.0d0
+
 
     do m= m_start,m_end,m_delta
         m_real=dble(m)
-        im=cmplx(0.0d0, 1.0d0)*m
+        im=dcmplx(0.0d0,1.0d0)*m
         call antenna
         call set_eq_b
         call set_A
         call do_reallocate
         call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
         call totalsolve
+        call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
     enddo
+    if(axis_regularity_denominator>tiny(1.0d0))then
+        fdfd_axis_regularity_relative_error=sqrt(axis_regularity_numerator/axis_regularity_denominator)
+    else
+        fdfd_axis_regularity_relative_error=0.0d0
+    endif
     !call find_irf_now
     call update_and_calculate
     maxwellcount=maxwellcount+1
@@ -103,6 +132,23 @@ subroutine maxwell_FDFD
 
     call find_func_cputime_2_of_2(func_time(9))  !-----2/2
 end subroutine maxwell_FDFD
+
+subroutine accumulate_axis_regularity(numerator,denominator)
+    use the_whole_varibles
+    implicit none
+    real*8, intent(inout) :: numerator,denominator
+    complex*16 :: er_axis,regularity_residual
+
+    if(abs(m)/=1)return
+    do iz=2,nz-1
+        ! Er is radially staggered.  This is the same second-order axis
+        ! extrapolation used by the explicit |m|=1 regularity boundary row.
+        er_axis=1.5d0*e_m(1,iz,1)-0.5d0*e_m(2,iz,1)
+        regularity_residual=e_m(1,iz,2)-i*dble(m)*er_axis
+        numerator=numerator+abs(regularity_residual)**2
+        denominator=denominator+abs(e_m(1,iz,2))**2+abs(er_axis)**2
+    enddo
+end subroutine accumulate_axis_regularity
 
 subroutine dev_FDFD_pre
     use the_whole_varibles
@@ -145,6 +191,7 @@ end subroutine do_reallocate
 
 subroutine find_Dielectric_tensor
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer*8::n_err,n_sec
     real*8::ikap,vl,vl_pic,fcr,err_kap
@@ -161,6 +208,8 @@ subroutine find_Dielectric_tensor
     Complex*16 :: omega_d
     Complex*16 :: K_perp_i,K_phi_i,K_ll_i,K_perp_e,K_phi_e,K_ll_e
     real*8     b0r,b0z,b0_abs,b02,om2,ve,vi,coeff_ompi2,coeff_ompe2
+    real*8     te_collision,b0_reference,b0_singularity_floor
+    logical :: tensor_coefficients_finite
     !--------------------------coefficient--------------------------!
 
     ! change
@@ -184,6 +233,14 @@ subroutine find_Dielectric_tensor
     ep(:,:,5)=1.0D0+0.0D0*i
     ep(:,:,9)=1.0D0+0.0D0*i
 
+    ! The cylindrical tensor rotation below uses B_i/|B| and B_i B_j/|B|^2.
+    ! A magnetic null needs a separately derived unmagnetized limit; silently
+    ! choosing a direction there would hide an undefined model.  The relative
+    ! floor retains about eight reliable digits across the supplied field map,
+    ! while the absolute floor also catches an identically zero map.
+    b0_reference=maxval(abs(b0_DC(1:nrp,1:nz,4)))
+    b0_singularity_floor=max(1.0d-12,sqrt(epsilon(1.0d0))*b0_reference)
+
 
     do ir=1,nr
         do iz=1,nz
@@ -194,13 +251,36 @@ subroutine find_Dielectric_tensor
                 if (iswitch_vacum_dielectric_type == 11) cycle
             end if
 
+            if(ir<=nrp)then
+                if(.not.(b0_DC(ir,iz,4)>b0_singularity_floor))then
+                    write(*,*) 'FATAL ERROR: the plasma dielectric tensor is undefined near B=0.'
+                    write(*,*) 'ir, iz, |B| [T] = ',ir,iz,b0_DC(ir,iz,4)
+                    write(*,*) 'B reference/floor [T] = ',b0_reference,b0_singularity_floor
+                    error stop 54
+                endif
+            endif
+
                 
 
-            call find_ve_vi(ve,vi)
-            
-            if (iswitch_dielectric==3 .or. iswitch_dielectric==4) then
-                ve=0.0d0;vi=0.0d0
-            end if
+            ! Use the same electron-temperature closure for collision rates
+            ! as for the dielectric tensor; mode 1 stores parallel/perpendicular Te.
+            if(iswitch_T_closure_type==1)then
+                te_collision=(tell_uni+2.0d0*t2pp_uni)/3.0d0
+            else
+                te_collision=te_in_FDFD(ir,iz)
+            endif
+            call find_ve_vi(te_collision,ve,vi)
+
+            ! Warm-ion closures are collisionless.  The cold-electron part of
+            ! model 3 may retain find_ve_vi's collision rate when requested.
+            if(iswitch_dielectric==3)then
+                vi=0.0d0
+                if(iswitch_fdfd_electron_collisions==0)ve=0.0d0
+            elseif(iswitch_dielectric==4)then
+                ! The kinetic-electron model remains explicitly collisionless.
+                ve=0.0d0
+                vi=0.0d0
+            endif
 
             b0r=b0_DC(ir,iz,1)
             b0z=b0_DC(ir,iz,3)
@@ -220,6 +300,8 @@ subroutine find_Dielectric_tensor
 
             !vl = 5e4 ! m/s !test
             vl = 0.0d0
+            kap_ll=dcmplx(0.0d0,0.0d0)
+            omega_d=dcmplx(om,0.0d0)
             if (iswitch_dielectric==3 .or. iswitch_dielectric==4) then
                 if(iswitch_v_closure_type==1)then
                     vl = vl_in_FDFD
@@ -305,12 +387,18 @@ subroutine find_Dielectric_tensor
 
             if(iswitch_dielectric==3)then
                 ! ion kinetics and electron cold
+                omega_d=om-kap_ll*vl
+                if(abs(omega_d)<=sqrt(epsilon(1.0d0))*max(abs(om),abs(kap_ll*vl),1.0d0))then
+                    write(*,*) 'FATAL ERROR: model-3 cold-electron Doppler denominator is singular.'
+                    write(*,*) 'ir, iz, omega-k_parallel*v_parallel = ',ir,iz,omega_d
+                    error stop 63
+                endif
                 K_perp=1.0d0+ompi2/(2.0d0*om)*(Ak(1,1)+Ak(3,1))&
-                    &-ompe2/om2*(om-kap_ll*vl)**2/((om-kap_ll*vl)**2-omce2)
+                    &-ompe2/om2*omega_d**2/(omega_d**2-omce2)
                 K_phi=ompi2/(2.0d0*om)*(Ak(1,1)-Ak(3,1))&
-                    &-ompe2*omce/om2*(om-kap_ll*vl)/((om-kap_ll*vl)**2-omce2)
+                    &-ompe2*omce/om2*omega_d/(omega_d**2-omce2)
                  K_ll=1.0d0+2.0d0*ompi2/(kap_ll*2.0d0*qi*tpp(2,1)/mi)*(vl/om+Bk(1))&
-                   &-ompe2/(om*(om-kap_ll*vl))
+                   &-ompe2/(om*omega_d)
                 !K_ll=1.0d0-ompi2/(om*om)&
                 !    &-ompe2/(om*om)
 
@@ -349,7 +437,6 @@ subroutine find_Dielectric_tensor
                 K_perp_i=ompi2/(2.0D0*om)*(Ak(1,1)+Ak(3,1))
                 K_phi_i=ompi2/(2.0D0*om)*(Ak(1,1)-Ak(3,1))
                 K_ll_i=2.0D0*ompi2/(kap_ll*2.0D0*qi*tpp(2,1)/mi)*(vl/om+Bk(1))
-                omega_d=om-kap_ll*vl
                 K_perp_e=-ompe2/om2*omega_d**2/(omega_d**2-omce2)
                 K_phi_e=-ompe2*omce/om2*omega_d/(omega_d**2-omce2)
                 K_ll_e=-ompe2/(om*omega_d)
@@ -370,6 +457,18 @@ subroutine find_Dielectric_tensor
                 K_phi_e=-ompe2*omce/(om*(om2-omce2))
                 K_ll_e=-ompe2/om2
             endif
+            tensor_coefficients_finite=finite_complex(K_perp) .and. &
+                finite_complex(K_phi) .and. finite_complex(K_ll) .and. &
+                finite_complex(K_perp_i) .and. finite_complex(K_phi_i) .and. &
+                finite_complex(K_ll_i) .and. finite_complex(K_perp_e) .and. &
+                finite_complex(K_phi_e) .and. finite_complex(K_ll_e)
+            if(.not.tensor_coefficients_finite)then
+                write(*,*) 'FATAL ERROR: dielectric tensor coefficients are nonfinite.'
+                write(*,*) 'ir, iz, model, k_parallel, v_parallel = ', &
+                    ir,iz,iswitch_dielectric,kap_ll,vl
+                write(*,*) 'omega-k_parallel*v_parallel = ',omega_d
+                error stop 64
+            endif
             call set_species_si(1,K_perp_i,K_phi_i,K_ll_i)
             call set_species_si(2,K_perp_e,K_phi_e,K_ll_e)
 
@@ -387,10 +486,21 @@ subroutine find_Dielectric_tensor
     enddo
     si=-si*i*epson0*om
     si_species=-si_species*i*epson0*om
+    if(.not.all(ieee_is_finite(real(si,kind=8))) .or. &
+        .not.all(ieee_is_finite(aimag(si))) .or. &
+        .not.all(ieee_is_finite(real(si_species,kind=8))) .or. &
+        .not.all(ieee_is_finite(aimag(si_species))))then
+        write(*,*) 'FATAL ERROR: assembled conductivity tensor is nonfinite.'
+        error stop 65
+    endif
 
 
+    ! Remove both radial tensor directions at the plasma/vacuum boundary so
+    ! enforcing J_r=0 does not break the tensor adjoint symmetry.
     si(nrp,:,1,:)=0.0D0*i
+    si(nrp,:,:,1)=0.0D0*i
     si_species(nrp,:,:,1,:)=0.0D0*i
+    si_species(nrp,:,:,:,1)=0.0D0*i
 
     if (iswitch_vacum_dielectric_type == 1) si(nrp+1:nr,:,:,:)=0.0D0*i
     if (iswitch_vacum_dielectric_type == 11) si(:,:,:,:)=0.0D0*i
@@ -410,12 +520,25 @@ subroutine find_Dielectric_tensor
     ep(:,:,2)=-ep(:,:,4)
     ep(:,:,3)=ep(:,:,7)
     ep(:,:,6)=-ep(:,:,8)
+    if(.not.all(ieee_is_finite(real(ep,kind=8))) .or. &
+        .not.all(ieee_is_finite(aimag(ep))))then
+        write(*,*) 'FATAL ERROR: assembled relative-permittivity tensor is nonfinite.'
+        error stop 66
+    endif
 
     if (iswitch_analytic_profile == 1 .or. iswitch_analytic_profile == 2) then
         ni=ni_midVal
     end if
     continue
 contains
+    logical function finite_complex(value)
+        implicit none
+        complex*16, intent(in) :: value
+
+        finite_complex=ieee_is_finite(real(value,kind=8)) .and. &
+            ieee_is_finite(aimag(value))
+    end function finite_complex
+
     subroutine set_species_si(i_species,K_perp_s,K_phi_s,K_ll_s)
         implicit none
         integer*4 :: i_species
@@ -441,6 +564,7 @@ subroutine set_0
     ptotal_boundary=0.0D0
     ptotal_inside=0.0D0
     fdfd_relative_residual_max=0.0d0
+    fdfd_axis_regularity_relative_error=0.0d0
     ptotal_species=0.0d0
     ptotal_species_applied=0.0d0
     ptotal_unattributed_material=0.0d0
@@ -468,19 +592,20 @@ subroutine set_eq_b
     if(switch_source_type==0)then
         ir=1;i3=1;
         if(m==1.or.m==-1)then
-            eq_b(3*(nz*ir+iz-nz)-3+i3)=1.0D0/(2.0D0*DBesselJZero(m))+0.0D0*i!Er(ir,1)
+            eq_b(3*(nz*ir+iz-nz)-3+i3)=1.0D0/(2.0D0*DBesselJZero(abs(m)))+0.0D0*i!Er(ir,1)
         else
             eq_b(3*(nz*ir+iz-nz)-3+i3)=0.0D0*i!Er(ir,1)
         endif
         i3=2
-        eq_b(3*(nz*ir+iz-nz)-3+i3)=i/(2.0D0*DBesselJZero(m))*(Bessel_Jn(m-1,DBesselJZero(m)*r(ir)/rl)&
-            &-Bessel_Jn(m+1,DBesselJZero(m)*r(ir)/rl))+0.0D0*i!Eth(ir,1)
+        eq_b(3*(nz*ir+iz-nz)-3+i3)=i/(2.0D0*DBesselJZero(abs(m)))*(Bessel_Jn(m-1,DBesselJZero(abs(m))*r(ir)/rl)&
+            &-Bessel_Jn(m+1,DBesselJZero(abs(m))*r(ir)/rl))+0.0D0*i!Eth(ir,1)
         Do ir=2,nr
             i3=1
-            eq_b(3*(nz*ir+iz-nz)-3+i3)=m_real*rl/(DBesselJZero(m)**2*r(ir))*Bessel_Jn(m,DBesselJZero(m)*r(ir)/rl)+0.0D0*i!Er(ir,1)
+            eq_b(3*(nz*ir+iz-nz)-3+i3)=m_real*rl/(DBesselJZero(abs(m))**2*r(ir)) &
+                *Bessel_Jn(m,DBesselJZero(abs(m))*r(ir)/rl)+0.0D0*i!Er(ir,1)
             i3=2
-            eq_b(3*(nz*ir+iz-nz)-3+i3)=i/(2.0D0*DBesselJZero(m))*(Bessel_Jn(m-1,DBesselJZero(m)*r(ir)/rl)&
-                &-Bessel_Jn(m+1,DBesselJZero(m)*r(ir)/rl))+0.0D0*i!Eth(ir,1)
+            eq_b(3*(nz*ir+iz-nz)-3+i3)=i/(2.0D0*DBesselJZero(abs(m)))*(Bessel_Jn(m-1,DBesselJZero(abs(m))*r(ir)/rl)&
+                &-Bessel_Jn(m+1,DBesselJZero(abs(m))*r(ir)/rl))+0.0D0*i!Eth(ir,1)
         EndDo
     elseif(switch_source_type==1)then
         Do ir=1,nr
@@ -517,6 +642,9 @@ subroutine set_A
     use the_whole_varibles
     implicit none
     integer*4 :: lcount,scount
+    real*8 :: axis_bc_scale
+    complex*16 :: kz_vacuum_outgoing
+    axis_bc_scale=1.0d0/dr22
     A_helicon.n=3*nr*nz
     A_helicon.nzmax=0
     A_helicon.row=0
@@ -685,12 +813,17 @@ subroutine set_A
                 !----------------------   z=zl [z=l] (iz=nz)   ----------------------!
             elseif(Region==5 .or. Region==8 .or. Region==13.or.Region==24)then
                 if(switch_z_boundary==3)then
-                    call set(3*nz*ir-2,0,23.0D0/24.0D0-i*dz/2.0D0*sqrt((om/c)**2-(DBesselJZero(m)/rl)**2)+0.0D0*i,A_helicon)!!!Er(ir,nz)
-                    call set(3*nz*ir-2,-3,-7.0D0/8.0D0-i*dz/2.0D0*sqrt((om/c)**2-(DBesselJZero(m)/rl)**2)+0.0D0*i,A_helicon)!Er(ir,nz-1)
+                    ! With exp(-i*omega*t), the outgoing +z branch has
+                    ! Im(kz)>=0.  The principal complex root therefore turns
+                    ! a below-cutoff mode into spatial decay instead of NaN.
+                    kz_vacuum_outgoing=sqrt(dcmplx((om/c)**2 &
+                        -(DBesselJZero(abs(m))/rl)**2,0.0d0))
+                    call set(3*nz*ir-2,0,23.0D0/24.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)!!!Er(ir,nz)
+                    call set(3*nz*ir-2,-3,-7.0D0/8.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)!Er(ir,nz-1)
                     call set(3*nz*ir-2,-2*3,-1.0D0/8.0D0+0.0D0*i,A_helicon)!Er(ir,nz-2)
                     call set(3*nz*ir-2,-3*3,1.0D0/24.0D0+0.0D0*i,A_helicon)!Er(ir,nz-3)
 
-                    call set(3*nz*ir-1,0,11.0D0/6.0D0-i*dz*sqrt((om/c)**2-(DBesselJZero(m)/rl)**2)+0.0D0*i,A_helicon)!!!Eth(ir,nz)
+                    call set(3*nz*ir-1,0,11.0D0/6.0D0-i*dz*kz_vacuum_outgoing,A_helicon)!!!Eth(ir,nz)
                     call set(3*nz*ir-1,-3,-3.0D0+0.0D0*i,A_helicon)!Eth(ir,nz-1)
                     call set(3*nz*ir-1,-2*3,3.0D0/2.0D0+0.0D0*i,A_helicon)!Eth(ir,nz-2)
                     call set(3*nz*ir-1,-3*3,-1.0D0/3.0D0+0.0D0*i,A_helicon)!Eth(ir,nz-3)
@@ -775,20 +908,31 @@ subroutine set_A
                         endif
                     elseif(switch_r_0_boundary==1)then
                         if(switch_boundary_half_variables==1)then
-                            call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Er(1,iz)
-                            call set(lcount,0+3*nz,-1.0D0+0.0D0*i,A_helicon)!Er(2,iz)
+                            call set(lcount,0,axis_bc_scale+0.0D0*i,A_helicon)!Er(1,iz)
+                            call set(lcount,0+3*nz,-axis_bc_scale+0.0D0*i,A_helicon)!Er(2,iz)
                         endif
                     else
                         write(*,*)'switch_r_0_boundary ERROR please check(=1 or 2)'
                     endif
                     lcount=3*(nz*ir+iz-nz)-1!!!Eth(1,iz)
                     if(switch_r_0_boundary==2)then
-                        call set(lcount,0,m_real*i*(1.0D0+0.0D0*i),A_helicon)!Eth(1,iz)
-                        call set(lcount,-1,3.0D0/2.0D0+0.0D0*i,A_helicon)!Er(1,iz)
-                        call set(lcount,-1+3*nz,-1.0D0/2.0D0+0.0D0*i,A_helicon)!Er(2,iz)
+                        ! Row scaling is algebraically neutral but essential:
+                        ! neighbouring Maxwell rows are O(1/dr**2).  Leaving
+                        ! this coupled regularity row O(1) lets the global
+                        ! linear residual hide a percent-level axis violation.
+                        call set(lcount,0,axis_bc_scale*m_real*i,A_helicon)!Eth(1,iz)
+                        call set(lcount,-1,axis_bc_scale*3.0D0/2.0D0+0.0D0*i,A_helicon)!Er(1,iz)
+                        call set(lcount,-1+3*nz,-axis_bc_scale/2.0D0+0.0D0*i,A_helicon)!Er(2,iz)
                     elseif(switch_r_0_boundary==1)then
-                        call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(1,iz)
-                        call set(lcount,0+3*nz,-1.0D0+0.0D0*i,A_helicon)!Eth(2,iz)
+                        ! Smooth |m|=1 vector fields satisfy Eth(0)=i*m*Er(0).
+                        ! Retain the benign Er radial-regularity row above and
+                        ! replace the redundant Eth Neumann row with that exact
+                        ! coupled condition.  The second-order Er extrapolation
+                        ! matches accumulate_axis_regularity; unlike historical
+                        ! mode 2, no singular axis-point Maxwell PDE is inserted.
+                        call set(lcount,0,axis_bc_scale*m_real*i,A_helicon)!Eth(1,iz)
+                        call set(lcount,-1,axis_bc_scale*3.0D0/2.0D0+0.0D0*i,A_helicon)!Er(1,iz)
+                        call set(lcount,-1+3*nz,-axis_bc_scale/2.0D0+0.0D0*i,A_helicon)!Er(2,iz)
                     endif
                     lcount=3*(nz*ir+iz-nz)!!!Ez(1,iz)
                     call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Ez(1,iz)
@@ -1054,16 +1198,24 @@ end subroutine reallocate
     ! continue
 ! end subroutine find_fvm
 
-subroutine find_ve_vi(ve,vi)
+subroutine find_ve_vi(te_collision,ve,vi)
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    real*8 tev,vte,ni_tp,vei,ve,ven,ug
-    real*8 ti_tp,vti,vie,vin,vi
+    real*8, intent(in) :: te_collision
+    real*8, intent(out) :: ve,vi
+    real*8 tev,vte,ni_tp,vei,ven,ug
+    real*8 ti_tp,vti,vie,vin
     ug=10.9D0; !ug Coulomb logarithm;vte is the electron thermal velocity
 
+    if(.not.ieee_is_finite(te_collision) .or. te_collision<=0.0d0)then
+        write(*,*) 'FATAL ERROR: electron collision temperature must be finite and positive.'
+        write(*,*) 'ir, iz, Te_collision [eV] = ',ir,iz,te_collision
+        error stop 48
+    endif
+
     ni_tp=ni(ir,iz);
-    tev=te_in_FDFD(ir,iz)*qe_abs;
-    !if(te_in_FDFD(ir,iz)<fv_te_limit)tev=fv_te_limit*qe_abs;
+    tev=te_collision*qe_abs;
     vte=sqrt(8.0D0*tev/(pi*me));
     ven=nn*sig_en*vte;
     vei=(tev/qe_abs)**(-1.5D0)*ug*(2.91D-12)*ni_tp;
@@ -1077,7 +1229,7 @@ subroutine find_ve_vi(ve,vi)
     !vie=4.80d-14*mass_number**(-0.5)*ti_tp**(-1.5)*ug*ni_tp;
 
     !Ma Tengcai, et,al, principle of plasma physics, 2012 revision,Page 127,eq (3.2.106)
-    vie=2.*me/mi*(te_in_FDFD(ir,iz)/ti_tp)**(1.5)*vei
+    vie=2.*me/mi*(te_collision/ti_tp)**(1.5)*vei
 
     vin=nn*sig_in*vti;  !vi=500 m/s, 500K
     vi=vie+vin;
@@ -1421,14 +1573,55 @@ end subroutine Find_Region
 
 subroutine find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    integer*4::ia,ib
-    real*8::vl,zu,zv,zup,zvp
+    integer*4::ia,ib,n_kinetic_species
+    real*8::vl,zu,zv,zup,zvp,k_parallel_scale,k_parallel_singularity_floor
     real*8::n_l(1:3,1:2),vpp(1:2,1:2),tpp(1:2,1:2)! parallel or perp
     complex*16::xomci,xomce,xompi2,xompe2
     complex*16::omci,omce,omc,ompi2,ompe2,omp2
     complex*16::kap_ll,Z_tmp,Zp_tmp,func
     complex*16::zeta(1:3,1:2),Ak(1:3,1:2),Bk(1:2) !(n,l),n_B=0
+    logical :: coefficients_finite
+
+
+    if(.not.ieee_is_finite(real(kap_ll,kind=8)) .or. &
+        & .not.ieee_is_finite(aimag(kap_ll)))then
+        write(*,*) 'FATAL ERROR: kinetic dielectric closure requires finite k_parallel.'
+        write(*,*) 'ir, iz, k_parallel [1/m] = ',ir,iz,kap_ll
+        error stop 56
+    endif
+    if(.not.all(ieee_is_finite(tpp)) .or. any(tpp<=0.0d0))then
+        write(*,*) 'FATAL ERROR: kinetic dielectric temperatures must be finite and positive.'
+        write(*,*) 'ir, iz, T_parallel/perpendicular [eV] = ',ir,iz,tpp
+        error stop 59
+    endif
+    if(.not.ieee_is_finite(vl))then
+        write(*,*) 'FATAL ERROR: kinetic dielectric parallel drift must be finite.'
+        write(*,*) 'ir, iz, v_parallel [m/s] = ',ir,iz,vl
+        error stop 60
+    endif
+
+    ! Model 3 uses kinetic ions plus a cold-electron response.  Do not evaluate
+    ! the unused kinetic-electron pole approximation there: at large electron
+    ! zeta it can overflow even though no electron Ak/Bk enters the tensor.
+    n_kinetic_species=2
+    if(iswitch_dielectric==3)n_kinetic_species=1
+    Ak=0.0d0*i
+    Bk=0.0d0*i
+
+    ! zeta, A_k and B_k all contain explicit divisions by k_parallel.
+    ! Use the vacuum wavelength and axial-domain length as the numerical
+    ! scales; values below sqrt(epsilon) of those scales are indistinguishable
+    ! from the singular k_parallel=0 closure in this formulation.
+    k_parallel_scale=max(abs(om/c),1.0d0/max(abs(zl),sqrt(tiny(1.0d0))))
+    k_parallel_singularity_floor=max(1.0d-12,sqrt(epsilon(1.0d0))*k_parallel_scale)
+    if(.not.(abs(kap_ll)>k_parallel_singularity_floor))then
+        write(*,*) 'FATAL ERROR: kinetic dielectric closure requires nonzero k_parallel.'
+        write(*,*) 'ir, iz, k_parallel [1/m] = ',ir,iz,kap_ll
+        write(*,*) 'k_parallel scale/floor [1/m] = ',k_parallel_scale,k_parallel_singularity_floor
+        error stop 55
+    endif
 
 
     ! n_l(a,b)  a=1,2,3 for \pm; b=1,2 for i,e
@@ -1438,6 +1631,11 @@ subroutine find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
     ! vpp(a,b)  a=1,2 for ll,perp; b=1,2 for i,e
     vpp(1:2,1)=sqrt(2*qe_abs*tpp(1:2,1)/mi);
     vpp(1:2,2)=sqrt(2*qe_abs*tpp(1:2,2)/me);
+    if(.not.all(ieee_is_finite(vpp)) .or. any(vpp<=0.0d0))then
+        write(*,*) 'FATAL ERROR: kinetic thermal speeds are nonfinite or nonpositive.'
+        write(*,*) 'ir, iz, v_thermal [m/s] = ',ir,iz,vpp
+        error stop 61
+    endif
 
     ! zeta(a,b) a=1,2,3 for n=-1,0,1; b=1,2 for i,e
     zeta(1:3,1)=(om-kap_ll*vl-n_l(1:3,1)*omci)/(kap_ll*vpp(1,1))
@@ -1445,14 +1643,14 @@ subroutine find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
 
     ! A(a,b)    a=1,2,3 for n=-1,0,1; b=1,2 for i,e
     ! B(b)      n=0; b=1,2 for i,e
-    do ib=1,2
+    do ib=1,n_kinetic_species
         do ia=1,3
             if (REAL(kap_ll)>0) then
                 call zetaJpole(REAL(zeta(ia,ib)),IMAG(zeta(ia,ib)),zu,zv,zup,zvp)
-                Z_tmp=CMPLX(zu,zv)
+                Z_tmp=DCMPLX(zu,zv)
             else
                 call zetaJpole(-REAL(zeta(ia,ib)),-IMAG(zeta(ia,ib)),zu,zv,zup,zvp)
-                Z_tmp=-CMPLX(zu,zv)
+                Z_tmp=-DCMPLX(zu,zv)
             endif
 
             if (ib==1) then
@@ -1473,28 +1671,45 @@ subroutine find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
         func = om*om - kap_ll**2 * c**2 + ompi2*om*Ak(3,1) + ompe2*om*Ak(3,2)
     endif
     func = func/(om*om)
+    if(iswitch_dielectric==3)then
+        coefficients_finite=all(ieee_is_finite(real(Ak(:,1),kind=8))) .and. &
+            all(ieee_is_finite(aimag(Ak(:,1)))) .and. &
+            ieee_is_finite(real(Bk(1),kind=8)) .and. ieee_is_finite(aimag(Bk(1)))
+    else
+        coefficients_finite=all(ieee_is_finite(real(Ak,kind=8))) .and. &
+            all(ieee_is_finite(aimag(Ak))) .and. &
+            all(ieee_is_finite(real(Bk,kind=8))) .and. &
+            all(ieee_is_finite(aimag(Bk)))
+    endif
+    coefficients_finite=coefficients_finite .and. &
+        ieee_is_finite(real(func,kind=8)) .and. ieee_is_finite(aimag(func))
+    if(.not.coefficients_finite)then
+        write(*,*) 'FATAL ERROR: kinetic dielectric closure produced nonfinite coefficients.'
+        write(*,*) 'ir, iz, k_parallel [1/m] = ',ir,iz,kap_ll
+        error stop 62
+    endif
 
 end subroutine find_kfc
 
 subroutine zetaJpole(xi,yi,zu,zv,zup,zvp)
     implicit none
     integer :: zj
-    real*8,parameter :: sqpi = 1.77245D0 !=sqrt(\pi)
+    real*8,parameter :: sqpi = 1.7724538509055160D0 !=sqrt(\pi)
     real*8::xi,yi,zu,zv,zup,zvp
     complex*16 :: bzj(8),czj(8),ztmp,zi
 
-    bzj(1) = (-0.017340112270401, -0.046306439626294)
-    bzj(2) = (-0.739917811220052, 0.839518284620274)
-    bzj(3) = (5.840632105105495, 0.953602751322040)
-    bzj(4) = (-5.583374181615043, -11.208550459628098)
-    czj(1) = (2.237687725134293, -1.625941024120362)
-    czj(2) = (1.465234091939142, -1.789620299603315)
-    czj(3) = (0.839253966367922, -1.891995211531426)
-    czj(4) = (0.273936218055381, -1.941787037576095)
+    bzj(1) = dcmplx(-0.017340112270401D0, -0.046306439626294D0)
+    bzj(2) = dcmplx(-0.739917811220052D0, 0.839518284620274D0)
+    bzj(3) = dcmplx(5.840632105105495D0, 0.953602751322040D0)
+    bzj(4) = dcmplx(-5.583374181615043D0, -11.208550459628098D0)
+    czj(1) = dcmplx(2.237687725134293D0, -1.625941024120362D0)
+    czj(2) = dcmplx(1.465234091939142D0, -1.789620299603315D0)
+    czj(3) = dcmplx(0.839253966367922D0, -1.891995211531426D0)
+    czj(4) = dcmplx(0.273936218055381D0, -1.941787037576095D0)
 
     bzj(5:8) = conjg(bzj(1:4))
     czj(5:8) = -conjg(czj(1:4))
-    ztmp = (0,0); zi = CMPLX(xi,yi)
+    ztmp = dcmplx(0.0D0,0.0D0); zi = DCMPLX(xi,yi)
 
     if (yi>=0) then
         do zj = 1, 8
@@ -1504,7 +1719,8 @@ subroutine zetaJpole(xi,yi,zu,zv,zup,zvp)
         do zj = 1, 8
             ztmp = ztmp + CONJG(bzj(zj) / (CONJG(zi) - czj(zj)))
         end do
-        ztmp = ztmp + 2.0*sqpi * CMPLX(sin(2.0*xi*yi), cos(2.0*xi*yi)) * exp(-xi**2+yi**2)
+        ztmp = ztmp + 2.0D0*sqpi * DCMPLX(sin(2.0D0*xi*yi),cos(2.0D0*xi*yi)) &
+            * exp(-xi**2+yi**2)
     endif
 
     zu = real(ztmp)

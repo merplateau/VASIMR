@@ -58,6 +58,17 @@ def safe_ratio(numerator: np.ndarray, denominator: np.ndarray) -> np.ndarray:
     return result
 
 
+def predicted_pass_outcomes(data: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Return crossed and terminal pre-diagnostic failures for predicted-pass ions."""
+    if "pred_pass_crossed_diag" in data:
+        crossed = data["pred_pass_crossed_diag"]
+        failed = column(data, "pred_pass_fail_source_return") + column(
+            data, "pred_pass_fail_wall_before_diag"
+        )
+        return crossed, failed
+    return column(data, "pred_pass_actual_pass"), column(data, "pred_pass_actual_reflect")
+
+
 @dataclass
 class Series:
     label: str
@@ -166,17 +177,25 @@ def build_panels(cases: list[tuple[str, dict[str, np.ndarray]]]) -> list[Panel]:
     for case_index, (label, data) in enumerate(cases):
         x = data["periods"]
         color = COLORS[case_index % len(COLORS)]
-        pred_resolved = column(data, "pred_pass_actual_pass") + column(data, "pred_pass_actual_reflect")
+        pred_crossed, pred_failed = predicted_pass_outcomes(data)
+        pred_resolved = pred_crossed + pred_failed
         mirror.extend(
             (
                 Series(f"{label} predicted", x, column(data, "predicted_fraction"), color, "8 4"),
                 Series(f"{label} actual", x, column(data, "resolved_fraction"), color),
                 Series(
-                    f"{label} false-reflect",
+                    f"{label} pred-pass failed",
                     x,
-                    safe_ratio(column(data, "pred_pass_actual_reflect"), pred_resolved),
+                    safe_ratio(pred_failed, pred_resolved),
                     color,
                     "2 4",
+                ),
+                Series(
+                    f"{label} turned pre-diag",
+                    x,
+                    safe_ratio(column_any(data, "turn_before_diag"), column(data, "injected")),
+                    color,
+                    "10 4 2 4",
                 ),
             )
         )
@@ -236,12 +255,17 @@ def build_panels(cases: list[tuple[str, dict[str, np.ndarray]]]) -> list[Panel]:
 
 
 def final_summary(label: str, data: dict[str, np.ndarray]) -> str:
-    pred_resolved = column(data, "pred_pass_actual_pass") + column(data, "pred_pass_actual_reflect")
-    false_reflect = safe_ratio(column(data, "pred_pass_actual_reflect"), pred_resolved)
+    pred_crossed, pred_failed = predicted_pass_outcomes(data)
+    pred_resolved = pred_crossed + pred_failed
+    pred_pass_failure = safe_ratio(pred_failed, pred_resolved)
     values = (
         ("predicted_pass", column(data, "predicted_fraction")[-1]),
         ("resolved_pass", column(data, "resolved_fraction")[-1]),
-        ("false_reflect", false_reflect[-1]),
+        ("pred_pass_failure", pred_pass_failure[-1]),
+        (
+            "turned_before_diag",
+            safe_ratio(column_any(data, "turn_before_diag"), column(data, "injected"))[-1],
+        ),
         ("barrier_V", column_any(data, "phi_barrier_max_plasma_V", "phi_barrier_V")[-1]),
         ("source_area/manual", column(data, "source_area_manual_ratio")[-1]),
         ("R_RF_ohm", column(data, "R_RF_ohm")[-1]),
@@ -251,7 +275,10 @@ def final_summary(label: str, data: dict[str, np.ndarray]) -> str:
         ),
         ("density_filter_error", column(data, "density_filter_relative_error")[-1]),
         ("residual", column(data, "FDFD_relative_residual")[-1]),
-        ("species_ratio", column(data, "species_power_ratio")[-1]),
+        (
+            "species_ratio",
+            column_any(data, "plasma_to_medium_ratio", "species_power_ratio")[-1],
+        ),
     )
     return f"{label}: " + ", ".join(f"{key}={value:.6g}" for key, value in values)
 

@@ -1,5 +1,6 @@
 subroutine antenna
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8:: width_r,width_th,width_z,spacing_th,la,ra_p,z1_m,z2_p,elth,elz
     real*8:: z1,z2,z3,z4,ra1
@@ -26,17 +27,27 @@ subroutine antenna
     read(nmlid, nml=antennaCOnfig)
     close(nmlid)
     if(iswitch_antenna_type==11)then
-        if(spacing_th<=0.D0)then
-            write(*,*) 'FATAL ERROR: antenna type 11 requires spacing_th in antennaConfig.'
-            stop 19
+        if(.not.all(ieee_is_finite((/ra,za,width_r,width_z,width_th,spacing_th,la/))))then
+            write(*,*) 'FATAL ERROR: antenna type 11 geometry must be finite.'
+            error stop 63
+        endif
+        if(ra<=0.0d0 .or. width_r<=0.0d0 .or. width_z<=0.0d0 .or. &
+            width_th<=0.0d0 .or. la<=0.0d0 .or. spacing_th<=0.0d0)then
+            write(*,*) 'FATAL ERROR: antenna type 11 radii, widths, length, and spacing must be positive.'
+            error stop 64
         endif
         if(spacing_th<=width_th)then
             write(*,*) 'FATAL ERROR: antenna type 11 requires spacing_th > width_th.'
-            stop 20
+            error stop 65
         endif
         if(spacing_th>=pi*ra)then
             write(*,*) 'FATAL ERROR: antenna type 11 requires spacing_th < pi*ra.'
-            stop 21
+            error stop 66
+        endif
+        if(ra<rs .or. ra+width_r>rs+rl .or. za-0.5d0*la-width_z<zs .or. &
+            za+0.5d0*la+width_z>zs+zl)then
+            write(*,*) 'FATAL ERROR: antenna type 11 source cross-section lies outside the FDFD domain.'
+            error stop 67
         endif
     endif
 
@@ -92,6 +103,16 @@ subroutine antenna
 
     nz1_right=nz-nz4
     nz2_right=nz-nz3
+
+    if(iswitch_antenna_type==11)then
+        if(nra<1 .or. nra1>nr .or. nra1<nra .or. nz1<1 .or. nz2>nz .or. &
+            nz2<nz1 .or. nz1m<1 .or. nz1m1<nz1m .or. &
+            nz2p1>nz2p .or. nz2p>nz)then
+            write(*,*) 'FATAL ERROR: antenna type 11 snaps to an empty or out-of-range grid region.'
+            write(*,*) 'radial indices = ',nra,nra1,' axial indices = ',nz1m,nz1m1,nz1,nz2,nz2p1,nz2p
+            error stop 68
+        endif
+    endif
 
     !1:4  r1 r2 z1 z2
     !not use the shield_region
@@ -196,6 +217,11 @@ subroutine antenna
 
     !-----Dual-strip right helical antenna----------!
     if(iswitch_antenna_type==11)then
+        ! Current convention: both strips carry the same peak current i_now,
+        ! as in a series-fed two-strip port.  band_factor sums their Fourier
+        ! sources; it does not redefine i_now as the sum of branch currents.
+        ! A parallel-fed port using total current 2*i_now must renormalise the
+        ! reported R=2*P/i_now**2 accordingly before comparing antenna types.
         if (m/=0 .and. mod(abs(m),2)==1) then
             c1=im*width_th/(2*ra)
             alpha=spacing_th/ra
@@ -240,9 +266,9 @@ subroutine find_irf_now
     !! I(t1)^2*R+P_loss(t1)=P_total -> t1 means this time
     !!P_loss(t1)=P_loss(t0)*I(t1)**2/I(t0)**2
     !!I(t1)=sqrt(P_total/(resistance+P_loss(t0)/I(t0)**2))
-    t_transport=2e-4 !s
-    t_stop_change_Irf=5e-4 !s
-    ratio_dIrf=10.*trf/t_transport
+    t_transport=2.0d-4 !s
+    t_stop_change_Irf=5.0d-4 !s
+    ratio_dIrf=real(power_window_steps,8)*dt/t_transport
     i_min=0.1 ;!A
     i_max=5000 ;!A
     if(t<t_power_on)then
@@ -267,9 +293,9 @@ subroutine find_irf_now
         !Then, find irf_mean by averaging irf during td/4*<t<td*1/2
         !Using recursive relationship to find irf_mean: I_n=[(n-1)*I_(n-1)+I_n]/n
         !Last, set a constant irf=irf_mean when t>td*1/2;
-        if(t<=td/4.)then
+        if(t<=td/4.0d0)then
             irf_mean=i_now
-        elseif(t>td/4. .and. t<td/2)then            
+        elseif(t>td/4.0d0 .and. t<td/2.0d0)then
             n_mean=n_mean+1;
             irf_mean=((n_mean-1)*irf_mean+i_now)/n_mean
         else !t>td*2/3 

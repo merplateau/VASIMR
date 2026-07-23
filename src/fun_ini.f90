@@ -34,6 +34,8 @@ subroutine initialize
         & irf_set, &
         & resistance, &
         & i_switch_B0, &
+        & b0_scaling_mode, &
+        & b0_static_scale_factor, &
         & export_real_B0, &
         & iswitch_baffle, &
         & iswitch_cancel_Erf_before_peak, &
@@ -132,6 +134,9 @@ subroutine initialize
     TminLim=3.0d0
     width_ne_r=0.005d0
     z_inject_plane=huge(1.0d0)
+    ! Omitted fields in an old NML must reproduce the historical field lock.
+    b0_scaling_mode=1
+    b0_static_scale_factor=1.0d0
     export_real_B0=0
     iswitch_play_trajectory=0
 
@@ -167,6 +172,33 @@ subroutine initialize
     if(runHowManyPeriods<1)then
         write(*,*) 'FATAL ERROR: runHowManyPeriods must be at least 1.'
         error stop 29
+    endif
+    if(.not.ieee_is_finite(frequency) .or. frequency<=0.0d0 .or. &
+        .not.ieee_is_finite(mass_number) .or. mass_number<=0.0d0)then
+        write(*,*) 'FATAL ERROR: frequency and mass_number must be finite and positive.'
+        write(*,*) 'frequency, mass_number = ',frequency,mass_number
+        error stop 93
+    endif
+    if(i_switch_B0<1 .or. i_switch_B0>3)then
+        write(*,*) 'FATAL ERROR: i_switch_B0 must be 1 (uniform), 2 (map), or 3 (coils).'
+        error stop 94
+    endif
+    if(b0_scaling_mode<0 .or. b0_scaling_mode>1)then
+        write(*,*) 'FATAL ERROR: b0_scaling_mode must be 0 (fixed B) or 1 (lock resonance).'
+        error stop 95
+    endif
+    if(.not.ieee_is_finite(b0_static_scale_factor) .or. b0_static_scale_factor<=0.0d0)then
+        write(*,*) 'FATAL ERROR: b0_static_scale_factor must be finite and positive.'
+        error stop 96
+    endif
+    if(i_switch_B0==1 .and. abs(b0_static_scale_factor-1.0d0)>1.0d-12)then
+        write(*,*) 'FATAL ERROR: the legacy uniform 1 T field does not accept a static scale.'
+        write(*,*) 'Use a map/coil field for explicit fixed-B scaling.'
+        error stop 97
+    endif
+    if(.not.ieee_is_finite(z_resonance))then
+        write(*,*) 'FATAL ERROR: z_resonance must be finite.'
+        error stop 98
     endif
     if(runRFonWhichPeriod<0)then
         write(*,*) 'FATAL ERROR: runRFonWhichPeriod must be non-negative.'
@@ -401,20 +433,59 @@ subroutine initialize
         b0_DC(:,:,4)=b0_set;
     endif
     B_resonance=2*pi*frequency/q_mass_i
+    if(.not.ieee_is_finite(B_resonance) .or. B_resonance<=0.0d0)then
+        write(*,*) 'FATAL ERROR: computed cold ion resonance field is invalid.'
+        error stop 99
+    endif
+    if(z_resonance<z(1) .or. z_resonance>z(nz))then
+        write(*,*) 'FATAL ERROR: z_resonance lies outside the axial grid.'
+        write(*,*) 'z(1), z_resonance, z(nz) = ',z(1),z_resonance,z(nz)
+        error stop 100
+    endif
 
-    I_r=minloc(abs(r_resonance-r),1);
-    I_z=minloc(abs(z_resonance-z),1);
+    I_r=minloc(abs(r_resonance-r),1)
+    I_z=minloc(abs(z_resonance-z),1)
+    b0_lock_grid_z=z(I_z)
+    b0_auto_scale_factor=1.0d0
+    b0_total_scale_factor=1.0d0
     if(i_switch_B0==1)then
-        B0_correction_factor=0.
+        ! Preserve the legacy uniform 1 T path exactly.  A uniform field has
+        ! no unique axial lock position, so the scaling mode is diagnostic
+        ! only and B0_correction_factor retains its historical value zero.
+        B0_correction_factor=0.0d0
+        b0_lock_B_static_pre_axis=b0_DC(I_r,I_z,4)
     else
-        B0_correction_factor=B_resonance/b0_DC(I_r,I_z,4)*1.0
-        b0_DC=b0_DC*B0_correction_factor
+        ! The static factor is independent of frequency.  It can freeze the
+        ! actual field of a legacy reference case for a genuine fixed-B scan.
+        b0_DC=b0_DC*b0_static_scale_factor
+        b0_lock_B_static_pre_axis=b0_DC(I_r,I_z,4)
+        if(b0_scaling_mode==1)then
+            if(.not.ieee_is_finite(b0_lock_B_static_pre_axis) .or. &
+                b0_lock_B_static_pre_axis<=tiny(1.0d0))then
+                write(*,*) 'FATAL ERROR: background field at the requested lock node is invalid.'
+                write(*,*) 'z_grid, B_static = ',b0_lock_grid_z,b0_lock_B_static_pre_axis
+                error stop 101
+            endif
+            b0_auto_scale_factor=B_resonance/b0_lock_B_static_pre_axis
+            if(.not.ieee_is_finite(b0_auto_scale_factor) .or. b0_auto_scale_factor<=0.0d0)then
+                write(*,*) 'FATAL ERROR: automatic B0 resonance scale is invalid.'
+                error stop 102
+            endif
+        endif
+        b0_total_scale_factor=b0_static_scale_factor*b0_auto_scale_factor
+        B0_correction_factor=b0_total_scale_factor
+        b0_DC=b0_DC*b0_auto_scale_factor
+    endif
+    if(.not.all(ieee_is_finite(b0_DC)))then
+        write(*,*) 'FATAL ERROR: scaled background field contains nonfinite values.'
+        error stop 103
     endif
     ! Axisymmetry requires Br(r=0)=0.  Some imported field maps retain a small
     ! interpolation residue on the axis, which otherwise creates a preferred
     ! transverse direction in the particle mover.
     b0_DC(1,:,1)=0.0d0
     b0_DC(1,:,4)=abs(b0_DC(1,:,3))
+    b0_lock_B_post_axis=b0_DC(I_r,I_z,4)
     bz_max=maxval(b0_DC(1:2,1:nz,4))
     I_z=maxloc(b0_DC(1,1:nz,3),1)
     zBPeak=z(I_z)
@@ -512,6 +583,9 @@ subroutine initialize
 
     call configure_variable_particles
     call allocate_particle_arrays
+    ! A development replay overwrites frequency and B after initialize;
+    ! writing the NML field here would create a stale/misleading summary.
+    if(dev_only_replay==0)call record_physical_configuration(z_resonance)
     
     vi_ex=sqrt(qe_abs*ti_ini/mi);     ! one-component thermal speed used in legacy outputs
     ve_ex=sqrt(qe_abs*te_ini/me);     !expectation of ve :  average speed
@@ -634,6 +708,282 @@ subroutine record_real_B0
     write (107,32)b0_DC(1:nr,1:nz,3)
     close (107)
 end subroutine record_real_B0
+
+subroutine record_physical_configuration(z_requested)
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite, ieee_value, ieee_quiet_nan
+    implicit none
+    real*8, intent(in) :: z_requested
+    integer :: iu,profile_unit,kz,run_first,run_last,nroots,nintervals
+    integer :: nactive_roots,nactive_intervals,axis_resonant_everywhere
+    integer :: auto_lock_applied,scaling_mode_effective,active_flag
+    integer :: io_status
+    real*8 :: bscale,btol,ztol,y1,y2,zroot,b_requested,b_antenna
+    real*8 :: ratio_requested,ratio_antenna,ratio_lock,nan_value
+    real*8 :: particle_rate,flux_integral_rate,sccm_particle_rate
+    real*8 :: particles_per_sccm,omega_ci,omega_ratio
+    real*8, allocatable :: roots(:),interval_start(:),interval_end(:)
+    character(len=64) :: key
+
+    allocate(roots(nz),interval_start(nz),interval_end(nz))
+    roots=0.0d0
+    interval_start=0.0d0
+    interval_end=0.0d0
+    nroots=0
+    nintervals=0
+    nan_value=ieee_value(0.0d0,ieee_quiet_nan)
+    bscale=max(B_resonance,maxval(abs(b0_DC(1,1:nz,4))))
+    btol=max(1.0d-12,1.0d-10*bscale)
+    ztol=max(1.0d-12,1.0d-9*max(abs(dz),1.0d-12))
+
+    ! Exact-node roots are grouped first.  A run of two or more resonant
+    ! nodes is a finite interval, not nz independent roots (important for a
+    ! uniform field with B=B_resonance).
+    kz=1
+    do while(kz<=nz)
+        if(abs(b0_DC(1,kz,4)-B_resonance)<=btol)then
+            run_first=kz
+            run_last=kz
+            do while(run_last<nz)
+                if(abs(b0_DC(1,run_last+1,4)-B_resonance)>btol)exit
+                run_last=run_last+1
+            enddo
+            if(run_last==run_first)then
+                call add_root(z(run_first))
+            else
+                nintervals=nintervals+1
+                interval_start(nintervals)=z(run_first)
+                interval_end(nintervals)=z(run_last)
+            endif
+            kz=run_last+1
+        else
+            kz=kz+1
+        endif
+    enddo
+
+    ! Strict sign changes supply the linearly interpolated roots between
+    ! nodes.  Intervals and exact-node roots above cannot be duplicated here.
+    do kz=1,nz-1
+        y1=b0_DC(1,kz,4)-B_resonance
+        y2=b0_DC(1,kz+1,4)-B_resonance
+        if(abs(y1)>btol .and. abs(y2)>btol .and. y1*y2<0.0d0)then
+            zroot=z(kz)-y1*(z(kz+1)-z(kz))/(y2-y1)
+            call add_root(zroot)
+        endif
+    enddo
+    call sort_roots
+
+    nactive_roots=0
+    do kz=1,nroots
+        if(roots(kz)>=z_inject_plane-ztol .and. roots(kz)<=z(nz)+ztol) &
+            nactive_roots=nactive_roots+1
+    enddo
+    nactive_intervals=0
+    do kz=1,nintervals
+        if(interval_end(kz)>=z_inject_plane-ztol .and. &
+            interval_start(kz)<=z(nz)+ztol)nactive_intervals=nactive_intervals+1
+    enddo
+    axis_resonant_everywhere=0
+    if(nintervals==1 .and. interval_start(1)<=z(1)+ztol .and. &
+        interval_end(1)>=z(nz)-ztol)axis_resonant_everywhere=1
+
+    b0_resonance_root_count=nroots
+    b0_resonance_active_root_count=nactive_roots
+    b0_resonant_interval_count=nintervals
+    b0_nearest_root_requested=nearest_resonance_location(z_requested)
+    b0_nearest_root_antenna=nearest_resonance_location(za)
+    b_requested=axis_interpolate(z_requested)
+    b_antenna=axis_interpolate(za)
+    ratio_requested=safe_ratio(B_resonance,b_requested)
+    ratio_antenna=safe_ratio(B_resonance,b_antenna)
+    ratio_lock=safe_ratio(B_resonance,b0_lock_B_post_axis)
+
+    auto_lock_applied=0
+    scaling_mode_effective=0
+    if(i_switch_B0/=1)then
+        scaling_mode_effective=b0_scaling_mode
+        if(b0_scaling_mode==1)auto_lock_applied=1
+    endif
+    particle_rate=deltaN_real*n_macro/dt
+    flux_integral_rate=n0_set*source_effective_area*inlet_flux_speed
+    ! Ion-equivalent flow only: Ilin reports neutral gas feed, so equality
+    ! requires an explicit 100% ionisation/throughput assumption.
+    particles_per_sccm=101325.0d0*(1.0d-6/60.0d0)/(kB*273.15d0)
+    sccm_particle_rate=particle_rate/particles_per_sccm
+
+    open(newunit=iu,file=trim(outputDir)//'1physical_configuration.dat', &
+        status='replace',action='write',iostat=io_status)
+    if(io_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot write 1physical_configuration.dat.'
+        error stop 104
+    endif
+    write(iu,'(a)') '# VASIMR static physical configuration, schema 1'
+    write(iu,'(a)') '# Cold roots use axis |B| and linear interpolation.'
+    write(iu,'(a)') '# Warm-ion/Doppler absorption must still be interpreted with ' // &
+        'zeta=(omega-k_parallel*v_parallel-Omega_i)/(k_parallel*vth_parallel).'
+    write(iu,'(a)') '# ion_equivalent_sccm assumes 273.15 K, 1 atm and 100% conversion of neutral feed into modeled ions.'
+    write(iu,'(a,i0)') 'schema=',1
+    write(iu,'(a,es26.17e3)') 'frequency_Hz=',frequency
+    write(iu,'(a,es26.17e3)') 'omega_radps=',2.0d0*pi*frequency
+    write(iu,'(a,es26.17e3)') 'ion_q_over_m_Cpkg=',q_mass_i
+    write(iu,'(a,es26.17e3)') 'cold_resonance_B_T=',B_resonance
+    write(iu,'(a,i0)') 'i_switch_B0=',i_switch_B0
+    write(iu,'(a)') 'b0_input_path='//trim(b0Dir)
+    write(iu,'(a)') 'kap_input_path='//trim(kapDir)
+    write(iu,'(a)') 'plasma_load_input_path='//trim(plasmaLoadDir)
+    write(iu,'(a,i0)') 'b0_scaling_mode_requested=',b0_scaling_mode
+    write(iu,'(a,i0)') 'b0_scaling_mode_effective=',scaling_mode_effective
+    write(iu,'(a,i0)') 'auto_lock_applied=',auto_lock_applied
+    write(iu,'(a,es26.17e3)') 'b0_static_scale_factor=',b0_static_scale_factor
+    write(iu,'(a,es26.17e3)') 'b0_auto_scale_factor=',b0_auto_scale_factor
+    write(iu,'(a,es26.17e3)') 'b0_total_scale_factor=',b0_total_scale_factor
+    write(iu,'(a,es26.17e3)') 'requested_z_resonance_m=',z_requested
+    write(iu,'(a,es26.17e3)') 'lock_grid_z_m=',b0_lock_grid_z
+    write(iu,'(a,es26.17e3)') 'lock_B_static_pre_axis_T=',b0_lock_B_static_pre_axis
+    write(iu,'(a,es26.17e3)') 'lock_B_post_axis_T=',b0_lock_B_post_axis
+    write(iu,'(a,es26.17e3)') 'lock_omega_over_omega_ci=',ratio_lock
+    write(iu,'(a,es26.17e3)') 'requested_B_interpolated_T=',b_requested
+    write(iu,'(a,es26.17e3)') 'requested_omega_over_omega_ci=',ratio_requested
+    write(iu,'(a,es26.17e3)') 'antenna_center_z_m=',za
+    write(iu,'(a,es26.17e3)') 'antenna_center_B_interpolated_T=',b_antenna
+    write(iu,'(a,es26.17e3)') 'antenna_center_omega_over_omega_ci=',ratio_antenna
+    write(iu,'(a,i0)') 'cold_root_count_full_domain=',nroots
+    write(iu,'(a,i0)') 'cold_root_count_active_pic=',nactive_roots
+    write(iu,'(a,i0)') 'cold_resonant_interval_count_full_domain=',nintervals
+    write(iu,'(a,i0)') 'cold_resonant_interval_count_active_pic=',nactive_intervals
+    write(iu,'(a,i0)') 'axis_resonant_everywhere=',axis_resonant_everywhere
+    write(iu,'(a,es26.17e3)') 'nearest_cold_resonance_to_requested_m=',b0_nearest_root_requested
+    write(iu,'(a,es26.17e3)') 'nearest_cold_resonance_to_antenna_m=',b0_nearest_root_antenna
+    do kz=1,nroots
+        write(key,'("cold_root_",i0,"_m=")') kz
+        write(iu,'(a,es26.17e3)') trim(key),roots(kz)
+    enddo
+    do kz=1,nintervals
+        write(key,'("cold_interval_",i0,"_start_m=")') kz
+        write(iu,'(a,es26.17e3)') trim(key),interval_start(kz)
+        write(key,'("cold_interval_",i0,"_end_m=")') kz
+        write(iu,'(a,es26.17e3)') trim(key),interval_end(kz)
+    enddo
+    write(iu,'(a,es26.17e3)') 'pic_source_z_m=',z_inject_plane
+    write(iu,'(a,es26.17e3)') 'inlet_flux_speed_mps=',inlet_flux_speed
+    write(iu,'(a,es26.17e3)') 'source_effective_area_m2=',source_effective_area
+    write(iu,'(a,es26.17e3)') 'modeled_ion_rate_per_s=',particle_rate
+    write(iu,'(a,es26.17e3)') 'flux_integral_ion_rate_per_s=',flux_integral_rate
+    write(iu,'(a,es26.17e3)') 'particles_per_sccm_0C_1atm=',particles_per_sccm
+    write(iu,'(a,es26.17e3)') 'ion_equivalent_sccm_0C_1atm=',sccm_particle_rate
+    write(iu,'(a,es26.17e3)') 'requested_run_duration_s=',td
+    write(iu,'(a,i0)') 'requested_run_periods=',runHowManyPeriods
+    close(iu)
+
+    open(newunit=profile_unit,file=trim(outputDir)//'1b0_axis_profile.dat', &
+        status='replace',action='write',iostat=io_status)
+    if(io_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot write 1b0_axis_profile.dat.'
+        error stop 105
+    endif
+    write(profile_unit,'(a)') '# z_m Bz_T Babs_T omega_ci_radps omega_over_omega_ci cold_residual_T active_pic'
+    do kz=1,nz
+        omega_ci=q_mass_i*b0_DC(1,kz,4)
+        omega_ratio=safe_ratio(2.0d0*pi*frequency,omega_ci)
+        active_flag=0
+        if(z(kz)>=z_inject_plane-ztol)active_flag=1
+        write(profile_unit,'(6(es26.17e3,1x),i0)') z(kz),b0_DC(1,kz,3),b0_DC(1,kz,4), &
+            omega_ci,omega_ratio,b0_DC(1,kz,4)-B_resonance,active_flag
+    enddo
+    close(profile_unit)
+
+    if(iswitch_display/=0)then
+        write(*,'(a,i0,a,i0,a,es11.3,a,i0,a,i0)') &
+            ' B0 scan mode requested/effective=',b0_scaling_mode,'/',scaling_mode_effective, &
+            ', total scale=',b0_total_scale_factor,', cold roots full/active=',nroots,'/',nactive_roots
+        write(*,'(a,es11.3,a,es11.3)') ' Modeled ion rate=',particle_rate, &
+            ' 1/s, ion-equivalent sccm=',sccm_particle_rate
+    endif
+
+    deallocate(roots,interval_start,interval_end)
+
+contains
+
+    subroutine add_root(value)
+        real*8, intent(in) :: value
+        integer :: kr
+        do kr=1,nroots
+            if(abs(roots(kr)-value)<=ztol)return
+        enddo
+        nroots=nroots+1
+        roots(nroots)=value
+    end subroutine add_root
+
+    subroutine sort_roots
+        integer :: ia,ib
+        real*8 :: temp
+        do ia=2,nroots
+            temp=roots(ia)
+            ib=ia-1
+            do while(ib>=1)
+                if(roots(ib)<=temp)exit
+                roots(ib+1)=roots(ib)
+                ib=ib-1
+            enddo
+            roots(ib+1)=temp
+        enddo
+    end subroutine sort_roots
+
+    real*8 function axis_interpolate(z_query)
+        real*8, intent(in) :: z_query
+        real*8 :: fraction
+        integer :: kz
+        if(z_query<=z(1))then
+            axis_interpolate=b0_DC(1,1,4)
+            return
+        elseif(z_query>=z(nz))then
+            axis_interpolate=b0_DC(1,nz,4)
+            return
+        endif
+        do kz=1,nz-1
+            if(z_query>=z(kz) .and. z_query<=z(kz+1))then
+                fraction=(z_query-z(kz))/(z(kz+1)-z(kz))
+                axis_interpolate=(1.0d0-fraction)*b0_DC(1,kz,4)+ &
+                    fraction*b0_DC(1,kz+1,4)
+                return
+            endif
+        enddo
+        axis_interpolate=nan_value
+    end function axis_interpolate
+
+    real*8 function safe_ratio(numerator,denominator)
+        real*8, intent(in) :: numerator,denominator
+        if(ieee_is_finite(denominator) .and. abs(denominator)>tiny(1.0d0))then
+            safe_ratio=numerator/denominator
+        else
+            safe_ratio=nan_value
+        endif
+    end function safe_ratio
+
+    real*8 function nearest_resonance_location(z_query)
+        real*8, intent(in) :: z_query
+        real*8 :: candidate,best_distance,distance
+        integer :: kr
+        nearest_resonance_location=nan_value
+        best_distance=huge(1.0d0)
+        do kr=1,nroots
+            distance=abs(roots(kr)-z_query)
+            if(distance<best_distance)then
+                best_distance=distance
+                nearest_resonance_location=roots(kr)
+            endif
+        enddo
+        do kr=1,nintervals
+            candidate=min(max(z_query,interval_start(kr)),interval_end(kr))
+            distance=abs(candidate-z_query)
+            if(distance<best_distance)then
+                best_distance=distance
+                nearest_resonance_location=candidate
+            endif
+        enddo
+    end function nearest_resonance_location
+
+end subroutine record_physical_configuration
 
 subroutine rec_para
     use the_whole_varibles

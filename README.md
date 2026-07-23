@@ -18,23 +18,23 @@ NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
 2. 确认工作树干净，创建 annotated tag，例如：
 
    ```powershell
-   git tag -a v6.0.6 -m "VASIMR 6.0.6"
+   git tag -a v6.0.7 -m "VASIMR 6.0.7"
    ```
 
 3. 从这个 exact tag 编译一次正式版本：
 
    ```powershell
-   .\compile1.bat 6.0.6
+   .\compile1.bat 6.0.7
    ```
 
-4. 创建全新的 `D:\Data\nml\6.0.6@1.nml`。`outputDir`、
+4. 创建全新的 `D:\Data\nml\6.0.7@1.nml`。`outputDir`、
    `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
-   全新的同名目录 `D:\Data\6.0.6@1\`。
+   全新的同名目录 `D:\Data\6.0.7@1\`。
 5. 运行：
 
    ```powershell
-   .\run1.bat 6.0.6@1 --preflight-only
-   .\run1.bat 6.0.6@1
+   .\run1.bat 6.0.7@1 --preflight-only
+   .\run1.bat 6.0.7@1
    ```
 
 `compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
@@ -76,9 +76,10 @@ python src\check_fdfd_dielectric.py
 python src\check_internal_source_domain.py
 python src\check_density_es_snapshot_manufactured.py
 python src\check_mirror_outcome_work.py
+python src\check_b0_scaling_mode.py
 .\check_zeta_runtime.bat
-python src\check_nml_case_isolation.py D:\Data\nml\6.0.6@1.nml
-python src\check_release_provenance.py D:\Data\6.0.6@1
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.7@1.nml
+python src\check_release_provenance.py D:\Data\6.0.7@1
 python src\check_physics_validation.py --require-all
 ```
 
@@ -117,3 +118,5 @@ python src\summarize_case_history.py D:\Data\6.0.2@4 --tail 20
   纳入 Git，确保 worktree 内的启动命令只能选择同一发布目录中的 EXE 与 manifest。
 - [6.0.6 镜前做功因果诊断](PHYSICS_VALIDATION_6.0.6.md)：按首次镜前结局在线累计
   RF/Es 做功，并让密度/Es 快照检查器理解内部注入面。
+- [6.0.7 fixed-B / locked-resonance 扫频语义](PHYSICS_VALIDATION_6.0.7.md)：保持旧 NML
+  默认行为，同时输出多冷共振根、轴向 `omega/Omega_ci` 与实际入口离子等效流率。

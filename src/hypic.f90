@@ -96,6 +96,12 @@ module the_whole_varibles
 
     !initial
     integer:: iswitch_display,i_switch_B0,iswitch_dielectric,i_switch_power_mode,i_switch_MHD_Te,use_file_defined_density
+    ! Background-field scan semantics.  Mode 1 preserves the historical
+    ! behaviour (scale an imported/coil field to place the requested cold
+    ! resonance on the nearest grid node).  Mode 0 keeps one physical field
+    ! fixed while frequency changes.  The static factor is frequency
+    ! independent and lets a fixed-B scan use the exact legacy 2 MHz field.
+    integer*4 :: b0_scaling_mode=1
     integer:: export_real_B0
     ! This switch controls collisions only in the cold-electron part of
     ! iswitch_dielectric=3.  Cold models 1/2 retain their legacy collisional
@@ -104,6 +110,12 @@ module the_whole_varibles
     integer :: iswitch_v_closure_type
     integer :: k_closure_type = 1
     real*8 :: bz_max,ti_ini,te_ini,pn,B0_correction_factor,B_resonance,t_power_on,nn,max_density_set,ni_ave_ratio
+    real*8 :: b0_static_scale_factor=1.0d0,b0_auto_scale_factor=1.0d0
+    real*8 :: b0_total_scale_factor=1.0d0,b0_lock_grid_z=0.0d0
+    real*8 :: b0_lock_B_static_pre_axis=0.0d0,b0_lock_B_post_axis=0.0d0
+    real*8 :: b0_nearest_root_requested=0.0d0,b0_nearest_root_antenna=0.0d0
+    integer*4 :: b0_resonance_root_count=0,b0_resonance_active_root_count=0
+    integer*4 :: b0_resonant_interval_count=0
     real*8 :: power,i_now,power_Joule,resistance,irf_set,irf2_set,t_power_end,Te_set,k_constant=20.0d0
     real*8 :: width_ne_r,width_ne_z,z_inject_cener ,r_inject_cener,width_ne_source_r,width_ne_source_z
     real*8 :: z_inject_plane=huge(1.0d0)

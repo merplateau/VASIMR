@@ -3231,9 +3231,15 @@ def main() -> int:
         if number in cases
     ]
     if len(frequency_entries) == 3:
-        reports.append("TREND frequency: " + " -> ".join(frequency_entries))
+        reports.append(
+            "TREND legacy locked-resonance frequency (not fixed-B): "
+            + " -> ".join(frequency_entries)
+        )
     else:
-        skips.append("frequency trend report (requires @12, @4, and @13)")
+        skips.append(
+            "legacy locked-resonance frequency trend "
+            "(requires @12, @4, and @13)"
+        )
 
     for check in checks:
         state = "PASS" if check.passed else "FAIL"

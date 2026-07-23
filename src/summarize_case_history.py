@@ -85,6 +85,46 @@ def read_loading_history(path: Path) -> list[dict[str, float]]:
     return rows
 
 
+def read_physical_configuration(path: Path) -> dict[str, object]:
+    """Read the small key=value initialization summary written by v6.0.7+."""
+
+    if not path.is_file():
+        return {}
+    result: dict[str, object] = {}
+    for line_number, line in enumerate(
+        path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+    ):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if "=" not in stripped:
+            raise ValueError(f"{path}:{line_number}: expected key=value")
+        key, raw_value = (part.strip() for part in stripped.split("=", 1))
+        if not key or key in result:
+            raise ValueError(f"{path}:{line_number}: empty or duplicate key {key!r}")
+        try:
+            value = float(raw_value)
+        except ValueError:
+            result[key] = raw_value
+        else:
+            if value.is_integer() and all(token not in raw_value.lower() for token in (".", "e", "d")):
+                result[key] = int(value)
+            else:
+                result[key] = value
+    if result and result.get("schema") != 1:
+        raise ValueError(f"{path}: unsupported physical-configuration schema")
+    if result:
+        auto_lock = int(result.get("auto_lock_applied", 0))
+        field_kind = int(result.get("i_switch_B0", -1))
+        if field_kind == 1:
+            result["scan_semantics"] = "fixed_uniform_B"
+        elif auto_lock == 1:
+            result["scan_semantics"] = "locked_cold_resonance"
+        else:
+            result["scan_semantics"] = "fixed_B"
+    return result
+
+
 def tail_values(
     rows: list[dict[str, float]], key: str, count: int
 ) -> tuple[list[float], list[float]]:
@@ -141,6 +181,9 @@ def summarize(
     dielectric = read_named_table(
         case_dir / "1dielectric_health_history.dat", "t_s"
     )
+    physical_configuration = read_physical_configuration(
+        case_dir / "1physical_configuration.dat"
+    )
     if not diagnostics and not loading:
         raise ValueError(f"{case_dir}: no readable online or loading history")
 
@@ -151,6 +194,8 @@ def summarize(
         "dielectric_samples": len(dielectric),
         "tail_requested": tail_count,
     }
+    if physical_configuration:
+        result["physical_configuration"] = physical_configuration
     metrics: dict[str, dict[str, float]] = {}
     metric_names = (
         "n_active",
@@ -301,6 +346,22 @@ def print_text(summary: dict[str, object]) -> None:
         f"loading={summary['loading_samples']}, "
         f"dielectric={summary['dielectric_samples']}"
     )
+    physical = summary.get("physical_configuration", {})
+    if physical:
+        print(
+            "configuration: "
+            f"scan={physical.get('scan_semantics', 'unknown')}, "
+            f"f={float(physical.get('frequency_Hz', float('nan'))) / 1.0e6:.7g} MHz, "
+            f"B scale static/auto/total="
+            f"{float(physical.get('b0_static_scale_factor', float('nan'))):.7g}/"
+            f"{float(physical.get('b0_auto_scale_factor', float('nan'))):.7g}/"
+            f"{float(physical.get('b0_total_scale_factor', float('nan'))):.7g}, "
+            f"cold roots full/active="
+            f"{int(physical.get('cold_root_count_full_domain', 0))}/"
+            f"{int(physical.get('cold_root_count_active_pic', 0))}, "
+            f"ion-equivalent flow="
+            f"{float(physical.get('ion_equivalent_sccm_0C_1atm', float('nan'))):.7g} sccm"
+        )
     latest = summary.get("latest", {})
     if latest:
         print(

@@ -1,79 +1,94 @@
-# WHAMPT ICRH 仿真
+# VASIMR / HYPIC ICRH 仿真
 
-## 安装
+本仓库使用 Intel oneAPI `ifx` 编译 Fortran 求解器。NML 根目录由
+`config.json` 的 `nmlDir` 指定；本机当前为 `D:\Data\nml\`。
 
-使用 Git 拉取仓库：
+## 版本、构建与算例的硬规则
 
-```cmd
-git clone https://github.com/merplateau/VASIMR.git
+一个数值结果必须能唯一追溯为：
+
+```text
+NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
+           -> annotated Git tag -> Git commit
 ```
 
-## 推荐使用方式
+版本化构建严格按以下顺序进行：
 
-### 准备配置
+1. 完成源码、检查器和文档修改，并提交 Git。
+2. 确认工作树干净，创建 annotated tag，例如：
 
-准备一份 `.nml` 配置文件，并将其所在文件夹路径填入 `config.json` 中。
+   ```powershell
+   git tag -a v6.0.1 -m "VASIMR 6.0.1"
+   ```
 
-```json
-"nmlDir": "D:\\Data\\nml\\"
+3. 从这个 exact tag 编译一次正式版本：
+
+   ```powershell
+   .\compile1.bat 6.0.1
+   ```
+
+4. 创建全新的 `D:\Data\nml\6.0.1@1.nml`。`outputDir`、
+   `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
+   全新的同名目录 `D:\Data\6.0.1@1\`。
+5. 运行：
+
+   ```powershell
+   .\run1.bat 6.0.1@1
+   ```
+
+`compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
+已经存在的同版本 EXE/manifest。正式构建先在 `tmp` 生成，完成 SHA256 后才
+移入 `bin`，并将二者设为只读。`-d` 只生成 `X.Y.Z-debug.exe`，不能用于正式
+case。
+
+`run.bat` 会在启动前核对 tag object、commit、manifest 和 EXE SHA256，检查
+NML 三条路径，并拒绝已经存在的输出目录。求解器在任何其它输出之前创建：
+
+- `1input.nml`：启动输入的只读快照；
+- `1build_provenance.dat`：case、version、tag、commit、EXE/manifest/NML
+  SHA256 和 build type。
+
+源码或编译参数只要可能改变数值结果，就必须提交新 commit、递增 patch
+版本并创建新 tag；不得移动旧 tag。仅 NML 参数改变时，可在同一版本下递增
+`@N`。某个输出目录一旦被创建，即使启动失败也不复用，改用下一个 `@N`。
+
+## 编译环境
+
+本机脚本使用：
+
+```text
+C:\Program Files\Microsoft Visual Studio\18\Community
+C:\Program Files (x86)\Intel\oneAPI\setvars.bat
 ```
 
-将 `compile.bat` 中的 Visual Studio 安装路径和 Intel OneAPI 环境变量启动脚本 `setvars.bat` 路径设置为实际路径：
+如安装位置不同，应在新提交中明确修改构建脚本；编译参数变化也属于新版本。
+`compile1.bat` 的正式版本默认 `/O2 /traceback /Qopenmp /Qmkl`。
 
-```bat
-set "VS2022INSTALLDIR=D:\Program Files\Microsoft Visual Studio\2022\Community"
+## 只读验收工具
 
-call "D:\Program Files (x86)\Intel\oneAPI\setvars.bat"
-```
-
-在新 Windows 机器上生成本机专用编译脚本时，可以先复制一份：
-
-```cmd
-copy compile.bat compile1.bat
-```
-
-然后用 PowerShell 探测本机安装路径：
+离线 Python 脚本不参与 solver 启动；运行 solver 只依赖 Windows PowerShell
+和 oneAPI 环境。安装 Python 3 后可执行：
 
 ```powershell
-Get-ChildItem -Path 'C:\Program Files\Microsoft Visual Studio','C:\Program Files (x86)\Microsoft Visual Studio' -Recurse -Filter vswhere.exe -ErrorAction SilentlyContinue | Select-Object -First 10 FullName
-Get-ChildItem -Path 'C:\Program Files\Microsoft Visual Studio' -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object FullName
-Get-ChildItem -Path 'C:\Program Files\Intel','C:\Program Files (x86)\Intel' -Recurse -Filter setvars.bat -ErrorAction SilentlyContinue | Select-Object FullName
+python src\check_es_manufactured.py
+python src\check_fdfd_dielectric.py
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.1@1.nml
+python src\check_release_provenance.py D:\Data\6.0.1@1
+python src\check_physics_validation.py --require-all
 ```
 
-如果安装的是 Visual Studio 2026 Community，本机常见路径类似：
+这些脚本只读取 NML/结果，不修改历史数据。没有 MATLAB 时，
+`src\plot_physics_diagnostics.py` 可直接生成 SVG 诊断图。
 
-```bat
-set "VS2022INSTALLDIR=C:\Program Files\Microsoft Visual Studio\18\Community"
+## 运行资源约束
 
-call "C:\Program Files (x86)\Intel\oneAPI\setvars.bat"
-```
+本机 32 GB RAM，solver 硬并发上限为 4；这不是要求跑满。长耦合算例默认不
+超过 2 路，并在启动前检查可用内存和现有 solver 数量，避免影响 Codex 与
+远程桌面。
 
-`compile1.bat` 是本机专用脚本，不提交到仓库。
+## 当前验证记录
 
-### 确定版本号
-
-将 `.nml` 文件命名为：`1.2.3@4.nml` 的形式，其中 @ 前的是代码版本号，@ 后的是该版本下的算例编号。
-
-### 编译与运行
-
-在项目根目录下，打开 `cmd`，运行：
-
-```cmd
-compile 1.2.3
-```
-
-编译中间产物会生成在 `\tmp\` 目录下，可执行文件会生成在 `\bin\` 目录下。
-
-运行 case4：
-
-```cmd
-run 1.2.3@4
-```
-
-注意：使用 `run.bat` 快捷运行时只需要 `.nml` 文件民，会自动使用其名字中的代码版本号对应的可执行文件，请确保该版本已经被编译。
-
-## 说明
-
-本仓库可以手动或者使用 IDE 编译运行，但未经测试。
-
-默认编译器为 ifx，可使用 ifort。
+- [6.0.0 历史诊断](PHYSICS_VALIDATION_6.0.0.md)：保留开发期物理证据，但其
+  后期 EXE 缺少完整 commit/tag/hash 映射，不作为可复现发布锚点。
+- [6.0.1 发布验证](PHYSICS_VALIDATION_6.0.1.md)：记录 tagged build、全新
+  case 谱系和发布验收门槛。

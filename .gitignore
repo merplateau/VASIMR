@@ -8,12 +8,14 @@
 !run.bat
 !compile.bat
 !compile1.bat
+!check_zeta_runtime.bat
 !config.json
 
 !README.md
 !PHYSICS_VALIDATION_6.0.0.md
 !PHYSICS_VALIDATION_6.0.1.md
 !PHYSICS_VALIDATION_6.0.2.md
+!PHYSICS_VALIDATION_6.0.3.md
 
 !bin/
 !bin/.gitkeep

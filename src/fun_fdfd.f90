@@ -125,6 +125,7 @@ subroutine maxwell_FDFD
     call update_and_calculate
     maxwellcount=maxwellcount+1
     call record_loading_history(2)
+    call record_dielectric_health_history
 
     if (dev_Only4CalE == 1) then
         call dev_FDFD_post
@@ -209,6 +210,8 @@ subroutine find_Dielectric_tensor
     Complex*16 :: K_perp_i,K_phi_i,K_ll_i,K_perp_e,K_phi_e,K_ll_e
     real*8     b0r,b0z,b0_abs,b02,om2,ve,vi,coeff_ompi2,coeff_ompe2
     real*8     te_collision,b0_reference,b0_singularity_floor
+    real*8     ion_dissipative_eigenvalues(1:3),ion_min_local,vth_parallel
+    complex*16 ion_zeta_diagnostic(1:3)
     logical :: tensor_coefficients_finite
     !--------------------------coefficient--------------------------!
 
@@ -240,6 +243,19 @@ subroutine find_Dielectric_tensor
     ! while the absolute floor also catches an identically zero map.
     b0_reference=maxval(abs(b0_DC(1:nrp,1:nz,4)))
     b0_singularity_floor=max(1.0d-12,sqrt(epsilon(1.0d0))*b0_reference)
+
+    fdfd_ion_min_dissipative_eigenvalue=huge(1.0d0)
+    fdfd_ion_min_ir=0
+    fdfd_ion_min_iz=0
+    fdfd_ion_min_r=0.0d0
+    fdfd_ion_min_z=0.0d0
+    fdfd_ion_min_zeta=0.0d0
+    fdfd_ion_min_t_parallel=0.0d0
+    fdfd_ion_min_t_perp=0.0d0
+    fdfd_ion_min_v_parallel=0.0d0
+    fdfd_ion_min_n_depo=0.0d0
+    fdfd_ion_min_density=0.0d0
+    fdfd_ion_min_b=0.0d0
 
 
     do ir=1,nr
@@ -457,6 +473,37 @@ subroutine find_Dielectric_tensor
                 K_phi_e=-ompe2*omce/(om*(om2-omce2))
                 K_ll_e=-ompe2/om2
             endif
+
+            if((iswitch_dielectric==3 .or. iswitch_dielectric==4) .and. ir<nrp)then
+                ! In the field-aligned basis the Hermitian ion conductivity has
+                ! the two circular eigenvalues eps0*omega*Im(K_perp +/- K_phi)
+                ! and the parallel eigenvalue eps0*omega*Im(K_parallel).  Record
+                ! the least dissipative local direction before rotating the
+                ! tensor; a negative value can then be tied to the exact closure
+                ! state without replaying a multi-hour case.
+                ion_dissipative_eigenvalues(1)=epson0*om*aimag(K_perp_i-K_phi_i)
+                ion_dissipative_eigenvalues(2)=epson0*om*aimag(K_ll_i)
+                ion_dissipative_eigenvalues(3)=epson0*om*aimag(K_perp_i+K_phi_i)
+                ion_min_local=minval(ion_dissipative_eigenvalues)
+                if(ion_min_local<fdfd_ion_min_dissipative_eigenvalue)then
+                    vth_parallel=sqrt(2.0d0*qe_abs*tpp(1,1)/mi)
+                    ion_zeta_diagnostic(1)=(om-kap_ll*vl+omci)/(kap_ll*vth_parallel)
+                    ion_zeta_diagnostic(2)=(om-kap_ll*vl)/(kap_ll*vth_parallel)
+                    ion_zeta_diagnostic(3)=(om-kap_ll*vl-omci)/(kap_ll*vth_parallel)
+                    fdfd_ion_min_dissipative_eigenvalue=ion_min_local
+                    fdfd_ion_min_ir=ir
+                    fdfd_ion_min_iz=iz
+                    fdfd_ion_min_r=r(ir)
+                    fdfd_ion_min_z=z(iz)
+                    fdfd_ion_min_zeta=real(ion_zeta_diagnostic,kind=8)
+                    fdfd_ion_min_t_parallel=tpp(1,1)
+                    fdfd_ion_min_t_perp=tpp(2,1)
+                    fdfd_ion_min_v_parallel=vl
+                    fdfd_ion_min_n_depo=n_depo(ir,iz)
+                    fdfd_ion_min_density=ni(ir,iz)
+                    fdfd_ion_min_b=b0_abs
+                endif
+            endif
             tensor_coefficients_finite=finite_complex(K_perp) .and. &
                 finite_complex(K_phi) .and. finite_complex(K_ll) .and. &
                 finite_complex(K_perp_i) .and. finite_complex(K_phi_i) .and. &
@@ -529,6 +576,7 @@ subroutine find_Dielectric_tensor
     if (iswitch_analytic_profile == 1 .or. iswitch_analytic_profile == 2) then
         ni=ni_midVal
     end if
+    if(fdfd_ion_min_ir==0)fdfd_ion_min_dissipative_eigenvalue=0.0d0
     continue
 contains
     logical function finite_complex(value)
@@ -567,6 +615,8 @@ subroutine set_0
     fdfd_axis_regularity_relative_error=0.0d0
     ptotal_species=0.0d0
     ptotal_species_applied=0.0d0
+    ptotal_species_positive=0.0d0
+    ptotal_species_negative=0.0d0
     ptotal_unattributed_material=0.0d0
     fdfd_current_peak=0.0d0
     fdfd_duplicate_coo_count_max=0_8
@@ -1360,6 +1410,11 @@ subroutine ptotalsolve
                         +power_depo_species_m(ir,iz+1,i_species,m)*r(ir) &
                         +power_depo_species_m(ir+1,iz+1,i_species,m)*r(ir+1))
                     ptotal_species(i_species)=ptotal_species(i_species)+species_cell_power
+                    if(species_cell_power>=0.0d0)then
+                        ptotal_species_positive(i_species)=ptotal_species_positive(i_species)+species_cell_power
+                    else
+                        ptotal_species_negative(i_species)=ptotal_species_negative(i_species)+species_cell_power
+                    endif
                     z_cell=0.5d0*(z(iz)+z(iz+1))
                     if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
                         ptotal_species_applied(i_species)=ptotal_species_applied(i_species)+species_cell_power
@@ -1690,45 +1745,6 @@ subroutine find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
     endif
 
 end subroutine find_kfc
-
-subroutine zetaJpole(xi,yi,zu,zv,zup,zvp)
-    implicit none
-    integer :: zj
-    real*8,parameter :: sqpi = 1.7724538509055160D0 !=sqrt(\pi)
-    real*8::xi,yi,zu,zv,zup,zvp
-    complex*16 :: bzj(8),czj(8),ztmp,zi
-
-    bzj(1) = dcmplx(-0.017340112270401D0, -0.046306439626294D0)
-    bzj(2) = dcmplx(-0.739917811220052D0, 0.839518284620274D0)
-    bzj(3) = dcmplx(5.840632105105495D0, 0.953602751322040D0)
-    bzj(4) = dcmplx(-5.583374181615043D0, -11.208550459628098D0)
-    czj(1) = dcmplx(2.237687725134293D0, -1.625941024120362D0)
-    czj(2) = dcmplx(1.465234091939142D0, -1.789620299603315D0)
-    czj(3) = dcmplx(0.839253966367922D0, -1.891995211531426D0)
-    czj(4) = dcmplx(0.273936218055381D0, -1.941787037576095D0)
-
-    bzj(5:8) = conjg(bzj(1:4))
-    czj(5:8) = -conjg(czj(1:4))
-    ztmp = dcmplx(0.0D0,0.0D0); zi = DCMPLX(xi,yi)
-
-    if (yi>=0) then
-        do zj = 1, 8
-            ztmp = ztmp + bzj(zj) / (zi - czj(zj))
-        end do
-    else
-        do zj = 1, 8
-            ztmp = ztmp + CONJG(bzj(zj) / (CONJG(zi) - czj(zj)))
-        end do
-        ztmp = ztmp + 2.0D0*sqpi * DCMPLX(sin(2.0D0*xi*yi),cos(2.0D0*xi*yi)) &
-            * exp(-xi**2+yi**2)
-    endif
-
-    zu = real(ztmp)
-    zv = imag(ztmp)
-    zup = -2*(1+xi*zu-yi*zv)
-    zvp = -2*(xi*zv+yi*zu)
-
-end subroutine zetaJpole
 
 subroutine find_te
     USE the_whole_varibles

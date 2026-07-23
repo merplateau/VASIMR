@@ -70,7 +70,16 @@ module the_whole_varibles
     real*8 :: fdfd_species_tensor_relative_error=0.0d0
     real*8 :: ptotal_species(1:2)=0.0d0
     real*8 :: ptotal_species_applied(1:2)=0.0d0
+    real*8 :: ptotal_species_positive(1:2)=0.0d0
+    real*8 :: ptotal_species_negative(1:2)=0.0d0
     real*8 :: ptotal_unattributed_material=0.0d0, fdfd_current_peak=0.0d0
+    real*8 :: fdfd_ion_min_dissipative_eigenvalue=0.0d0
+    real*8 :: fdfd_ion_min_r=0.0d0, fdfd_ion_min_z=0.0d0
+    real*8 :: fdfd_ion_min_zeta(1:3)=0.0d0
+    real*8 :: fdfd_ion_min_t_parallel=0.0d0, fdfd_ion_min_t_perp=0.0d0
+    real*8 :: fdfd_ion_min_v_parallel=0.0d0, fdfd_ion_min_n_depo=0.0d0
+    real*8 :: fdfd_ion_min_density=0.0d0, fdfd_ion_min_b=0.0d0
+    integer*4 :: fdfd_ion_min_ir=0, fdfd_ion_min_iz=0
     integer(kind=8) :: fdfd_duplicate_coo_count_max=0_8
     real*8, external :: DBesselJZero
     real*8, allocatable :: ni(:,:),b0_DC(:,:,:),te_in_FDFD(:,:)

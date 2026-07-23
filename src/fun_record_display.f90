@@ -530,6 +530,42 @@ subroutine initialize_online_diagnostics
 end subroutine initialize_online_diagnostics
 
 
+subroutine record_dielectric_health_history
+    USE the_whole_varibles
+    implicit none
+    integer :: ios_diag
+
+    if(iswitch_online_diagnostics/=1)return
+    if(maxwellcount==1)then
+        open(unit=49,file=trim(outputDir)//trim('1dielectric_health_history.dat'), &
+            status='replace',action='write',iostat=ios_diag)
+        if(ios_diag/=0)return
+        write(49,'(a)') '# Local tensor health is evaluated before field rotation; powers are after antenna-current scaling.'
+        write(49,'(a)') '# Negative species power is retained, never clipped.  zeta columns are n=-1,0,+1 ion harmonics.'
+        write(49,'(a)') '# t_s periods it maxwellcount min_ir min_iz min_r_m min_z_m ' // &
+            'min_ion_Hsigma_eigenvalue_Spm zeta_minus zeta_zero zeta_plus ' // &
+            'Tion_parallel_eV Tion_perp_eV v_parallel_mps n_depo_cell_particles ' // &
+            'density_m-3 B_T Pion_positive_W Pion_negative_W Pelectron_positive_W ' // &
+            'Pelectron_negative_W Pion_total_W Pelectron_total_W'
+    else
+        open(unit=49,file=trim(outputDir)//trim('1dielectric_health_history.dat'), &
+            status='unknown',position='append',action='write',iostat=ios_diag)
+        if(ios_diag/=0)return
+    endif
+
+    write(49,'(2(es24.16e3,1x),4(i0,1x),18(es24.16e3,1x))') &
+        t,t/trf,it,maxwellcount,fdfd_ion_min_ir,fdfd_ion_min_iz, &
+        fdfd_ion_min_r,fdfd_ion_min_z,fdfd_ion_min_dissipative_eigenvalue, &
+        fdfd_ion_min_zeta(1),fdfd_ion_min_zeta(2),fdfd_ion_min_zeta(3), &
+        fdfd_ion_min_t_parallel,fdfd_ion_min_t_perp,fdfd_ion_min_v_parallel, &
+        fdfd_ion_min_n_depo,fdfd_ion_min_density,fdfd_ion_min_b, &
+        ptotal_species_positive(1),ptotal_species_negative(1), &
+        ptotal_species_positive(2),ptotal_species_negative(2), &
+        ptotal_species(1),ptotal_species(2)
+    close(49)
+end subroutine record_dielectric_health_history
+
+
 subroutine record_online_diagnostics
     USE the_whole_varibles
     implicit none
@@ -1100,6 +1136,9 @@ subroutine record_profile_dielectric_stat
     do i_comp=1,4
         write (27,300)t_in_dielectric(:,:,i_comp)
     enddo
+    ! Effective smoothed macro-particle occupancy used to decide whether the
+    ! dynamic drift/temperature closure is statistically populated.
+    write (27,300)n_depo
     close(27)
 end subroutine record_profile_dielectric_stat
 

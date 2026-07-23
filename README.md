@@ -18,23 +18,23 @@ NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
 2. 确认工作树干净，创建 annotated tag，例如：
 
    ```powershell
-   git tag -a v6.0.2 -m "VASIMR 6.0.2"
+   git tag -a v6.0.3 -m "VASIMR 6.0.3"
    ```
 
 3. 从这个 exact tag 编译一次正式版本：
 
    ```powershell
-   .\compile1.bat 6.0.2
+   .\compile1.bat 6.0.3
    ```
 
-4. 创建全新的 `D:\Data\nml\6.0.2@1.nml`。`outputDir`、
+4. 创建全新的 `D:\Data\nml\6.0.3@1.nml`。`outputDir`、
    `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
-   全新的同名目录 `D:\Data\6.0.2@1\`。
+   全新的同名目录 `D:\Data\6.0.3@1\`。
 5. 运行：
 
    ```powershell
-   .\run1.bat 6.0.2@1 --preflight-only
-   .\run1.bat 6.0.2@1
+   .\run1.bat 6.0.3@1 --preflight-only
+   .\run1.bat 6.0.3@1
    ```
 
 `compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
@@ -73,8 +73,9 @@ C:\Program Files (x86)\Intel\oneAPI\setvars.bat
 ```powershell
 python src\check_es_manufactured.py
 python src\check_fdfd_dielectric.py
-python src\check_nml_case_isolation.py D:\Data\nml\6.0.2@1.nml
-python src\check_release_provenance.py D:\Data\6.0.2@1
+.\check_zeta_runtime.bat
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.3@1.nml
+python src\check_release_provenance.py D:\Data\6.0.3@1
 python src\check_physics_validation.py --require-all
 ```
 
@@ -93,5 +94,7 @@ python src\check_physics_validation.py --require-all
   后期 EXE 缺少完整 commit/tag/hash 映射，不作为可复现发布锚点。
 - [6.0.1 发布记录](PHYSICS_VALIDATION_6.0.1.md)：保留首次 tagged build 与
   启动预检失败的历史。
-- [6.0.2 发布验证](PHYSICS_VALIDATION_6.0.2.md)：当前 tagged build、全新
+- [6.0.2 发布验证](PHYSICS_VALIDATION_6.0.2.md)：上一版 tagged build、全新
   case 谱系和发布验收门槛。
+- [6.0.3 介电被动性修复](PHYSICS_VALIDATION_6.0.3.md)：实轴色散函数尾部修复、
+  warm-ion 被动性制造解和逐次 FDFD 在线本构健康记录。

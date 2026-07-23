@@ -380,6 +380,8 @@ subroutine update_and_calculate
     ptotal_applied=irf_tmp*irf_tmp*ptotal_applied
     ptotal_species=irf_tmp*irf_tmp*ptotal_species
     ptotal_species_applied=irf_tmp*irf_tmp*ptotal_species_applied
+    ptotal_species_positive=irf_tmp*irf_tmp*ptotal_species_positive
+    ptotal_species_negative=irf_tmp*irf_tmp*ptotal_species_negative
     ptotal_unattributed_material=irf_tmp*irf_tmp*ptotal_unattributed_material
     ptotal_boundary=irf_tmp*irf_tmp*ptotal_boundary
     ptotal_inside=irf_tmp*irf_tmp*ptotal_inside

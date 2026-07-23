@@ -1102,6 +1102,7 @@ subroutine power_ini
     diag_pred_reflect_source_return_cum=0_8
     diag_pred_pass_wall_before_diag_cum=0_8
     diag_pred_reflect_wall_before_diag_cum=0_8
+    diag_outcome_work_sum=0.0d0
     if(iswitch_online_diagnostics==1)call initialize_online_diagnostics
 end subroutine power_ini
 
@@ -1226,6 +1227,7 @@ subroutine allocate_particle_arrays
     allocate(particle_id(1:n_capacity))
     allocate(particle_origin(1:n_capacity),mirror_passed(1:n_capacity),mirror_predicted_pass(1:n_capacity))
     allocate(mirror_turn_state(1:n_capacity))
+    allocate(mirror_pre_diag_work(1:n_capacity,1:3))
     allocate(vz_inject(1:n_capacity))
     allocate(x_previous(1:n_capacity,1:3))
     x=0.0d0
@@ -1239,6 +1241,7 @@ subroutine allocate_particle_arrays
     mirror_passed=0
     mirror_predicted_pass=0
     mirror_turn_state=0
+    mirror_pre_diag_work=0.0d0
     vz_inject=0.0d0
     x_previous=0.0d0
     np_loss_rec = n_capacity

@@ -161,6 +161,13 @@ module the_whole_varibles
     integer*4, allocatable :: particle_origin(:), mirror_passed(:), mirror_predicted_pass(:)
     ! 0: never observed downstream-going, 1: armed, 2: first pre-diagnostic turn counted.
     integer*4, allocatable :: mirror_turn_state(:)
+    integer*4, parameter :: mirror_work_rf_index=1, mirror_work_es_net_index=2
+    integer*4, parameter :: mirror_work_es_min_index=3
+    integer*4, parameter :: mirror_outcome_crossed=1, mirror_outcome_source_return=2
+    integer*4, parameter :: mirror_outcome_wall_before_diag=3
+    ! Per physical ion, in eV: cumulative RF work, cumulative Es work, and the
+    ! minimum cumulative Es work before the first resolved mirror outcome.
+    real*8, allocatable :: mirror_pre_diag_work(:,:)
     integer*4 :: particle_id_counter=0
     real*8, allocatable :: vz_inject(:)
     real*8, allocatable :: x_previous(:,:)
@@ -197,6 +204,8 @@ module the_whole_varibles
     integer(kind=8) :: diag_pred_reflect_source_return_cum=0_8
     integer(kind=8) :: diag_pred_pass_wall_before_diag_cum=0_8
     integer(kind=8) :: diag_pred_reflect_wall_before_diag_cum=0_8
+    ! First index is work component and second index is resolved outcome.
+    real*8 :: diag_outcome_work_sum(1:3,1:3)=0.0d0
     ! particle loading, FDFD loading, kinetic energy per active particle,
     ! and active inventory.  An open source/loss system is not steady merely
     ! because its loading happens to be flat while its inventory still drifts.

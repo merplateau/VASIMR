@@ -506,6 +506,7 @@ subroutine initialize_online_diagnostics
     write(48,'(a)') '# turn_before_diag is a nonterminal first-turn event and is excluded from resolved_fraction.'
     write(48,'(a)') '# resolved_fraction uses crossed_diag versus source-return and radial-wall terminal outcomes before diag.'
     write(48,'(a)') '# Particle powers are the most recent power-window sample; power_sample_age_periods reports its age.'
+    write(48,'(a)') '# Outcome work is per injected physical ion in eV; Es_min is the most negative cumulative Es work.'
     write(48,'(a)') '# Loading CV/S are maxima over particle loading, FDFD loading, per-active energy, and active inventory.'
     write(48,'(a)') '# The rolling window contains at most 20 RF-on power samples; S is fitted end-to-end drift percent.'
     write(48,'(a)') '# t_s periods it n_active active_initial injected predicted_mirror_pass crossed_diag returned_source ' // &
@@ -528,7 +529,11 @@ subroutine initialize_online_diagnostics
         'FDFD_axis_regularity_relative_error loading_stability_samples ' // &
         'loading_cv_percent loading_s_percent simulation_converged energy_closure_W ' // &
         'max_PIC_density_upstream max_FDFD_density_upstream ' // &
-        'max_abs_Es_upstream_Vpm max_abs_Ez_source_Vpm'
+        'max_abs_Es_upstream_Vpm max_abs_Ez_source_Vpm ' // &
+        'crossed_diag_mean_RF_work_eV crossed_diag_mean_Es_net_work_eV crossed_diag_mean_Es_min_work_eV ' // &
+        'source_return_before_diag_mean_RF_work_eV source_return_before_diag_mean_Es_net_work_eV ' // &
+        'source_return_before_diag_mean_Es_min_work_eV wall_before_diag_mean_RF_work_eV ' // &
+        'wall_before_diag_mean_Es_net_work_eV wall_before_diag_mean_Es_min_work_eV'
     close(48)
 end subroutine initialize_online_diagnostics
 
@@ -575,11 +580,13 @@ subroutine record_online_diagnostics
     integer :: ios_diag,ip_diag,ir_diag,iz_diag,iz_limit,iz_source
     integer(kind=8) :: active_initial,active_unpassed,active_passed,active_unpassed_vzneg,resolved_count
     integer(kind=8) :: active_upstream_endpoint
+    integer(kind=8) :: outcome_count(1:3)
     real*8 :: predicted_fraction,resolved_fraction,phi_now,phi_barrier,phi_barrier_max
     real*8 :: r_rf,r_fdfd_medium,r_fdfd_plasma,r_fdfd_plasma_spatial
     real*8 :: current_sq,fdfd_current_sq,energy_closure,species_power_ratio,power_sample_age
     real*8 :: max_pic_density_upstream,max_fdfd_density_upstream
     real*8 :: max_abs_es_upstream,max_abs_ez_source
+    real*8 :: outcome_work_mean(1:3,1:3)
 
     active_initial=0_8
     active_unpassed=0_8
@@ -609,6 +616,17 @@ subroutine record_online_diagnostics
     if(resolved_count>0_8)then
         resolved_fraction=real(diag_pred_pass_actual_pass+diag_pred_reflect_actual_pass,8)/real(resolved_count,8)
     endif
+    outcome_count(mirror_outcome_crossed)=diag_pred_pass_actual_pass+diag_pred_reflect_actual_pass
+    outcome_count(mirror_outcome_source_return)= &
+        diag_pred_pass_source_return_cum+diag_pred_reflect_source_return_cum
+    outcome_count(mirror_outcome_wall_before_diag)= &
+        diag_pred_pass_wall_before_diag_cum+diag_pred_reflect_wall_before_diag_cum
+    outcome_work_mean=0.0d0
+    do ip_diag=mirror_outcome_crossed,mirror_outcome_wall_before_diag
+        if(outcome_count(ip_diag)>0_8)then
+            outcome_work_mean(:,ip_diag)=diag_outcome_work_sum(:,ip_diag)/real(outcome_count(ip_diag),8)
+        endif
+    enddo
 
     phi_now=0.0d0
     phi_barrier=0.0d0
@@ -661,7 +679,7 @@ subroutine record_online_diagnostics
     open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
         status='unknown',position='append',action='write',iostat=ios_diag)
     if(ios_diag/=0)return
-    write(48,'(2(es24.16e3,1x),2(i0,1x),24(i0,1x),48(es24.16e3,1x))') &
+    write(48,'(2(es24.16e3,1x),2(i0,1x),24(i0,1x),57(es24.16e3,1x))') &
         t,t/trf,it,n_active,active_initial,diag_injected_cum,diag_predicted_pass_cum,diag_peak_pass_cum, &
         diag_source_return_cum,diag_downstream_exit_cum,diag_wall_upstream_cum,diag_wall_downstream_cum, &
         diag_baffle_loss_cum,diag_numeric_loss_cum,diag_numeric_loss_all_cum, &
@@ -682,7 +700,16 @@ subroutine record_online_diagnostics
         r_fdfd_plasma_spatial,fdfd_relative_residual_max,fdfd_axis_regularity_relative_error, &
         real(loading_stability_count,8), &
         loading_cv_percent,loading_s_percent,real(simulation_converged,8),energy_closure, &
-        max_pic_density_upstream,max_fdfd_density_upstream,max_abs_es_upstream,max_abs_ez_source
+        max_pic_density_upstream,max_fdfd_density_upstream,max_abs_es_upstream,max_abs_ez_source, &
+        outcome_work_mean(mirror_work_rf_index,mirror_outcome_crossed), &
+        outcome_work_mean(mirror_work_es_net_index,mirror_outcome_crossed), &
+        outcome_work_mean(mirror_work_es_min_index,mirror_outcome_crossed), &
+        outcome_work_mean(mirror_work_rf_index,mirror_outcome_source_return), &
+        outcome_work_mean(mirror_work_es_net_index,mirror_outcome_source_return), &
+        outcome_work_mean(mirror_work_es_min_index,mirror_outcome_source_return), &
+        outcome_work_mean(mirror_work_rf_index,mirror_outcome_wall_before_diag), &
+        outcome_work_mean(mirror_work_es_net_index,mirror_outcome_wall_before_diag), &
+        outcome_work_mean(mirror_work_es_min_index,mirror_outcome_wall_before_diag)
     close(48)
 end subroutine record_online_diagnostics
 

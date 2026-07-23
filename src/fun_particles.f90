@@ -175,6 +175,7 @@ subroutine particles_initialization
             mirror_passed(ip)=0
             mirror_predicted_pass(ip)=0
             mirror_turn_state(ip)=0
+            mirror_pre_diag_work(ip,1:3)=0.0d0
             vz_inject(ip)=v(ip,3)
             x_previous(ip,1:3)=x(ip,1:3)
 
@@ -380,6 +381,7 @@ subroutine injection_inlet_sub(ip_set)
     particle_origin(ip_set)=1
     mirror_passed(ip_set)=merge(1,0,z_inject_plane>=mirror_diagnostic_z)
     mirror_turn_state(ip_set)=0
+    mirror_pre_diag_work(ip_set,1:3)=0.0d0
     vz_inject(ip_set)=v(ip_set,3)
     x_previous(ip_set,1:3)=x(ip_set,1:3)
     life_and_ek(ip_set,1)=birth_time
@@ -577,6 +579,15 @@ subroutine mover
         work_es_step=work_es_step+particle_work_es
         work_numerical_step=work_numerical_step+particle_work_numerical
         if(particle_origin(ip_move)==1 .and. mirror_passed(ip_move)==0)then
+            if(iswitch_online_diagnostics==1)then
+                mirror_pre_diag_work(ip_move,mirror_work_rf_index)= &
+                    mirror_pre_diag_work(ip_move,mirror_work_rf_index)+particle_work_rf
+                mirror_pre_diag_work(ip_move,mirror_work_es_net_index)= &
+                    mirror_pre_diag_work(ip_move,mirror_work_es_net_index)+particle_work_es
+                mirror_pre_diag_work(ip_move,mirror_work_es_min_index)=min( &
+                    mirror_pre_diag_work(ip_move,mirror_work_es_min_index), &
+                    mirror_pre_diag_work(ip_move,mirror_work_es_net_index))
+            endif
             call particle_segment_hits_baffle(ip_move,baffle_hit_turn)
             diag_plane_inside=.false.
             if(x_old(3)<mirror_diagnostic_z .and. x(ip_move,3)>=mirror_diagnostic_z)then
@@ -585,6 +596,9 @@ subroutine mover
             if(x_old(3)<mirror_diagnostic_z .and. x(ip_move,3)>=mirror_diagnostic_z .and. &
                 diag_plane_inside .and. .not.baffle_hit_turn)then
                 mirror_passed(ip_move)=1
+                if(iswitch_online_diagnostics==1)then
+                    call accumulate_mirror_outcome_work(ip_move,mirror_outcome_crossed)
+                endif
                 !$omp atomic update
                 diag_peak_pass_cum=diag_peak_pass_cum+1_8
                 if(mirror_predicted_pass(ip_move)==1)then
@@ -625,6 +639,23 @@ subroutine mover
     particle_numerical_work_tol=particle_numerical_work_tol+work_numerical_step
     call find_func_cputime_2_of_2(func_time(4))  !-----2/2
 end subroutine mover
+
+
+subroutine accumulate_mirror_outcome_work(ip_work,outcome_index)
+    USE the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: ip_work,outcome_index
+    integer*4 :: component_index
+
+    if(outcome_index<mirror_outcome_crossed .or. &
+        outcome_index>mirror_outcome_wall_before_diag)return
+    do component_index=mirror_work_rf_index,mirror_work_es_min_index
+        !$omp atomic update
+        diag_outcome_work_sum(component_index,outcome_index)= &
+            diag_outcome_work_sum(component_index,outcome_index)+ &
+            mirror_pre_diag_work(ip_work,component_index)
+    enddo
+end subroutine accumulate_mirror_outcome_work
 
 subroutine find_x_to_grid !here x means (x,y,z)
     USE the_whole_varibles
@@ -1577,6 +1608,7 @@ subroutine remove_particle(ip_remove)
         mirror_passed(ip_remove)=mirror_passed(n_active)
         mirror_predicted_pass(ip_remove)=mirror_predicted_pass(n_active)
         mirror_turn_state(ip_remove)=mirror_turn_state(n_active)
+        mirror_pre_diag_work(ip_remove,1:3)=mirror_pre_diag_work(n_active,1:3)
         vz_inject(ip_remove)=vz_inject(n_active)
         x_previous(ip_remove,1:3)=x_previous(n_active,1:3)
     endif
@@ -1632,12 +1664,18 @@ subroutine register_particle_loss(iloss,loss_detail)
         end select
         if(mirror_passed(ip)==0)then
             if(iloss==1)then
+                if(iswitch_online_diagnostics==1)then
+                    call accumulate_mirror_outcome_work(ip,mirror_outcome_source_return)
+                endif
                 if(mirror_predicted_pass(ip)==1)then
                     diag_pred_pass_source_return_cum=diag_pred_pass_source_return_cum+1_8
                 else
                     diag_pred_reflect_source_return_cum=diag_pred_reflect_source_return_cum+1_8
                 endif
             elseif(iloss==3 .and. loss_detail==0 .and. x(ip,3)<mirror_diagnostic_z)then
+                if(iswitch_online_diagnostics==1)then
+                    call accumulate_mirror_outcome_work(ip,mirror_outcome_wall_before_diag)
+                endif
                 if(mirror_predicted_pass(ip)==1)then
                     diag_pred_pass_wall_before_diag_cum=diag_pred_pass_wall_before_diag_cum+1_8
                 else
@@ -1921,6 +1959,7 @@ subroutine ensure_particle_capacity(required_capacity)
     integer, allocatable :: np_tmp(:), ir_tmp(:,:), id_tmp(:), origin_tmp(:), passed_tmp(:), predicted_tmp(:)
     integer, allocatable :: turn_tmp(:)
     real*8, allocatable :: x_tmp(:,:), xprev_tmp(:,:), v_tmp(:,:), v_e_tmp(:,:), t_tmp(:), xg_tmp(:,:), life_tmp(:,:), vzin_tmp(:)
+    real*8, allocatable :: mirror_work_tmp(:,:)
 
     if(required_capacity<=n_capacity)return
 
@@ -1930,6 +1969,7 @@ subroutine ensure_particle_capacity(required_capacity)
     allocate(id_tmp(1:new_capacity))
     allocate(origin_tmp(1:new_capacity),passed_tmp(1:new_capacity),predicted_tmp(1:new_capacity))
     allocate(turn_tmp(1:new_capacity))
+    allocate(mirror_work_tmp(1:new_capacity,1:3))
     allocate(ir_tmp(1:new_capacity,1:2))
     allocate(x_tmp(1:new_capacity,1:3))
     allocate(xprev_tmp(1:new_capacity,1:3))
@@ -1946,6 +1986,7 @@ subroutine ensure_particle_capacity(required_capacity)
     passed_tmp=0
     predicted_tmp=0
     turn_tmp=0
+    mirror_work_tmp=0.0d0
     ir_tmp=0
     x_tmp=0.0d0
     xprev_tmp=0.0d0
@@ -1962,6 +2003,7 @@ subroutine ensure_particle_capacity(required_capacity)
     passed_tmp(1:n_active)=mirror_passed(1:n_active)
     predicted_tmp(1:n_active)=mirror_predicted_pass(1:n_active)
     turn_tmp(1:n_active)=mirror_turn_state(1:n_active)
+    mirror_work_tmp(1:n_active,1:3)=mirror_pre_diag_work(1:n_active,1:3)
     vzin_tmp(1:n_active)=vz_inject(1:n_active)
     ir_tmp(1:n_active,1:2)=ir1_iz1_grid(1:n_active,1:2)
     x_tmp(1:n_active,1:3)=x(1:n_active,1:3)
@@ -1972,12 +2014,14 @@ subroutine ensure_particle_capacity(required_capacity)
     xg_tmp(1:n_active,1:2)=x_to_grid(1:n_active,1:2)
     life_tmp(1:n_active,1:2)=life_and_ek(1:n_active,1:2)
 
-    deallocate(np,particle_id,particle_origin,mirror_passed,mirror_predicted_pass,mirror_turn_state,vz_inject, &
+    deallocate(np,particle_id,particle_origin,mirror_passed,mirror_predicted_pass,mirror_turn_state, &
+        mirror_pre_diag_work,vz_inject, &
         ir1_iz1_grid,x,x_previous,v,v_e,t_np,x_to_grid,life_and_ek)
     allocate(np(1:new_capacity))
     allocate(particle_id(1:new_capacity))
     allocate(particle_origin(1:new_capacity),mirror_passed(1:new_capacity),mirror_predicted_pass(1:new_capacity))
     allocate(mirror_turn_state(1:new_capacity))
+    allocate(mirror_pre_diag_work(1:new_capacity,1:3))
     allocate(vz_inject(1:new_capacity))
     allocate(ir1_iz1_grid(1:new_capacity,1:2))
     allocate(x(1:new_capacity,1:3))
@@ -1994,6 +2038,7 @@ subroutine ensure_particle_capacity(required_capacity)
     mirror_passed=passed_tmp
     mirror_predicted_pass=predicted_tmp
     mirror_turn_state=turn_tmp
+    mirror_pre_diag_work=mirror_work_tmp
     vz_inject=vzin_tmp
     ir1_iz1_grid=ir_tmp
     x=x_tmp

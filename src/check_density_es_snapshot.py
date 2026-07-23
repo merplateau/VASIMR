@@ -11,6 +11,7 @@ hard pass/fail test.
 Examples
 --------
 python check_density_es_snapshot.py D:\\Data\\6.0.0@34\\density_Es_2D_0.dat
+python check_density_es_snapshot.py snapshot0.dat --source-z -0.05
 python check_density_es_snapshot.py snapshot0.dat snapshot1.dat --json
 """
 
@@ -56,6 +57,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--z-min", type=float, default=-0.5, help="minimum z in m")
     parser.add_argument("--z-max", type=float, default=0.5, help="maximum z in m")
     parser.add_argument(
+        "--source-z",
+        type=float,
+        default=None,
+        help=(
+            "PIC injection/source plane in m; it must coincide with an axial grid "
+            "node (default: --z-min for legacy boundary-source snapshots)"
+        ),
+    )
+    parser.add_argument(
         "--plasma-radius", type=float, default=0.035, help="cylindrical plasma radius in m"
     )
     parser.add_argument(
@@ -73,6 +83,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("grid maxima must be greater than grid minima")
     if not args.r_min <= args.plasma_radius <= args.r_max:
         parser.error("--plasma-radius must lie inside [--r-min, --r-max]")
+    if args.source_z is not None and not args.z_min <= args.source_z < args.z_max:
+        parser.error("--source-z must lie inside [--z-min, --z-max)")
     if not 0.0 <= args.density_floor_fraction < 1.0:
         parser.error("--density-floor-fraction must satisfy 0 <= value < 1")
     return args
@@ -136,14 +148,17 @@ def reconstruct_es(
     dr: float,
     dz: float,
     floor_fraction: float,
+    source_index: int = 0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
     """Reproduce ``find_density_and_Es_2D`` from recorded snapshot blocks."""
 
     tiny = np.finfo(np.float64).tiny
-    density_reference = max(float(np.max(density[:, :nr_plasma])), tiny)
+    density_reference = max(float(np.max(density[source_index:, :nr_plasma])), tiny)
     regularization = max(floor_fraction * density_reference, tiny)
-    log_n_eff = np.log(np.maximum(density, 0.0) + regularization) - math.log(
-        density_reference
+    log_n_eff = np.zeros_like(density)
+    log_n_eff[source_index:, :] = (
+        np.log(np.maximum(density[source_index:, :], 0.0) + regularization)
+        - math.log(density_reference)
     )
 
     expected_er = np.zeros_like(density)
@@ -151,20 +166,37 @@ def reconstruct_es(
 
     # Fortran r indices 2:nr_vac-1: centred; r=0: symmetry; r=nr_vac:
     # backward difference.  Values outside the cylindrical plasma stay zero.
-    expected_er[:, 1 : nr_plasma - 1] = -temperature_ev[:, 1 : nr_plasma - 1] * (
-        log_n_eff[:, 2:nr_plasma] - log_n_eff[:, : nr_plasma - 2]
-    ) / (2.0 * dr)
-    expected_er[:, 0] = 0.0
-    expected_er[:, nr_plasma - 1] = -temperature_ev[:, nr_plasma - 1] * (
-        log_n_eff[:, nr_plasma - 1] - log_n_eff[:, nr_plasma - 2]
-    ) / dr
+    expected_er[source_index:, 1 : nr_plasma - 1] = (
+        -temperature_ev[source_index:, 1 : nr_plasma - 1]
+        * (
+            log_n_eff[source_index:, 2:nr_plasma]
+            - log_n_eff[source_index:, : nr_plasma - 2]
+        )
+        / (2.0 * dr)
+    )
+    expected_er[source_index:, 0] = 0.0
+    expected_er[source_index:, nr_plasma - 1] = (
+        -temperature_ev[source_index:, nr_plasma - 1]
+        * (
+            log_n_eff[source_index:, nr_plasma - 1]
+            - log_n_eff[source_index:, nr_plasma - 2]
+        )
+        / dr
+    )
 
-    # Fortran z indices 2:nz-1: centred; injection plane z=zs: imposed zero;
-    # downstream z=nz: backward difference.
-    expected_ez[1:-1, :nr_plasma] = -temperature_ev[1:-1, :nr_plasma] * (
-        log_n_eff[2:, :nr_plasma] - log_n_eff[:-2, :nr_plasma]
-    ) / (2.0 * dz)
-    expected_ez[0, :nr_plasma] = 0.0
+    # The source plane is a resolved Neumann boundary.  Upstream Es stays zero;
+    # active interior nodes use centred differences and the outlet uses a
+    # backward difference, exactly as in ``find_density_and_Es_2D``.
+    if source_index + 1 < density.shape[0] - 1:
+        expected_ez[source_index + 1 : -1, :nr_plasma] = (
+            -temperature_ev[source_index + 1 : -1, :nr_plasma]
+            * (
+                log_n_eff[source_index + 2 :, :nr_plasma]
+                - log_n_eff[source_index:-2, :nr_plasma]
+            )
+            / (2.0 * dz)
+        )
+    expected_ez[source_index, :nr_plasma] = 0.0
     expected_ez[-1, :nr_plasma] = -temperature_ev[-1, :nr_plasma] * (
         log_n_eff[-1, :nr_plasma] - log_n_eff[-2, :nr_plasma]
     ) / dz
@@ -211,8 +243,9 @@ def roughness_metrics(
     log_n_eff: np.ndarray,
     radial_coordinates: np.ndarray,
     nr_plasma: int,
+    source_index: int = 0,
 ) -> dict[str, float | None]:
-    plasma_log = log_n_eff[:, :nr_plasma]
+    plasma_log = log_n_eff[source_index:, :nr_plasma]
     high_pass = plasma_log - local_mean_3x3(plasma_log)
     high_pass_rms = rms(high_pass)
     total_log_rms = rms(plasma_log - float(np.mean(plasma_log)))
@@ -222,7 +255,7 @@ def roughness_metrics(
     # cancels in the reported ratio).  Use only positions with a complete
     # nine-point axial window, so padding cannot create an endpoint signal.
     radius = radial_coordinates[:nr_plasma]
-    cylindrical_integrand = density[:, :nr_plasma] * radius[np.newaxis, :]
+    cylindrical_integrand = density[source_index:, :nr_plasma] * radius[np.newaxis, :]
     axial_line_density = 2.0 * math.pi * np.sum(
         0.5 * (cylindrical_integrand[:, 1:] + cylindrical_integrand[:, :-1])
         * np.diff(radius)[np.newaxis, :],
@@ -293,6 +326,26 @@ def analyze(path: Path, args: argparse.Namespace) -> dict[str, Any]:
     dr = (args.r_max - args.r_min) / (args.nr - 1)
     dz = (args.z_max - args.z_min) / (args.nz - 1)
     radial_coordinates = np.linspace(args.r_min, args.r_max, args.nr)
+    source_z = args.z_min if args.source_z is None else args.source_z
+    source_offset = (source_z - args.z_min) / dz
+    source_index = fortran_positive_nint(source_offset)
+    represented_source_z = args.z_min + source_index * dz
+    source_tolerance = 64.0 * np.finfo(np.float64).eps * max(
+        abs(source_z), abs(represented_source_z), abs(dz), np.finfo(np.float64).tiny
+    )
+    source_aligned = bool(
+        0 <= source_index < args.nz - 1
+        and abs(represented_source_z - source_z) <= source_tolerance
+    )
+    result["hard_checks"]["source_grid_mapping"] = source_aligned
+    if not source_aligned:
+        result["error"] = (
+            "source plane must map to an axial grid node before the outlet: "
+            f"requested={source_z:.17g}, nearest={represented_source_z:.17g}, "
+            f"tolerance={source_tolerance:.3e}"
+        )
+        return result
+
     nr_plasma = 1 + fortran_positive_nint(
         (args.nr - 1) * (args.plasma_radius - args.r_min) / (args.r_max - args.r_min)
     )
@@ -301,12 +354,27 @@ def analyze(path: Path, args: argparse.Namespace) -> dict[str, Any]:
         result["error"] = "plasma radius maps to fewer than two or more than nr nodes"
         return result
     result["hard_checks"]["plasma_grid_mapping"] = True
+    result["hard_checks"]["upstream_pic_density_zero"] = bool(
+        np.all(density[:source_index, :] == 0.0)
+    )
+    result["hard_checks"]["upstream_es_zero"] = bool(
+        np.all(recorded_er[:source_index, :] == 0.0)
+        and np.all(recorded_ez[:source_index, :] == 0.0)
+    )
+    result["hard_checks"]["source_ez_zero"] = bool(
+        np.all(recorded_ez[source_index, :nr_plasma] == 0.0)
+    )
     result["grid"] = {
         "dr_m": dr,
         "dz_m": dz,
         "plasma_radial_nodes": nr_plasma,
         "requested_plasma_radius_m": args.plasma_radius,
         "represented_plasma_radius_m": float(radial_coordinates[nr_plasma - 1]),
+        "source_axial_index_zero_based": source_index,
+        "source_axial_node_one_based": source_index + 1,
+        "requested_source_z_m": source_z,
+        "represented_source_z_m": represented_source_z,
+        "source_alignment_tolerance_m": source_tolerance,
     }
 
     expected_er, expected_ez, log_n_eff, density_reference, regularization = reconstruct_es(
@@ -316,25 +384,28 @@ def analyze(path: Path, args: argparse.Namespace) -> dict[str, Any]:
         dr,
         dz,
         args.density_floor_fraction,
+        source_index,
     )
     result["closure"] = {
         "density_reference": density_reference,
         "density_regularization": regularization,
         "er": component_error(
-            recorded_er[:, :nr_plasma], expected_er[:, :nr_plasma]
+            recorded_er[source_index:, :nr_plasma],
+            expected_er[source_index:, :nr_plasma],
         ),
         "ez": component_error(
-            recorded_ez[:, :nr_plasma], expected_ez[:, :nr_plasma]
+            recorded_ez[source_index:, :nr_plasma],
+            expected_ez[source_index:, :nr_plasma],
         ),
     }
 
     recorded_zero = bool(
-        np.all(recorded_er[:, :nr_plasma] == 0.0)
-        and np.all(recorded_ez[:, :nr_plasma] == 0.0)
+        np.all(recorded_er[source_index:, :nr_plasma] == 0.0)
+        and np.all(recorded_ez[source_index:, :nr_plasma] == 0.0)
     )
     reconstructed_zero = bool(
-        np.all(expected_er[:, :nr_plasma] == 0.0)
-        and np.all(expected_ez[:, :nr_plasma] == 0.0)
+        np.all(expected_er[source_index:, :nr_plasma] == 0.0)
+        and np.all(expected_ez[source_index:, :nr_plasma] == 0.0)
     )
     if recorded_zero and not reconstructed_zero:
         activity = "recorded_zero_reconstructed_nonzero"
@@ -348,7 +419,7 @@ def analyze(path: Path, args: argparse.Namespace) -> dict[str, Any]:
         "classification": activity,
     }
     result["roughness_descriptive_only"] = roughness_metrics(
-        density, log_n_eff, radial_coordinates, nr_plasma
+        density, log_n_eff, radial_coordinates, nr_plasma, source_index
     )
     return result
 
@@ -375,6 +446,11 @@ def print_text(result: dict[str, Any]) -> None:
         "  plasma grid: "
         f"{grid['plasma_radial_nodes']} radial nodes, "
         f"represented radius={grid['represented_plasma_radius_m']:.6e} m"
+    )
+    print(
+        "  active axial domain: "
+        f"node {grid['source_axial_node_one_based']} at "
+        f"z={grid['represented_source_z_m']:.6e} m through node {result['shape'][1]}"
     )
     print("  Es reconstruction from recorded density and Te (diagnostic, no threshold):")
     for label in ("er", "ez"):
@@ -418,6 +494,7 @@ def main() -> int:
                 "nz": args.nz,
                 "r_m": [args.r_min, args.r_max],
                 "z_m": [args.z_min, args.z_max],
+                "source_z_m": args.z_min if args.source_z is None else args.source_z,
                 "plasma_radius_m": args.plasma_radius,
                 "density_floor_fraction": args.density_floor_fraction,
             },

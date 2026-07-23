@@ -166,6 +166,15 @@ def summarize(
         "max_FDFD_density_upstream",
         "max_abs_Es_upstream_Vpm",
         "max_abs_Ez_source_Vpm",
+        "crossed_diag_mean_RF_work_eV",
+        "crossed_diag_mean_Es_net_work_eV",
+        "crossed_diag_mean_Es_min_work_eV",
+        "source_return_before_diag_mean_RF_work_eV",
+        "source_return_before_diag_mean_Es_net_work_eV",
+        "source_return_before_diag_mean_Es_min_work_eV",
+        "wall_before_diag_mean_RF_work_eV",
+        "wall_before_diag_mean_Es_net_work_eV",
+        "wall_before_diag_mean_Es_min_work_eV",
     )
     for name in metric_names:
         x, values = tail_values(diagnostics, name, tail_count)

@@ -18,23 +18,23 @@ NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
 2. 确认工作树干净，创建 annotated tag，例如：
 
    ```powershell
-   git tag -a v6.0.3 -m "VASIMR 6.0.3"
+   git tag -a v6.0.4 -m "VASIMR 6.0.4"
    ```
 
 3. 从这个 exact tag 编译一次正式版本：
 
    ```powershell
-   .\compile1.bat 6.0.3
+   .\compile1.bat 6.0.4
    ```
 
-4. 创建全新的 `D:\Data\nml\6.0.3@1.nml`。`outputDir`、
+4. 创建全新的 `D:\Data\nml\6.0.4@1.nml`。`outputDir`、
    `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
-   全新的同名目录 `D:\Data\6.0.3@1\`。
+   全新的同名目录 `D:\Data\6.0.4@1\`。
 5. 运行：
 
    ```powershell
-   .\run1.bat 6.0.3@1 --preflight-only
-   .\run1.bat 6.0.3@1
+   .\run1.bat 6.0.4@1 --preflight-only
+   .\run1.bat 6.0.4@1
    ```
 
 `compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
@@ -73,14 +73,24 @@ C:\Program Files (x86)\Intel\oneAPI\setvars.bat
 ```powershell
 python src\check_es_manufactured.py
 python src\check_fdfd_dielectric.py
+python src\check_internal_source_domain.py
 .\check_zeta_runtime.bat
-python src\check_nml_case_isolation.py D:\Data\nml\6.0.3@1.nml
-python src\check_release_provenance.py D:\Data\6.0.3@1
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.4@1.nml
+python src\check_release_provenance.py D:\Data\6.0.4@1
 python src\check_physics_validation.py --require-all
 ```
 
 这些脚本只读取 NML/结果，不修改历史数据。没有 MATLAB 时，
 `src\plot_physics_diagnostics.py` 可直接生成 SVG 诊断图。
+
+长算例优先从小型 append-only history 做低频摘要，不读取 replay 或二进制场：
+
+```powershell
+python src\summarize_case_history.py D:\Data\6.0.2@4 --tail 20
+```
+
+摘要同时报告严格在线 `CV/S` 门槛和较宽松的实际稳态证据；后者只帮助判断，
+不会自动终止算例，也不替代密度/沉积空间形状检查。
 
 ## 运行资源约束
 
@@ -98,3 +108,6 @@ python src\check_physics_validation.py --require-all
   case 谱系和发布验收门槛。
 - [6.0.3 介电被动性修复](PHYSICS_VALIDATION_6.0.3.md)：实轴色散函数尾部修复、
   warm-ion 被动性制造解和逐次 FDFD 在线本构健康记录。
+- [6.0.4 内部源统一边界](PHYSICS_VALIDATION_6.0.4.md)：将内部注入面统一为
+  PIC、密度/矩、Es 与 FDFD 密度的共同上游边界，并保持 `z_inject_plane=zs`
+  的旧边界源路径。

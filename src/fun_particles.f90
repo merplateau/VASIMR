@@ -33,6 +33,62 @@ subroutine interp_position(n_len,pdf_x,x_grid,x_out)
 end subroutine interp_position
 
 
+subroutine interp_position_from_plane(n_len,pdf_x,x_grid,i_start,x_out)
+    implicit none
+    integer, intent(in) :: n_len,i_start
+    real*8, intent(in) :: pdf_x(1:n_len),x_grid(1:n_len)
+    real*8, intent(out) :: x_out
+    integer :: i_active,i_upper,i_lower,n_active_z
+    real*8 :: rand_0_1,cdf_start,cdf_span,cdf_width,sample_fraction
+    real*8 :: pdf_active(1:n_len-i_start+1)
+
+    ! Conditional inversion of the existing axial CDF on [i_start,n_len].
+    ! Values above one are legacy sentinels marking the end of compact support;
+    ! cap them before shifting and renormalising the downstream sub-CDF.
+    n_active_z=n_len-i_start+1
+    if(i_start<1 .or. i_start>=n_len)then
+        write(*,*) 'FATAL ERROR: invalid initial-particle injection-plane index.'
+        write(*,*) 'i_start, n_len = ',i_start,n_len
+        error stop 73
+    endif
+    cdf_start=max(0.0d0,min(1.0d0,pdf_x(i_start)))
+    cdf_span=1.0d0-cdf_start
+    if(cdf_span<=100.0d0*epsilon(1.0d0))then
+        write(*,*) 'FATAL ERROR: initial density CDF has no support downstream of the injection plane.'
+        write(*,*) 'i_start, z_start, CDF_start = ',i_start,x_grid(i_start),cdf_start
+        error stop 73
+    endif
+
+    do i_active=1,n_active_z
+        pdf_active(i_active)=(max(cdf_start,min(1.0d0,pdf_x(i_start+i_active-1)))-cdf_start)/cdf_span
+    enddo
+    pdf_active(1)=0.0d0
+    pdf_active(n_active_z)=1.0d0
+
+    ! Use exactly one random variate, as the legacy full-domain inversion does,
+    ! while explicitly skipping zero-probability plateaus in the conditional CDF.
+    call random_number(rand_0_1)
+    i_upper=2
+    do while(i_upper<n_active_z .and. pdf_active(i_upper)<=rand_0_1)
+        i_upper=i_upper+1
+    enddo
+    do while(i_upper<n_active_z .and. &
+        pdf_active(i_upper)-pdf_active(i_upper-1)<=tiny(1.0d0))
+        i_upper=i_upper+1
+    enddo
+    i_lower=i_upper-1
+    cdf_width=pdf_active(i_upper)-pdf_active(i_lower)
+    if(cdf_width<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: downstream initial-density CDF is not invertible.'
+        write(*,*) 'indices, CDF values = ',i_lower,i_upper,pdf_active(i_lower),pdf_active(i_upper)
+        error stop 73
+    endif
+    sample_fraction=max(0.0d0,min(1.0d0,(rand_0_1-pdf_active(i_lower))/cdf_width))
+    x_out=(1.0d0-sample_fraction)*x_grid(i_start+i_lower-1) &
+        +sample_fraction*x_grid(i_start+i_upper-1)
+end subroutine interp_position_from_plane
+
+
 subroutine interp_radial_position(n_len,pdf_r,r_grid,r_out)
     implicit none
     integer, intent(in) :: n_len
@@ -84,7 +140,13 @@ subroutine particles_initialization
         !use PDF and random number to generate specific particle distribution
 
         call interp_radial_position(nr,pdf_ne_r,r,rtp)
-        call interp_position(nz,pdf_ne_z,z,ztp)
+        if(iz_inject_plane==1)then
+            ! Preserve the legacy zs-source path, including call order and RNG
+            ! consumption, so z_inject_plane=zs remains bitwise comparable.
+            call interp_position(nz,pdf_ne_z,z,ztp)
+        else
+            call interp_position_from_plane(nz,pdf_ne_z,z,iz_inject_plane,ztp)
+        endif
 
         if(rtp<0)rtp=abs(rtp)
         if(rtp<rp )then ! .or. (rtp<rl .and. ztp>z_vac(1) .and. ztp<z_vac(2))
@@ -972,18 +1034,20 @@ subroutine find_density_and_Es_2D
     ! Multiplying a node-local Te by grad(log(n)) is valid only while Te is
     ! spatially uniform.  A future nonuniform-Te closure must discretise
     ! -(1/n_e)*grad(n_e*Te), preferably as a face-centred pressure flux.
-    density_reference=max(maxval(density_2D(1:nr_vac(1),1:nz)),tiny(1.0d0))
+    density_reference=max(maxval(density_2D(1:nr_vac(1),iz_inject_plane:nz)),tiny(1.0d0))
     density_regularization=max(density_floor_fraction*density_reference,tiny(1.0d0))
     ! Subtract logarithms instead of taking the ratio first.  This remains
     ! finite when a user explicitly sets density_floor_fraction=0 and the
     ! absolute density scale would otherwise underflow during division.
-    log_n_eff=log(max(density_2D,0.0d0)+density_regularization)-log(density_reference)
+    log_n_eff=0.0d0
+    log_n_eff(:,iz_inject_plane:nz)= &
+        log(max(density_2D(:,iz_inject_plane:nz),0.0d0)+density_regularization)-log(density_reference)
     Es_2D=0.
 
-    ir1=2;ir2=nr_vac(1)-1;iz1=1;iz2=nz;
-    call find_Es_center(ir1,ir2,iz1,iz2,1,log_n_eff) !find Er
-    ir1=1;ir2=nr_vac(1);iz1=2;iz2=nz-1;
-    call find_Es_center(ir1,ir2,iz1,iz2,2,log_n_eff) !find Ez
+    ir1=2;ir2=nr_vac(1)-1;iz1=iz_inject_plane;iz2=nz;
+    if(ir1<=ir2 .and. iz1<=iz2)call find_Es_center(ir1,ir2,iz1,iz2,1,log_n_eff) !find Er
+    ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane+1;iz2=nz-1;
+    if(ir1<=ir2 .and. iz1<=iz2)call find_Es_center(ir1,ir2,iz1,iz2,2,log_n_eff) !find Ez
 
     !ir1=nr_vac(1);ir2=nr_vac(2)-1;iz1=nz_vac(1);iz2=nz_vac(2);
     !call find_Es_center(ir1,ir2,iz1,iz2,1) !find Er
@@ -991,17 +1055,17 @@ subroutine find_density_and_Es_2D
     !call find_Es_center(ir1,ir2,iz1,iz2,2) !find Ez
 
 
-    i0=1;i1=1;i2=nz; !r=0
-    Es_2D(1,1:nz,1)=0.0d0 ! cylindrical-axis symmetry: d(n)/dr = 0 at r=0
+    i0=1;i1=iz_inject_plane;i2=nz; !r=0
+    Es_2D(1,iz_inject_plane:nz,1)=0.0d0 ! cylindrical-axis symmetry: d(n)/dr = 0 at r=0
 
-    i0=nr_vac(1);i1=1;i2=nz_vac(1); !r=r_vac(1)
-    call find_Es_bdry(i0,i1,i2,2,log_n_eff)
+    i0=nr_vac(1);i1=iz_inject_plane;i2=nz_vac(1); !r=r_vac(1)
+    if(i1<=i2)call find_Es_bdry(i0,i1,i2,2,log_n_eff)
     !i0=nr_vac(2);i1=nz_vac(2);i2=nz_vac(2); !r=r_vac(2)
     !call find_Es_bdry(i0,i1,i2,2)
 
-    ! z=zs is an imposed injection reservoir, not a statistically resolved
-    ! plasma cell.  Do not infer a normal pressure field from its PIC count.
-    Es_2D(1:nr_vac(1),1,2)=0.0d0
+    ! The source plane is an imposed injection reservoir, not a statistically
+    ! resolved normal-pressure boundary.  Upstream Es is identically zero.
+    Es_2D(1:nr_vac(1),iz_inject_plane,2)=0.0d0
     !i0=nz_vac(1);i1=nr_vac(1);i2=nr_vac(2); !z=z_vac(1)
     !call find_Es_bdry(i0,i1,i2,3)
 
@@ -1010,14 +1074,19 @@ subroutine find_density_and_Es_2D
     !i0=nz;i1=1;i2=nr_vac(2); !z=nz
     !call find_Es_bdry(i0,i1,i2,4)
 
+    if(iz_inject_plane>1)Es_2D(:,1:iz_inject_plane-1,:)=0.0d0
     max_abs_Er_near_axis=0.0d0
-    if(nr_vac(1)>=2)max_abs_Er_near_axis=maxval(abs(Es_2D(2,1:nz,1)))
+    if(nr_vac(1)>=2)max_abs_Er_near_axis=maxval(abs(Es_2D(2,iz_inject_plane:nz,1)))
     if(nr_vac(1)>=3)then
-        max_abs_Er_plasma=maxval(abs(Es_2D(2:nr_vac(1)-1,1:nz,1)))
-        max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),2:nz-1,2)))
+        max_abs_Er_plasma=maxval(abs(Es_2D(2:nr_vac(1)-1,iz_inject_plane:nz,1)))
+        if(iz_inject_plane+1<=nz-1)then
+            max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane+1:nz-1,2)))
+        else
+            max_abs_Ez_plasma=0.0d0
+        endif
     else
-        max_abs_Er_plasma=maxval(abs(Es_2D(1:nr_vac(1),1:nz,1)))
-        max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),1:nz,2)))
+        max_abs_Er_plasma=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane:nz,1)))
+        max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane:nz,2)))
     endif
 end subroutine find_density_and_Es_2D
 
@@ -1085,9 +1154,10 @@ subroutine density_Ek_2D_sub
         ! current step do not yet exist on this field time level and must not be
         ! deposited as a delta-like sheet at z_inject_plane.
         if(particle_origin(ip_dep)==1 .and. t_np(ip_dep)>t-dt)cycle
+        if(x(ip_dep,3)<=z_inject_plane)cycle
         ir1=ir1_iz1_grid(ip_dep,1)
         iz1=ir1_iz1_grid(ip_dep,2)
-        if(ir1>=1 .and. ir1<nr .and. iz1>=1 .and. iz1<nz)then
+        if(ir1>=1 .and. ir1<nr .and. iz1>=iz_inject_plane .and. iz1<nz)then
             density_expected_particle_count=density_expected_particle_count+1_8
         endif
     enddo
@@ -1111,11 +1181,12 @@ subroutine density_Ek_2D_sub
     !$omp do schedule(static)
     do ip_dep=1,n_active
         if(particle_origin(ip_dep)==1 .and. t_np(ip_dep)>t-dt)cycle
+        if(x(ip_dep,3)<=z_inject_plane)cycle
         ir1=ir1_iz1_grid(ip_dep,1)
         iz1=ir1_iz1_grid(ip_dep,2)
         ir2=ir1+1
         iz2=iz1+1
-        if(ir1<1 .or. ir2>nr .or. iz1<1 .or. iz2>nz)cycle
+        if(ir1<1 .or. ir2>nr .or. iz1<iz_inject_plane .or. iz2>nz)cycle
 
         s1=x_to_grid(ip_dep,1)*x_to_grid(ip_dep,2)
         s2=x_to_grid(ip_dep,1)*(1.-x_to_grid(ip_dep,2))
@@ -1177,9 +1248,9 @@ subroutine density_Ek_2D_sub
         else
             cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
         endif
-        do iz=1,nz
+        do iz=iz_inject_plane,nz
             z_width=dz
-            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
             cell_volume=cell_area*z_width
             density_2D(ir,iz)=density_2D(ir,iz)/cell_volume
             Ek_ion_2D(ir,iz)=Ek_ion_2D(ir,iz)/cell_volume
@@ -1198,14 +1269,14 @@ subroutine density_Ek_2D_sub
         else
             cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
         endif
-        do iz=1,nz
+        do iz=iz_inject_plane,nz
             z_width=dz
-            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
             density_raw_particle_integral=density_raw_particle_integral+density_2D(ir,iz)*cell_area*z_width
         enddo
     enddo
 
-    ir1=1;ir2=nr_vac(1);iz1=1;iz2=nz
+    ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz
     do itp_s=1,2
         if(itp_s==1)n_sm=3
         if(itp_s==2)n_sm=2
@@ -1225,9 +1296,9 @@ subroutine density_Ek_2D_sub
         else
             cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
         endif
-        do iz=1,nz
+        do iz=iz_inject_plane,nz
             z_width=dz
-            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
             cell_volume=cell_area*z_width
             density_particle_integral=density_particle_integral+density_2D(ir,iz)*cell_volume
         enddo
@@ -1244,13 +1315,13 @@ subroutine density_Ek_2D_sub
     ! local moment ratios are unchanged and sum(n*V) returns to its raw value.
     if(density_particle_integral>tiny(1.0d0))then
         filter_scale=density_raw_particle_integral/density_particle_integral
-        density_2D=density_2D*filter_scale
-        Ek_ion_2D=Ek_ion_2D*filter_scale
-        Ek_ion_2D_r=Ek_ion_2D_r*filter_scale
-        u_pic=u_pic*filter_scale
+        density_2D(:,iz_inject_plane:nz)=density_2D(:,iz_inject_plane:nz)*filter_scale
+        Ek_ion_2D(:,iz_inject_plane:nz)=Ek_ion_2D(:,iz_inject_plane:nz)*filter_scale
+        Ek_ion_2D_r(:,iz_inject_plane:nz)=Ek_ion_2D_r(:,iz_inject_plane:nz)*filter_scale
+        u_pic(:,iz_inject_plane:nz,:)=u_pic(:,iz_inject_plane:nz,:)*filter_scale
     endif
 
-    density_floor=density_floor_fraction*maxval(density_2D(1:nr_vac(1),1:nz))
+    density_floor=density_floor_fraction*maxval(density_2D(1:nr_vac(1),iz_inject_plane:nz))
     density_floor_added_integral=0.0d0
     do ir=1,nr_vac(1)
         if(ir==1)then
@@ -1260,18 +1331,29 @@ subroutine density_Ek_2D_sub
         else
             cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
         endif
-        do iz=1,nz
+        do iz=iz_inject_plane,nz
             z_width=dz
-            if(iz==1 .or. iz==nz)z_width=0.5d0*dz
+            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
             density_floor_added_integral=density_floor_added_integral &
                 +max(density_floor-density_2D(ir,iz),0.0d0)*cell_area*z_width
         enddo
     enddo
-    density_2D=max(density_2D,max(density_floor,1.0d-30))
-    Ek_ion_2D=Ek_ion_2D/max(density_2D,1.0d-30)
-    Ek_ion_2D_r=Ek_ion_2D_r/max(density_2D,1.0d-30)
-    u_pic(:,:,1)=u_pic(:,:,1)/max(density_2D,1.0d-30)
-    u_pic(:,:,2)=u_pic(:,:,2)/max(density_2D,1.0d-30)
+    density_2D(:,iz_inject_plane:nz)= &
+        max(density_2D(:,iz_inject_plane:nz),max(density_floor,1.0d-30))
+    Ek_ion_2D(:,iz_inject_plane:nz)=Ek_ion_2D(:,iz_inject_plane:nz) &
+        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    Ek_ion_2D_r(:,iz_inject_plane:nz)=Ek_ion_2D_r(:,iz_inject_plane:nz) &
+        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    u_pic(:,iz_inject_plane:nz,1)=u_pic(:,iz_inject_plane:nz,1) &
+        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    u_pic(:,iz_inject_plane:nz,2)=u_pic(:,iz_inject_plane:nz,2) &
+        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    if(iz_inject_plane>1)then
+        density_2D(:,1:iz_inject_plane-1)=0.0d0
+        Ek_ion_2D(:,1:iz_inject_plane-1)=0.0d0
+        Ek_ion_2D_r(:,1:iz_inject_plane-1)=0.0d0
+        u_pic(:,1:iz_inject_plane-1,:)=0.0d0
+    endif
 end subroutine density_Ek_2D_sub
 
 subroutine smooth_2d_cylindrical(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in)
@@ -1294,7 +1376,7 @@ subroutine smooth_2d_cylindrical(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in
         endif
         do iz_sm=nz_sta,nz_end
             z_width=dz
-            if(iz_sm==1 .or. iz_sm==nz)z_width=0.5d0*dz
+            if(iz_sm==iz_inject_plane .or. iz_sm==nz)z_width=0.5d0*dz
             volume_weight(ir_sm,iz_sm)=cell_area*z_width
         enddo
     enddo
@@ -1304,8 +1386,8 @@ subroutine smooth_2d_cylindrical(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in
         do iz_sm=nz_sta,nz_end
             ! Keep the requested half width and truncate only at a physical
             ! boundary.  The legacy symmetric-shrink rule reduced the r=0 and
-            ! z=zs kernels to one node, precisely where PIC statistics are
-            ! poorest and the density-gradient field is most sensitive.
+            ! source-plane kernels to one node, precisely where PIC statistics
+            ! are poorest and the density-gradient field is most sensitive.
             k1=max(nr_sta,ir_sm-n_smr)
             k2=min(nr_end,ir_sm+n_smr)
             k3=max(nz_sta,iz_sm-n_smz)
@@ -1367,13 +1449,22 @@ subroutine smooth_2d(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in)
                 k2=ir_sm+n_smr
             endif
 
-            if( iz_sm<=iz_reg1)then
-                k3=1+nz_sta-1;k4=iz_sm+(iz_sm-k3)
-            elseif(iz_sm>=iz_reg2)then
-                k4=nz_end;k3=iz_sm-(nz_end-iz_sm);
+            if(nz_sta==1)then
+                ! Preserve the legacy full-domain filter for a boundary source.
+                if( iz_sm<=iz_reg1)then
+                    k3=nz_sta;k4=iz_sm+(iz_sm-k3)
+                elseif(iz_sm>=iz_reg2)then
+                    k4=nz_end;k3=iz_sm-(nz_end-iz_sm)
+                else
+                    k3=iz_sm-n_smz
+                    k4=iz_sm+n_smz
+                endif
             else
-                k3=iz_sm-n_smz
-                k4=iz_sm+n_smz
+                ! An internal source is a physical truncation boundary, not a
+                ! zero-padding region.  Keep the requested window wherever
+                ! possible and clip it safely for even very short active domains.
+                k3=max(nz_sta,iz_sm-n_smz)
+                k4=min(nz_end,iz_sm+n_smz)
             endif
 
             n_total=(k4-k3+1)*(k2-k1+1)
@@ -1422,11 +1513,9 @@ subroutine escape_and_inject
         
         if(mass_q_i_05*vtp2>life_and_ek(ip,2)) life_and_ek(ip,2)=mass_q_i_05*vtp2
         
-        if(particle_origin(ip)==1 .and. z_inject_plane>zs+0.5d0*dz .and. &
-            ztp<z_inject_plane)then
-            call register_particle_loss(1,0)
-            lost=.true.
-        elseif (  ztp<=zs )then
+        ! The injection plane is the physical upstream PIC boundary for every
+        ! cohort.  particle_origin is retained only by the loss diagnostics.
+        if(ztp<=z_inject_plane)then
             call register_particle_loss(1,0)
             lost=.true.
         elseif (  ztp>=zd )then
@@ -1621,7 +1710,7 @@ subroutine play_trajectory
 300 format(i8,1x,i10,28(1x,e14.7))
 
     n_inject_steps=max(1,nint(trf/dt))
-    t_play_max=1.2d0*(zd-zs)/max(abs(vz0),1.0d-30)
+    t_play_max=1.2d0*pic_axial_length/max(abs(vz0),1.0d-30)
     max_steps=max(n_inject_steps,ceiling(t_play_max/dt))
     call ensure_particle_capacity(max(ceiling(deltaN_real)*n_inject_steps,1))
 
@@ -1726,13 +1815,13 @@ subroutine escape_play_particles(n_lost_play)
         vtp2=v(ip,1)**2+v(ip,2)**2+v(ip,3)**2
         lost=.false.
 
-        if(ztp<=zs)then
+        if(ztp<=z_inject_plane)then
             lost=.true.
         elseif(ztp>=zd)then
             lost=.true.
         elseif(.not.isnan(rtp) .and. &
             .not.particle_inside_wall(x(ip,1),x(ip,2),ztp) .and. &
-            (ztp>zs .or. ztp<zd))then
+            ztp>z_inject_plane .and. ztp<zd)then
             lost=.true.
         elseif(isnan(x(ip,1)) .or. isnan(x(ip,2)) .or. isnan(x(ip,3)) .or. &
             & isnan(v(ip,1)) .or. isnan(v(ip,2)) .or. isnan(v(ip,3)) .or. vtp2>v2_lim)then
@@ -2231,6 +2320,7 @@ subroutine findStatistic
     u2_now=0.0d0
     n_now=0.0d0
     do ip = 1, n_active
+        if(x(ip,3)<=z_inject_plane)cycle
         call calcRaw
         if(valid_particle)call depoStatistic
     end do
@@ -2270,7 +2360,8 @@ contains
         ir2=ir1+1
         iz2=iz1+1
 
-        valid_particle = ir1>=1 .and. ir2<=nr .and. iz1>=1 .and. iz2<=nz
+        valid_particle = ir1>=1 .and. ir2<=nr .and. &
+            iz1>=iz_inject_plane .and. iz2<=nz
         if(.not. valid_particle)return
 
         br=s3*b0_DC(ir1,iz1,1)+s1*b0_DC(ir2,iz2,1)+s2*b0_DC(ir2,iz1,1)+s4*b0_DC(ir1,iz2,1);
@@ -2307,15 +2398,22 @@ contains
 
     subroutine restStatistic
         do i_comp=1,7
-            nu_now(:,:,i_comp)=nu_now(:,:,i_comp)/max(n_now,1.0d-20)
+            nu_now(:,iz_inject_plane:nz,i_comp)=nu_now(:,iz_inject_plane:nz,i_comp) &
+                /max(n_now(:,iz_inject_plane:nz),1.0d-20)
         enddo
         do i_comp=1,2
-            u2_now(:,:,i_comp)=u2_now(:,:,i_comp)/max(n_now,1.0d-20)
+            u2_now(:,iz_inject_plane:nz,i_comp)=u2_now(:,iz_inject_plane:nz,i_comp) &
+                /max(n_now(:,iz_inject_plane:nz),1.0d-20)
         enddo
+        if(iz_inject_plane>1)then
+            nu_now(:,1:iz_inject_plane-1,:)=0.0d0
+            u2_now(:,1:iz_inject_plane-1,:)=0.0d0
+            n_now(:,1:iz_inject_plane-1)=0.0d0
+        endif
     end subroutine restStatistic
 
     subroutine smooStatistic
-        ir1=1;ir2=nr_vac(1);iz1=1;iz2=nz;
+        ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz;
         do itp=1,2
             if(itp==1)n_sm=3
             if(itp==2)n_sm=2

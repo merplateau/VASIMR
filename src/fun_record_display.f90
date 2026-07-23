@@ -513,6 +513,7 @@ subroutine initialize_online_diagnostics
         'active_unpassed_vzneg turn_before_diag pred_pass_crossed_diag pred_reflect_crossed_diag ' // &
         'pred_pass_fail_source_return pred_reflect_fail_source_return pred_pass_fail_wall_before_diag ' // &
         'pred_reflect_fail_wall_before_diag density_expected_count coo_duplicate_count_max ' // &
+        'active_upstream_endpoint ' // &
         'predicted_fraction resolved_fraction ' // &
         'B_source_T B_peak_T mirror_ratio ' // &
         'inlet_flux_speed_mps source_effective_area_m2 source_area_manual_ratio deltaN_real ' // &
@@ -525,7 +526,9 @@ subroutine initialize_online_diagnostics
         'species_tensor_relative_error R_RF_ohm R_FDFD_medium_ohm R_FDFD_plasma_ohm ' // &
         'R_FDFD_plasma_spatial_ohm FDFD_relative_residual ' // &
         'FDFD_axis_regularity_relative_error loading_stability_samples ' // &
-        'loading_cv_percent loading_s_percent simulation_converged energy_closure_W'
+        'loading_cv_percent loading_s_percent simulation_converged energy_closure_W ' // &
+        'max_PIC_density_upstream max_FDFD_density_upstream ' // &
+        'max_abs_Es_upstream_Vpm max_abs_Ez_source_Vpm'
     close(48)
 end subroutine initialize_online_diagnostics
 
@@ -571,15 +574,20 @@ subroutine record_online_diagnostics
     implicit none
     integer :: ios_diag,ip_diag,ir_diag,iz_diag,iz_limit,iz_source
     integer(kind=8) :: active_initial,active_unpassed,active_passed,active_unpassed_vzneg,resolved_count
+    integer(kind=8) :: active_upstream_endpoint
     real*8 :: predicted_fraction,resolved_fraction,phi_now,phi_barrier,phi_barrier_max
     real*8 :: r_rf,r_fdfd_medium,r_fdfd_plasma,r_fdfd_plasma_spatial
     real*8 :: current_sq,fdfd_current_sq,energy_closure,species_power_ratio,power_sample_age
+    real*8 :: max_pic_density_upstream,max_fdfd_density_upstream
+    real*8 :: max_abs_es_upstream,max_abs_ez_source
 
     active_initial=0_8
     active_unpassed=0_8
     active_passed=0_8
     active_unpassed_vzneg=0_8
+    active_upstream_endpoint=0_8
     do ip_diag=1,n_active
+        if(x(ip_diag,3)<=z_inject_plane)active_upstream_endpoint=active_upstream_endpoint+1_8
         if(particle_origin(ip_diag)/=1)then
             active_initial=active_initial+1_8
             cycle
@@ -640,11 +648,20 @@ subroutine record_online_diagnostics
     species_power_ratio=0.0d0
     if(abs(ptotal)>tiny(1.0d0))species_power_ratio=sum(ptotal_species)/ptotal
     power_sample_age=max(t-particle_power_sample_t,0.0d0)/trf
+    max_pic_density_upstream=0.0d0
+    max_fdfd_density_upstream=0.0d0
+    max_abs_es_upstream=0.0d0
+    if(iz_inject_plane>1)then
+        max_pic_density_upstream=maxval(abs(density_2D(:,1:iz_inject_plane-1)))
+        max_fdfd_density_upstream=maxval(abs(ni(:,1:iz_inject_plane-1)))
+        max_abs_es_upstream=maxval(abs(Es_2D(:,1:iz_inject_plane-1,:)))
+    endif
+    max_abs_ez_source=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane,2)))
 
     open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
         status='unknown',position='append',action='write',iostat=ios_diag)
     if(ios_diag/=0)return
-    write(48,'(2(es24.16e3,1x),2(i0,1x),23(i0,1x),44(es24.16e3,1x))') &
+    write(48,'(2(es24.16e3,1x),2(i0,1x),24(i0,1x),48(es24.16e3,1x))') &
         t,t/trf,it,n_active,active_initial,diag_injected_cum,diag_predicted_pass_cum,diag_peak_pass_cum, &
         diag_source_return_cum,diag_downstream_exit_cum,diag_wall_upstream_cum,diag_wall_downstream_cum, &
         diag_baffle_loss_cum,diag_numeric_loss_cum,diag_numeric_loss_all_cum, &
@@ -652,7 +669,7 @@ subroutine record_online_diagnostics
         diag_turn_before_diag_cum,diag_pred_pass_actual_pass,diag_pred_reflect_actual_pass, &
         diag_pred_pass_source_return_cum,diag_pred_reflect_source_return_cum, &
         diag_pred_pass_wall_before_diag_cum,diag_pred_reflect_wall_before_diag_cum, &
-        density_expected_particle_count,fdfd_duplicate_coo_count_max, &
+        density_expected_particle_count,fdfd_duplicate_coo_count_max,active_upstream_endpoint, &
         predicted_fraction,resolved_fraction,mirror_B_source,mirror_B_peak,mirror_ratio_axis, &
         inlet_flux_speed,source_effective_area,source_area_manual_ratio,deltaN_real,phi_barrier,phi_barrier_max, &
         maxval(abs(Es_2D(1,:,1))),max_abs_Er_near_axis,max_abs_Er_plasma,max_abs_Ez_plasma, &
@@ -664,7 +681,8 @@ subroutine record_online_diagnostics
         species_power_ratio,fdfd_species_tensor_relative_error,r_rf,r_fdfd_medium,r_fdfd_plasma, &
         r_fdfd_plasma_spatial,fdfd_relative_residual_max,fdfd_axis_regularity_relative_error, &
         real(loading_stability_count,8), &
-        loading_cv_percent,loading_s_percent,real(simulation_converged,8),energy_closure
+        loading_cv_percent,loading_s_percent,real(simulation_converged,8),energy_closure, &
+        max_pic_density_upstream,max_fdfd_density_upstream,max_abs_es_upstream,max_abs_ez_source
     close(48)
 end subroutine record_online_diagnostics
 

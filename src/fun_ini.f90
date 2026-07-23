@@ -366,6 +366,7 @@ subroutine initialize
     call fdfd_ini
     call grid_ini
     if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
+    call configure_injection_plane_grid
     call antenna
     
     r_inject_cener=0.0;    !m, rc, central axial position of inject particle    
@@ -544,6 +545,57 @@ subroutine initialize
     if ((iswitch_dielectric == 3 .or. iswitch_dielectric == 4) .and. k_closure_type == 2) call readKapFromFile
 end subroutine initialize
 
+subroutine configure_injection_plane_grid
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4 :: nearest_offset
+    real*8 :: z_grid_node,alignment_tolerance,axial_scale
+
+    if(z_inject_plane<zs .or. z_inject_plane>=zd)then
+        write(*,*) 'FATAL ERROR: z_inject_plane must lie inside [zs,zd).'
+        write(*,*) 'zs, z_inject_plane, zd = ',zs,z_inject_plane,zd
+        error stop 75
+    endif
+
+    nearest_offset=nint((z_inject_plane-zs)/dz)
+    iz_inject_plane=nearest_offset+1
+    if(iz_inject_plane<1 .or. iz_inject_plane>=nz)then
+        write(*,*) 'FATAL ERROR: z_inject_plane does not map to a valid inlet grid node.'
+        write(*,*) 'z_inject_plane, iz_inject_plane, nz = ', &
+            z_inject_plane,iz_inject_plane,nz
+        error stop 75
+    endif
+
+    z_grid_node=z(iz_inject_plane)
+    axial_scale=max(1.0d0,abs(zs),abs(zd),abs(z_inject_plane), &
+        abs(dz)*real(nz-1,8),tiny(1.0d0))
+    alignment_tolerance=64.0d0*epsilon(1.0d0)*axial_scale
+    if(abs(z_inject_plane-z_grid_node)>alignment_tolerance)then
+        write(*,*) 'FATAL ERROR: z_inject_plane must coincide with an axial grid node.'
+        write(*,*) 'PIC, density, electrostatic and FDFD domains require one shared inlet node.'
+        write(*,*) 'requested z, nearest grid z, difference, tolerance = ', &
+            z_inject_plane,z_grid_node,z_inject_plane-z_grid_node,alignment_tolerance
+        error stop 76
+    endif
+
+    ! Snap away harmless decimal-input roundoff after the strict check.  For the
+    ! legacy inlet z_inject_plane=zs this gives index 1 and pic_axial_length=zl.
+    z_inject_plane=z_grid_node
+    pic_axial_length=zd-z_inject_plane
+    if(.not.ieee_is_finite(pic_axial_length) .or. pic_axial_length<=0.0d0)then
+        write(*,*) 'FATAL ERROR: effective PIC axial length must be finite and positive.'
+        write(*,*) 'iz_inject_plane, z_inject_plane, pic_axial_length = ', &
+            iz_inject_plane,z_inject_plane,pic_axial_length
+        error stop 77
+    endif
+
+    if(iswitch_display/=0)then
+        write(*,"('PIC inlet: iz=',i0,', z=',es13.5,' m, effective length=',es13.5,' m')") &
+            iz_inject_plane,z_inject_plane,pic_axial_length
+    endif
+end subroutine configure_injection_plane_grid
+
 subroutine setup_baffle
     use the_whole_varibles
     implicit none
@@ -659,14 +711,16 @@ subroutine set_ne_Te_ini_file
             endif
         enddo
     enddo
+    if(iz_inject_plane>1)ni(:,1:iz_inject_plane-1)=1.0d7
     
     deallocate(ni_custom_profile)
 
     do ir = 1, nr
-        sr(ir) = sum(ni(ir, 1:nz))
+        sr(ir) = sum(ni(ir, iz_inject_plane:nz))
     enddo
 
-    do iz = 1, nz
+    sz=0.0d0
+    do iz = iz_inject_plane, nz
         sz(iz) = 0.0
         do ir = 1, nr
             ! 乘以 r 是因为柱坐标下的积分元是 2*pi*r*dr*dz
@@ -674,15 +728,25 @@ subroutine set_ne_Te_ini_file
         enddo
     enddo
     
-    sz(1)=0;sz(nz)=0;
+    ! Keep the legacy zs boundary taper only for the legacy inlet.  An internal
+    ! source node is physical and contributes its downstream half-cell.
+    if(iz_inject_plane==1)then
+        sz(1)=0.0d0
+        sz(nz)=0.0d0
+    endif
 
     te_in_FDFD=te_ini
 
     sr_half(2:nr)=0.5*(sr(1:nr-1)+sr(2:nr))
-    sz_half(2:nz)=0.5*(sz(1:nz-1)+sz(2:nz))
+    sz_half=0.0d0
+    sz_half(iz_inject_plane+1:nz)=0.5d0* &
+        (sz(iz_inject_plane:nz-1)+sz(iz_inject_plane+1:nz))
     
     if (maxval(sr_half) > 1.0e-20) sr_half=sr_half/maxval(sr_half)
-    if (maxval(sz_half) > 1.0e-20) sz_half=sz_half/maxval(sz_half)
+    if (maxval(sz_half(iz_inject_plane+1:nz)) > 1.0e-20)then
+        sz_half(iz_inject_plane+1:nz)=sz_half(iz_inject_plane+1:nz) / &
+            maxval(sz_half(iz_inject_plane+1:nz))
+    endif
 
     pdf_ne_r(1)=0.0d0
     do ir=2,nr
@@ -693,7 +757,7 @@ subroutine set_ne_Te_ini_file
     ! The inlet source uses the radial shape at its own plane, normalised to
     ! unit peak.  n0_set is therefore the independently controlled peak source
     ! density, while the file supplies only its shape.
-    iz_source=minloc(abs(z-z_inject_plane),1)
+    iz_source=iz_inject_plane
     source_shape=ni(1:nrp,iz_source)
     source_peak=maxval(source_shape)
     if(.not.ieee_is_finite(source_peak) .or. source_peak<=tiny(1.0d0))then
@@ -714,15 +778,31 @@ subroutine set_ne_Te_ini_file
     endif
     pdf_ne_source_r=pdf_ne_source_r/source_effective_area
 
-    iz=1;pdf_ne_z(iz)=0.
-    iz=2;pdf_ne_z(iz)=0.5*dz*sz_half(iz)
-    do iz=3,nz-1
-        pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz) !
-    enddo
-    iz=nz;pdf_ne_z(iz)=pdf_ne_z(iz-1)+0.5*dz*sz_half(iz)
-    pdf_ne_z=pdf_ne_z/maxval(pdf_ne_z) !normalization
+    pdf_ne_z=0.0d0
+    iz=iz_inject_plane
+    pdf_ne_z(iz)=0.0d0
+    if(iz_inject_plane==1)then
+        ! Preserve the historical boundary-source CDF exactly.  Internal
+        ! sources instead use the same full-cell trapezoidal measure as ni_int.
+        iz=2
+        pdf_ne_z(iz)=0.5d0*dz*sz_half(iz)
+        do iz=3,nz-1
+            pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz)
+        enddo
+        iz=nz
+        pdf_ne_z(iz)=pdf_ne_z(iz-1)+0.5d0*dz*sz_half(iz)
+    else
+        do iz=iz_inject_plane+1,nz
+            pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz)
+        enddo
+    endif
+    if(pdf_ne_z(nz)<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: file-defined axial CDF has zero effective measure.'
+        error stop 78
+    endif
+    pdf_ne_z(iz_inject_plane:nz)=pdf_ne_z(iz_inject_plane:nz)/pdf_ne_z(nz)
 
-    do iz=1,nz
+    do iz=iz_inject_plane,nz
         if(abs(pdf_ne_z(iz)-1.)<1e-20)then
             pdf_ne_z(iz+1:nz)=2.0
             exit
@@ -733,16 +813,16 @@ subroutine set_ne_Te_ini_file
     
     ds=dr*dz
     ni_int=0.
-    max_density_set = maxval(ni)
+    max_density_set = maxval(ni(:,iz_inject_plane:nz))
     
-    do iz=1,nz-1
+    do iz=iz_inject_plane,nz-1
         do ir=1,nrp-1
             ni_int=ni_int+2*pi/max_density_set*1./4.*(ni(ir,iz)*r(ir)+ni(ir+1,iz)*r(ir+1) &
                 &               +ni(ir,iz+1)*r(ir)+ni(ir+1,iz+1)*r(ir+1))*ds
         end do
     end do
 
-    volume=pi*rp**2*zl
+    volume=pi*rp**2*pic_axial_length
     ni_ave_ratio=ni_int/volume
     density_ave=ni_ave_ratio*max_density_set  !m-3
 
@@ -780,15 +860,27 @@ subroutine set_ne_Te_ini
             !endif
         enddo
     enddo
-    sz(1)=0;sz(nz)=0;
+    if(iz_inject_plane>1)ni(:,1:iz_inject_plane-1)=1.0d7
+    if(iz_inject_plane>1)sz(1:iz_inject_plane-1)=0.0d0
+    if(iz_inject_plane==1)then
+        sz(1)=0.0d0
+        sz(nz)=0.0d0
+    endif
 
     !ni=ni;
     te_in_FDFD=te_ini
 
     sr_half(2:nr)=0.5*(sr(1:nr-1)+sr(2:nr))
-    sz_half(2:nz)=0.5*(sz(1:nz-1)+sz(2:nz))
+    sz_half=0.0d0
+    sz_half(iz_inject_plane+1:nz)=0.5d0* &
+        (sz(iz_inject_plane:nz-1)+sz(iz_inject_plane+1:nz))
     sr_half=sr_half/maxval(sr_half)
-    sz_half=sz_half/maxval(sz_half)
+    if(maxval(sz_half(iz_inject_plane+1:nz))<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: analytic axial CDF has zero effective measure.'
+        error stop 79
+    endif
+    sz_half(iz_inject_plane+1:nz)=sz_half(iz_inject_plane+1:nz) / &
+        maxval(sz_half(iz_inject_plane+1:nz))
 
     ! Radial CDF increments are the exact annular areas between adjacent
     ! interpolation nodes times the same face-centred source shape.  This makes
@@ -800,15 +892,29 @@ subroutine set_ne_Te_ini
     enddo
     pdf_ne_r=pdf_ne_r/pdf_ne_r(nr)
 
-    iz=1;pdf_ne_z(iz)=0.
-    iz=2;pdf_ne_z(iz)=0.5*dz*sz_half(iz)
-    do iz=3,nz-1
-        pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz) !
-    enddo
-    iz=nz;pdf_ne_z(iz)=pdf_ne_z(iz-1)+0.5*dz*sz_half(iz)
-    pdf_ne_z=pdf_ne_z/maxval(pdf_ne_z) !normalization
+    pdf_ne_z=0.0d0
+    iz=iz_inject_plane
+    pdf_ne_z(iz)=0.0d0
+    if(iz_inject_plane==1)then
+        iz=2
+        pdf_ne_z(iz)=0.5d0*dz*sz_half(iz)
+        do iz=3,nz-1
+            pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz)
+        enddo
+        iz=nz
+        pdf_ne_z(iz)=pdf_ne_z(iz-1)+0.5d0*dz*sz_half(iz)
+    else
+        do iz=iz_inject_plane+1,nz
+            pdf_ne_z(iz)=pdf_ne_z(iz-1)+dz*sz_half(iz)
+        enddo
+    endif
+    if(pdf_ne_z(nz)<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: analytic axial CDF has zero integrated measure.'
+        error stop 79
+    endif
+    pdf_ne_z(iz_inject_plane:nz)=pdf_ne_z(iz_inject_plane:nz)/pdf_ne_z(nz)
 
-    do iz=1,nz
+    do iz=iz_inject_plane,nz
         if(abs(pdf_ne_z(iz)-1.)<1e-20)then
             pdf_ne_z(iz+1:nz)=2
             exit
@@ -845,22 +951,45 @@ subroutine set_ne_Te_ini
     pdf_ne_source_r=pdf_ne_source_r/source_effective_area
 
 
-    do iz=1,nz
+    sz=0.0d0
+    do iz=iz_inject_plane,nz
         tp2=exp(-(z(iz)-z_inject_cener)**2/(2*width_ne_source_z**2));
         sz(iz)=1+max_density_set/ni_bd*tp2
     enddo
-    sz_half(2:nz)=0.5*(sz(1:nz-1)+sz(2:nz))
-    sz_half=sz_half/maxval(sz_half)
+    sz_half=0.0d0
+    sz_half(iz_inject_plane+1:nz)=0.5d0* &
+        (sz(iz_inject_plane:nz-1)+sz(iz_inject_plane+1:nz))
+    if(maxval(sz_half(iz_inject_plane+1:nz))<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: analytic source axial CDF has zero effective measure.'
+        error stop 80
+    endif
+    sz_half(iz_inject_plane+1:nz)=sz_half(iz_inject_plane+1:nz) / &
+        maxval(sz_half(iz_inject_plane+1:nz))
 
-    iz=1;pdf_ne_source_z(iz)=0.
-    iz=2;pdf_ne_source_z(iz)=0.5*dz*sz_half(iz)
-    do iz=3,nz-1
-        pdf_ne_source_z(iz)=pdf_ne_source_z(iz-1)+dz*sz_half(iz) !
-    enddo
-    iz=nz;pdf_ne_source_z(iz)=pdf_ne_source_z(iz-1)+0.5*dz*sz_half(iz)
-    pdf_ne_source_z=pdf_ne_source_z/maxval(pdf_ne_source_z) !normalization
+    pdf_ne_source_z=0.0d0
+    iz=iz_inject_plane
+    pdf_ne_source_z(iz)=0.0d0
+    if(iz_inject_plane==1)then
+        iz=2
+        pdf_ne_source_z(iz)=0.5d0*dz*sz_half(iz)
+        do iz=3,nz-1
+            pdf_ne_source_z(iz)=pdf_ne_source_z(iz-1)+dz*sz_half(iz)
+        enddo
+        iz=nz
+        pdf_ne_source_z(iz)=pdf_ne_source_z(iz-1)+0.5d0*dz*sz_half(iz)
+    else
+        do iz=iz_inject_plane+1,nz
+            pdf_ne_source_z(iz)=pdf_ne_source_z(iz-1)+dz*sz_half(iz)
+        enddo
+    endif
+    if(pdf_ne_source_z(nz)<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: analytic source axial CDF has zero integrated measure.'
+        error stop 80
+    endif
+    pdf_ne_source_z(iz_inject_plane:nz)=pdf_ne_source_z(iz_inject_plane:nz) / &
+        pdf_ne_source_z(nz)
 
-    do iz=1,nz
+    do iz=iz_inject_plane,nz
         if(abs(pdf_ne_source_z(iz)-1.)<1e-20)then
             pdf_ne_source_z(iz+1:nz)=2
             exit
@@ -870,14 +999,14 @@ subroutine set_ne_Te_ini
     !normalization
     ds=dr*dz
     ni_int=0.
-    do iz=1,nz-1
+    do iz=iz_inject_plane,nz-1
         do ir=1,nrp-1
             ni_int=ni_int+2*pi/max_density_set*1./4.*(ni(ir,iz)*r(ir)+ni(ir+1,iz)*r(ir+1) &
                 &               +ni(ir,iz+1)*r(ir)+ni(ir+1,iz+1)*r(ir+1))*ds
         end do
     end do
 
-    volume=pi*rp**2*zl
+    volume=pi*rp**2*pic_axial_length
     ni_ave_ratio=ni_int/volume
     density_ave=ni_ave_ratio*max_density_set  !m-3
 
@@ -890,7 +1019,7 @@ subroutine set_ne_Te
     ni=1e7;te_in_FDFD=0.2
     do ir=1,nr
         do iz=1,nz
-            if(i_plasma_region(ir,iz)>0.5)then
+            if(i_plasma_region(ir,iz)>0.5 .and. iz>=iz_inject_plane)then
                 tp1=exp(-r(ir)**2/(2*width_ne_source_r**2));
                 tp2=exp(-(z(iz)-z_inject_cener)**2/(2*width_ne_source_z**2));
                 !if(density_2D(ir,iz)>1.)then
@@ -1048,15 +1177,20 @@ subroutine configure_variable_particles
 
     n_active = nint(ntar_set)
     if(CrCzType==1)then
-        Mig=2.0d0*pi*n0_set*rp**2*zl*Cr*Cz/ntar_set
+        ! Cr/Cz describe the represented profile only on the active PIC
+        ! interval.  Using the full electromagnetic length would overweight an
+        ! internal-source case by including its deliberately empty upstream.
+        Mig=2.0d0*pi*n0_set*rp**2*pic_axial_length*Cr*Cz/ntar_set
     else
         ! The automatic mode derives macro weight from the already-integrated
-        ! initial density profile instead of independent Cr/Cz guesses.
-        Mig=n0_set*ni_ave_ratio*pi*rp**2*zl/ntar_set
+        ! initial density profile instead of independent Cr/Cz guesses.  The
+        ! file-defined path may update max_density_set to its active-domain
+        ! peak, so use that same peak that normalised ni_ave_ratio.
+        Mig=max_density_set*ni_ave_ratio*pi*rp**2*pic_axial_length/ntar_set
     endif
     n_macro = Mig
     if(CrCzType==1)then
-        deltaN_real=ntar_set*inlet_flux_speed*dt/(zl*Cz)
+        deltaN_real=ntar_set*inlet_flux_speed*dt/(pic_axial_length*Cz)
     else
         deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro
     endif
@@ -1159,6 +1293,10 @@ subroutine presetDensityProfile
         enddo
 
     end if
+    if((iswitch_analytic_profile==1 .or. iswitch_analytic_profile==2) .and. &
+        iz_inject_plane>1)then
+        ni_read(:,1:iz_inject_plane-1)=1.0d7
+    endif
 end subroutine presetDensityProfile
 
 function customProfile1(indVal, detRad, detPow) result(depVal)

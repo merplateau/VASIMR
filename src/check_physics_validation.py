@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Machine-check the historical 6.0.0 and tagged 6.0.1 validation matrix."""
+"""Machine-check the historical 6.0.0 and tagged 6.0.2 validation matrix."""
 
 from __future__ import annotations
 
@@ -118,9 +118,9 @@ SNAPSHOT_CHECKERBOARD_LIMIT = 0.02
 # not need to be duplicated.  Their physical outputs moved to a traceable
 # release series after the untagged 6.0.0 development artifacts were frozen.
 RELEASE_CASE_STEMS = {
-    45: "6.0.1@1",
-    46: "6.0.1@2",
-    47: "6.0.1@3",
+    45: "6.0.2@1",
+    46: "6.0.2@2",
+    47: "6.0.2@3",
 }
 
 

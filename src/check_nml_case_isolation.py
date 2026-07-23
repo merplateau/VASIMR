@@ -19,7 +19,7 @@ Hard-check several newly created cases::
 
 Refuse to launch if the case output directory already exists::
 
-    python src/check_nml_case_isolation.py D:\\Data\\nml\\6.0.1@1.nml \
+    python src/check_nml_case_isolation.py D:\\Data\\nml\\6.0.2@1.nml \
         --require-new-output
 
 Hard-check every matching file in a directory::

@@ -3,12 +3,21 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 set "ROOT=%~dp0"
 set "CASE_NAME=%~1"
+set "PREFLIGHT_ONLY=0"
 if not defined CASE_NAME (
-    echo Usage: run.bat X.Y.Z@N
+    echo Usage: run.bat X.Y.Z@N [--preflight-only]
     exit /b 2
 )
 if not "%~2"=="" (
-    echo ERROR: supply exactly one case name, for example: run.bat 6.0.1@1
+    if /i "%~2"=="--preflight-only" (
+        set "PREFLIGHT_ONLY=1"
+    ) else (
+        echo ERROR: the only optional argument is --preflight-only.
+        exit /b 2
+    )
+)
+if not "%~3"=="" (
+    echo ERROR: too many arguments.
     exit /b 2
 )
 
@@ -89,14 +98,22 @@ if /i not "!ACTUAL_EXE_SHA256!"=="!MF_EXE_SHA256!" (
 
 set "TAG_COMMIT="
 set "TAG_OBJECT="
-for /f "delims=" %%A in ('git -C "%ROOT%" rev-list -n 1 "!MF_TAG!" 2^>nul') do set "TAG_COMMIT=%%A"
-for /f "delims=" %%A in ('git -C "%ROOT%" rev-parse "refs/tags/!MF_TAG!" 2^>nul') do set "TAG_OBJECT=%%A"
+rem %~dp0 ends in a backslash.  Passing that value as the final character of
+rem a quoted argv item makes the Windows C runtime escape the closing quote.
+rem Appending a dot preserves the same directory without a trailing slash.
+set "GIT_ROOT=%ROOT%."
+for /f "delims=" %%A in ('git -C "!GIT_ROOT!" rev-list -n 1 "!MF_TAG!" 2^>nul') do set "TAG_COMMIT=%%A"
+for /f "delims=" %%A in ('git -C "!GIT_ROOT!" rev-parse "refs/tags/!MF_TAG!" 2^>nul') do set "TAG_OBJECT=%%A"
 if /i not "!TAG_COMMIT!"=="!MF_COMMIT!" (
     echo ERROR: Git tag !MF_TAG! no longer resolves to manifest commit !MF_COMMIT!.
+    echo expected=!MF_COMMIT!
+    echo actual  =!TAG_COMMIT!
     exit /b 6
 )
 if /i not "!TAG_OBJECT!"=="!MF_TAG_OBJECT!" (
     echo ERROR: annotated Git tag object !MF_TAG! does not match the build manifest.
+    echo expected=!MF_TAG_OBJECT!
+    echo actual  =!TAG_OBJECT!
     exit /b 6
 )
 
@@ -157,6 +174,10 @@ echo [run.bat] tag=!HYPIC_BUILD_TAG!
 echo [run.bat] commit=!HYPIC_BUILD_COMMIT!
 echo [run.bat] exe_sha256=!HYPIC_EXE_SHA256!
 echo [run.bat] nml_sha256=!HYPIC_NML_SHA256!
+if "!PREFLIGHT_ONLY!"=="1" (
+    echo [run.bat] preflight PASS; solver was not started.
+    endlocal & exit /b 0
+)
 "!EXE!" "!NML_PATH!"
 set "SOLVER_RC=!ERRORLEVEL!"
 echo [run.bat] solver exit code=!SOLVER_RC!

@@ -6,6 +6,7 @@
 !src/**
 
 !run.bat
+!run1.bat
 !compile.bat
 !compile1.bat
 !check_zeta_runtime.bat
@@ -17,6 +18,7 @@
 !PHYSICS_VALIDATION_6.0.2.md
 !PHYSICS_VALIDATION_6.0.3.md
 !PHYSICS_VALIDATION_6.0.4.md
+!PHYSICS_VALIDATION_6.0.5.md
 
 !bin/
 !bin/.gitkeep

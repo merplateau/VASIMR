@@ -443,6 +443,15 @@ contains
         if(iz_query==iz_inject_plane .or. iz_query==nz)z_width=0.5d0*dz
         plasma_node_volume=plasma_node_area(ir_query,iz_query)*z_width
     end function plasma_node_volume
+
+    pure real*8 function plasma_node_rz_weight(ir_query,iz_query)
+        implicit none
+        integer, intent(in) :: ir_query,iz_query
+
+        ! Deposition fields already contain the azimuthal 2*pi factor, so their
+        ! integration measure is r dr dz = dV/(2*pi).
+        plasma_node_rz_weight=plasma_node_volume(ir_query,iz_query)/(2.0d0*pi)
+    end function plasma_node_rz_weight
 end module the_whole_varibles
 
 Program hypic

@@ -212,6 +212,8 @@ subroutine find_Dielectric_tensor
     Complex*16 :: K_perp_i,K_phi_i,K_ll_i,K_perp_e,K_phi_e,K_ll_e
     real*8     b0r,b0z,b0_abs,b02,om2,ve,vi,coeff_ompi2,coeff_ompe2
     real*8     te_collision,b0_reference,b0_singularity_floor
+    real*8 :: tensor_error_numerator,tensor_error_denominator
+    logical :: active_plasma_node,interior_plasma_node
     real*8     ion_dissipative_eigenvalues(1:3),ion_min_local,vth_parallel
     complex*16 ion_zeta_diagnostic(1:3)
     logical :: tensor_coefficients_finite
@@ -243,7 +245,11 @@ subroutine find_Dielectric_tensor
     ! choosing a direction there would hide an undefined model.  The relative
     ! floor retains about eight reliable digits across the supplied field map,
     ! while the absolute floor also catches an identically zero map.
-    b0_reference=maxval(abs(b0_DC(1:nrp,1:nz,4)))
+    if(iswitch_wall_expansion==2)then
+        b0_reference=maxval(abs(b0_DC(:,:,4)),mask=plasma_active_mask)
+    else
+        b0_reference=maxval(abs(b0_DC(1:nrp,1:nz,4)))
+    endif
     b0_singularity_floor=max(1.0d-12,sqrt(epsilon(1.0d0))*b0_reference)
 
     fdfd_ion_min_dissipative_eigenvalue=huge(1.0d0)
@@ -262,14 +268,21 @@ subroutine find_Dielectric_tensor
 
     do ir=1,nr
         do iz=1,nz
+            active_plasma_node=plasma_active_mask(ir,iz)
+            interior_plasma_node=active_plasma_node .and. ir<nr_wall(iz)
 
-            if (ir > nrp) then
-                if (iswitch_vacum_dielectric_type == 1 .or. iswitch_vacum_dielectric_type == 11) cycle
+            if(iswitch_wall_expansion==2)then
+                if(.not.active_plasma_node)cycle
+                if(iswitch_vacum_dielectric_type==11)cycle
             else
-                if (iswitch_vacum_dielectric_type == 11) cycle
-            end if
+                if (ir > nrp) then
+                    if (iswitch_vacum_dielectric_type == 1 .or. iswitch_vacum_dielectric_type == 11) cycle
+                else
+                    if (iswitch_vacum_dielectric_type == 11) cycle
+                end if
+            endif
 
-            if(ir<=nrp)then
+            if(active_plasma_node)then
                 if(.not.(b0_DC(ir,iz,4)>b0_singularity_floor))then
                     write(*,*) 'FATAL ERROR: the plasma dielectric tensor is undefined near B=0.'
                     write(*,*) 'ir, iz, |B| [T] = ',ir,iz,b0_DC(ir,iz,4)
@@ -476,7 +489,9 @@ subroutine find_Dielectric_tensor
                 K_ll_e=-ompe2/om2
             endif
 
-            if((iswitch_dielectric==3 .or. iswitch_dielectric==4) .and. ir<nrp)then
+            if((iswitch_dielectric==3 .or. iswitch_dielectric==4) .and. &
+                ((iswitch_wall_expansion==2 .and. interior_plasma_node) .or. &
+                (iswitch_wall_expansion/=2 .and. ir<nrp)))then
                 ! In the field-aligned basis the Hermitian ion conductivity has
                 ! the two circular eigenvalues eps0*omega*Im(K_perp +/- K_phi)
                 ! and the parallel eigenvalue eps0*omega*Im(K_parallel).  Record
@@ -544,20 +559,58 @@ subroutine find_Dielectric_tensor
     endif
 
 
-    ! Remove both radial tensor directions at the plasma/vacuum boundary so
-    ! enforcing J_r=0 does not break the tensor adjoint symmetry.
-    si(nrp,:,1,:)=0.0D0*i
-    si(nrp,:,:,1)=0.0D0*i
-    si_species(nrp,:,:,1,:)=0.0D0*i
-    si_species(nrp,:,:,:,1)=0.0D0*i
-
-    if (iswitch_vacum_dielectric_type == 1) si(nrp+1:nr,:,:,:)=0.0D0*i
+    ! Remove the tensor direction normal to each plasma/vacuum face.  A step
+    ! adds an axial shoulder in addition to the local cylindrical wall.
+    if(iswitch_wall_expansion==2)then
+        do iz=1,nz
+            ir=nr_wall(iz)
+            si(ir,iz,1,:)=0.0D0*i
+            si(ir,iz,:,1)=0.0D0*i
+            si_species(ir,iz,:,1,:)=0.0D0*i
+            si_species(ir,iz,:,:,1)=0.0D0*i
+        enddo
+        iz=nz_vac(1)
+        if(nrp_max>nrp_source)then
+            si(nrp_source+1:nrp_max,iz,3,:)=0.0D0*i
+            si(nrp_source+1:nrp_max,iz,:,3)=0.0D0*i
+            si_species(nrp_source+1:nrp_max,iz,:,3,:)=0.0D0*i
+            si_species(nrp_source+1:nrp_max,iz,:,:,3)=0.0D0*i
+        endif
+        do iz=1,nz
+            do ir=1,nr
+                if(.not.plasma_active_mask(ir,iz))then
+                    si(ir,iz,:,:)=0.0D0*i
+                    si_species(ir,iz,:,:,:)=0.0D0*i
+                endif
+            enddo
+        enddo
+    else
+        si(nrp,:,1,:)=0.0D0*i
+        si(nrp,:,:,1)=0.0D0*i
+        si_species(nrp,:,:,1,:)=0.0D0*i
+        si_species(nrp,:,:,:,1)=0.0D0*i
+        if (iswitch_vacum_dielectric_type == 1) si(nrp+1:nr,:,:,:)=0.0D0*i
+        if (iswitch_vacum_dielectric_type == 1) si_species(nrp+1:nr,:,:,:,:)=0.0D0*i
+    endif
     if (iswitch_vacum_dielectric_type == 11) si(:,:,:,:)=0.0D0*i
-    if (iswitch_vacum_dielectric_type == 1) si_species(nrp+1:nr,:,:,:,:)=0.0D0*i
     if (iswitch_vacum_dielectric_type == 11) si_species(:,:,:,:,:)=0.0D0*i
-    fdfd_species_tensor_relative_error=maxval(abs(si(1:nrp-1,:,:,:) &
-        -si_species(1:nrp-1,:,1,:,:)-si_species(1:nrp-1,:,2,:,:))) &
-        /max(maxval(abs(si(1:nrp-1,:,:,:))),tiny(1.0d0))
+    if(iswitch_wall_expansion==2)then
+        tensor_error_numerator=0.0d0
+        tensor_error_denominator=0.0d0
+        do iz=1,nz
+            do ir=1,nr_wall(iz)
+                tensor_error_numerator=max(tensor_error_numerator,maxval(abs(si(ir,iz,:,:) &
+                    -si_species(ir,iz,1,:,:)-si_species(ir,iz,2,:,:))))
+                tensor_error_denominator=max(tensor_error_denominator,maxval(abs(si(ir,iz,:,:))))
+            enddo
+        enddo
+        fdfd_species_tensor_relative_error=tensor_error_numerator &
+            /max(tensor_error_denominator,tiny(1.0d0))
+    else
+        fdfd_species_tensor_relative_error=maxval(abs(si(1:nrp-1,:,:,:) &
+            -si_species(1:nrp-1,:,1,:,:)-si_species(1:nrp-1,:,2,:,:))) &
+            /max(maxval(abs(si(1:nrp-1,:,:,:))),tiny(1.0d0))
+    endif
     if (iswitch_baffle == 1) call apply_baffle_dielectric
 
     ep(:,:,1)=1.0D0+i/(epson0*om)*si(:,:,1,1)
@@ -695,7 +748,7 @@ subroutine set_A
     use the_whole_varibles
     implicit none
     integer*4 :: lcount,scount
-    real*8 :: axis_bc_scale
+    real*8 :: axis_bc_scale,local_plasma_radius
     complex*16 :: kz_vacuum_outgoing
     axis_bc_scale=1.0d0/dr22
     A_helicon.n=3*nr*nz
@@ -759,12 +812,13 @@ subroutine set_A
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
 
-                if(ir==nr_vac(1))then
-                    call set(lcount,0+3*nz,1.0D0/(2.0D0*(rp+dr))+1.0D0/dr+0.0D0*i,A_helicon)!Er(nrp+1,iz)
-                    call set(lcount,0,1.0D0/(2.0D0*(rp+dr))-1.0D0/dr+0.0D0*i,A_helicon)!Er(nrp,iz)
-                    call set(lcount,1,im/rp+0.0D0*i,A_helicon)!Eth(nrp+1,iz)
-                    call set(lcount,2,1.0D0/dz+0.0D0*i,A_helicon)!Ez(nrp+1,iz)
-                    call set(lcount,2-3,-1.0D0/dz+0.0D0*i,A_helicon)!Ez(nrp+1,iz-1)
+                if(Region==9)then
+                    local_plasma_radius=r(ir)-0.5d0*dr
+                    call set(lcount,0+3*nz,1.0D0/(2.0D0*(local_plasma_radius+dr))+1.0D0/dr+0.0D0*i,A_helicon)
+                    call set(lcount,0,1.0D0/(2.0D0*(local_plasma_radius+dr))-1.0D0/dr+0.0D0*i,A_helicon)
+                    call set(lcount,1,im/local_plasma_radius+0.0D0*i,A_helicon)
+                    call set(lcount,2,1.0D0/dz+0.0D0*i,A_helicon)
+                    call set(lcount,2-3,-1.0D0/dz+0.0D0*i,A_helicon)
                 else
                     call set(lcount,0,(1.0D0+m_real**2)/r(ir)**2+2.0D0/dz22+2.0D0/dr22-0.5D0*omc2*(ep(ir,iz,1)+ep(ir+1,iz,1))+0.0D0*i,A_helicon)!Er(ir,iz)
                     call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz+1)
@@ -1326,7 +1380,11 @@ subroutine totalsolve
 
 
     e_output(m,:,:,:)=e_int(:,:,:)
-    max_eth(m)=maxval(abs(e_output(m,1:nrp,:,2)))
+    if(iswitch_wall_expansion==2)then
+        max_eth(m)=maxval(abs(e_output(m,:,:,2)),mask=plasma_active_mask)
+    else
+        max_eth(m)=maxval(abs(e_output(m,1:nrp,:,2)))
+    endif
 
 end subroutine totalsolve
 
@@ -1381,8 +1439,8 @@ end subroutine findjp
 subroutine ptotalsolve
     use the_whole_varibles
     implicit none
-    integer*4 :: ndirec1,ndirec2,n_boundary,i_species
-    real*8 :: ave_p,ptotal_pt,cell_power,species_cell_power,z_cell
+    integer*4 :: ndirec1,ndirec2,n_boundary,i_species,local_boundary
+    real*8 :: ave_p,ptotal_pt,cell_power,species_cell_power,z_cell,node_weight
     complex*16 :: power_mode_2D(nr,nz)     ! 本 m 这一份的 2D 沉积，只用于 ptotal 积分
     n_boundary=nint(0.8*nrp)
     ave_p=0.5D0
@@ -1404,9 +1462,28 @@ subroutine ptotalsolve
                 end do
             end do
         end do
-        do i_species=1,2
-            do ir=1,nrp-1
-                do iz=1,nz-1
+        if(iswitch_wall_expansion==2)then
+            do i_species=1,2
+                do iz=iz_inject_plane,nz
+                    do ir=1,nr_wall(iz)
+                        node_weight=plasma_node_rz_weight(ir,iz)
+                        species_cell_power=real(power_depo_species_m(ir,iz,i_species,m))*node_weight
+                        ptotal_species(i_species)=ptotal_species(i_species)+species_cell_power
+                        if(species_cell_power>=0.0d0)then
+                            ptotal_species_positive(i_species)=ptotal_species_positive(i_species)+species_cell_power
+                        else
+                            ptotal_species_negative(i_species)=ptotal_species_negative(i_species)+species_cell_power
+                        endif
+                        if(iswitch_cancel_Erf_before_peak==0 .or. z(iz)>=zBPeak+1.0d-3)then
+                            ptotal_species_applied(i_species)=ptotal_species_applied(i_species)+species_cell_power
+                        endif
+                    enddo
+                enddo
+            enddo
+        else
+            do i_species=1,2
+                do ir=1,nrp-1
+                    do iz=1,nz-1
                     species_cell_power=ds/4.0d0*real( &
                         power_depo_species_m(ir,iz,i_species,m)*r(ir) &
                         +power_depo_species_m(ir+1,iz,i_species,m)*r(ir+1) &
@@ -1422,38 +1499,57 @@ subroutine ptotalsolve
                     if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
                         ptotal_species_applied(i_species)=ptotal_species_applied(i_species)+species_cell_power
                     endif
+                    enddo
                 enddo
             enddo
-        enddo
+        endif
     endif
 
     power_depo_2D(:,:)=power_depo_rthz(:,:,1)+power_depo_rthz(:,:,2)+power_depo_rthz(:,:,3)
 
 
     ptotal_pt=ptotal
-    do ir=1,nrp-1
-        do iz=1,nz-1
-            cell_power=ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
-                &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
-            ptotal=ptotal+cell_power
-            z_cell=0.5d0*(z(iz)+z(iz+1))
-            if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
-                ptotal_applied=ptotal_applied+cell_power
-            endif
+    if(iswitch_wall_expansion==2)then
+        do iz=iz_inject_plane,nz
+            local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)
+            do ir=1,nr_wall(iz)
+                cell_power=real(power_mode_2D(ir,iz))*plasma_node_rz_weight(ir,iz)
+                ptotal=ptotal+cell_power
+                if(iswitch_cancel_Erf_before_peak==0 .or. z(iz)>=zBPeak+1.0d-3)then
+                    ptotal_applied=ptotal_applied+cell_power
+                endif
+                if(ir<local_boundary)then
+                    ptotal_inside=ptotal_inside+cell_power
+                else
+                    ptotal_boundary=ptotal_boundary+cell_power
+                endif
+            enddo
+        enddo
+    else
+        do ir=1,nrp-1
+            do iz=1,nz-1
+                cell_power=ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
+                    &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+                ptotal=ptotal+cell_power
+                z_cell=0.5d0*(z(iz)+z(iz+1))
+                if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
+                    ptotal_applied=ptotal_applied+cell_power
+                endif
+            end do
         end do
-    end do
-    do ir=1,n_boundary-1
-        do iz=1,nz-1
-            ptotal_inside=ptotal_inside+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
-                &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+        do ir=1,n_boundary-1
+            do iz=1,nz-1
+                ptotal_inside=ptotal_inside+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
+                    &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+            end do
         end do
-    end do
-    do ir=n_boundary,nrp-1
-        do iz=1,nz-1
-            ptotal_boundary=ptotal_boundary+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
-                &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+        do ir=n_boundary,nrp-1
+            do iz=1,nz-1
+                ptotal_boundary=ptotal_boundary+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
+                    &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
+            end do
         end do
-    end do
+    endif
     ptotal_m(m)=ptotal-ptotal_pt
 
     !do ir=1,nr

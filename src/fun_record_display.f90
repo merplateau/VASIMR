@@ -707,7 +707,7 @@ subroutine record_online_diagnostics
     max_abs_es_upstream=0.0d0
     if(iz_inject_plane>1)then
         max_pic_density_upstream=maxval(abs(density_2D(:,1:iz_inject_plane-1)))
-        max_fdfd_density_upstream=maxval(abs(ni(:,1:iz_inject_plane-1)))
+        max_fdfd_density_upstream=maxval(abs(ni_in_FDFD(:,1:iz_inject_plane-1)))
         max_abs_es_upstream=maxval(abs(Es_2D(:,1:iz_inject_plane-1,:)))
     endif
     max_abs_ez_source=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane,2)))
@@ -1065,7 +1065,7 @@ subroutine record_profile_plasma
     fullpath=trim(outputDir)//trim(fname)
     open (unit=20,file=fullpath,status='unknown',iostat=ierror)
     write (20,300)real(i_plasma_region(1:nr,1:nz))
-    write (20,300)ni(1:nr,1:nz)
+    write (20,300)ni_in_FDFD(1:nr,1:nz)
     write (20,300)te_in_FDFD(1:nr,1:nz)
     write (20,300)power_depo_rthz(1:nr,1:nz,1) &
         & +power_depo_rthz(1:nr,1:nz,2)+power_depo_rthz(1:nr,1:nz,3)

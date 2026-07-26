@@ -245,6 +245,10 @@ subroutine initialize
         write(*,*) 'FATAL ERROR: density_floor_fraction must satisfy 0 <= value < 1.'
         error stop 25
     endif
+    if(iswitch_analytic_profile<0 .or. iswitch_analytic_profile>3)then
+        write(*,*) 'FATAL ERROR: iswitch_analytic_profile must be 0, 1, 2, or 3.'
+        error stop 27
+    endif
     if(iswitch_particle_baffle<0 .or. iswitch_particle_baffle>1)then
         write(*,*) 'FATAL ERROR: iswitch_particle_baffle must be 0 or 1.'
         error stop 26
@@ -611,9 +615,15 @@ subroutine initialize
         close(45)
     endif
 
-    if (iswitch_analytic_profile == 1 .or. iswitch_analytic_profile == 2) then
+    if (iswitch_analytic_profile >= 1 .and. iswitch_analytic_profile <= 3) then
         call presetDensityProfile
     end if
+    ni_in_FDFD=ni
+    if(iswitch_analytic_profile==1 .or. iswitch_analytic_profile==2)then
+        ni_in_FDFD=ni_read
+    elseif(iswitch_analytic_profile==3 .and. iz_inject_plane>1)then
+        ni_in_FDFD(:,1:iz_inject_plane)=ni_read(:,1:iz_inject_plane)
+    endif
 
     if (dev_Only4CalMag==1) then
         stop 'Only for calculating magnetic field, stop after background_b0'
@@ -857,6 +867,15 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'ion_mass_kg=',mi
     write(iu,'(a,es26.17e3)') 'peak_density_m-3=',max_density_set
     write(iu,'(a,es26.17e3)') 'source_peak_density_m-3=',n0_set
+    write(iu,'(a,i0)') 'fdfd_target_profile_mode=',iswitch_analytic_profile
+    if(iswitch_analytic_profile==3)then
+        write(iu,'(a)') 'fdfd_upstream_target=flux_mapped_analytic'
+        write(iu,'(a,es26.17e3)') 'fdfd_upstream_vparallel_mps=',vl_in_FDFD
+        write(iu,'(a,es26.17e3)') 'fdfd_upstream_ti_parallel_eV=',till_uni
+        write(iu,'(a,es26.17e3)') 'fdfd_upstream_ti_perpendicular_eV=',tipp_uni
+        write(iu,'(a,es26.17e3)') 'fdfd_upstream_te_parallel_eV=',tell_uni
+        write(iu,'(a,es26.17e3)') 'fdfd_upstream_te_perpendicular_eV=',t2pp_uni
+    endif
     write(iu,'(a,es26.17e3)') 'macro_particle_weight=',n_macro
     write(iu,'(a,es26.17e3)') 'initial_macro_particle_target=',ntar_set
     write(iu,'(a,i0)') 'macro_particle_capacity=',np_max
@@ -1695,6 +1714,7 @@ subroutine presetDensityProfile
     integer :: nmlid
     real*8:: plasma_load(1:nr,1:4*nz)
     real*8 :: detRad, detPow, indVal, tpr
+    real*8 :: b_inlet,b_ratio,r_mapped,analytic_background
     real*8 customProfile1
     external customProfile1
 
@@ -1733,6 +1753,25 @@ subroutine presetDensityProfile
             ni_read(ir,1:nz) = n0_set * tpr
         enddo
 
+    else if(iswitch_analytic_profile==3)then
+        if(iz_inject_plane<=1)then
+            write(*,*) 'FATAL ERROR: hybrid analytic/PIC target requires an internal PIC inlet.'
+            error stop 39
+        endif
+        b_inlet=max(b0_DC(1,iz_inject_plane,4),tiny(1.0d0))
+        analytic_background=min(1.0d17,1.0d-2*n0_set)
+        ni_read=1.0d7
+        do iz=1,iz_inject_plane
+            b_ratio=max(b0_DC(1,iz,4),tiny(1.0d0))/b_inlet
+            do ir=1,nr_wall(iz)
+                ! Map the local radius onto its inlet flux surface,
+                ! r_inlet^2*B_inlet=r^2*B(z).  Constant prescribed parallel
+                ! speed then gives n/B=constant along that flux tube.
+                r_mapped=r(ir)*sqrt(b_ratio)
+                ni_read(ir,iz)=analytic_background+(n0_set-analytic_background)* &
+                    b_ratio*exp(-0.5d0*(r_mapped/width_ne_r)**2)
+            enddo
+        enddo
     end if
     if((iswitch_analytic_profile==1 .or. iswitch_analytic_profile==2) .and. &
         iz_inject_plane>1)then

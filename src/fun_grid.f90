@@ -368,12 +368,11 @@ subroutine grid_ini
     Xkz_e=0.0D0+0.0*i
 
     ! change
-    allocate(ni_midVal(1:nr,1:nz))
-    allocate(ni_read(1:nr,1:nz))
+    allocate(ni_read(1:nr,1:nz),ni_in_FDFD(1:nr,1:nz))
     allocate(kap_ll_read(1:nr,1:nz))
     allocate(kap_ll_read_raw(1:nr,1:2*nz))
-    ni_midVal=0.0D0
     ni_read=0.0D0
+    ni_in_FDFD=0.0D0
     ! change
 
     allocate (nu_depo(1:nr,1:nz,1:7), u2_depo(1:nr,1:nz,1:2), t_depo(1:nr,1:nz,1:2), n_depo(1:nr,1:nz))

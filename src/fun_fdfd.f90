@@ -220,11 +220,16 @@ subroutine find_Dielectric_tensor
     !--------------------------coefficient--------------------------!
 
     ! change
-    if (iswitch_analytic_profile == 1 .or. iswitch_analytic_profile == 2) then
-        ni_midVal=ni ! 把真 ni 的值先存起来，解析的算完之后再赋值回去，最小改动源代码
-        ni = ni_read
-    end if
-    ! change
+    ! Preserve the actual density state and assemble the density seen by the
+    ! dielectric tensor separately.  Modes 1/2 retain their legacy all-domain
+    ! prescribed target.  Mode 3 is the Ilin-style hybrid target: prescribed
+    ! upstream of the internal PIC inlet and PIC-derived downstream.
+    ni_in_FDFD=ni
+    if(iswitch_analytic_profile==1 .or. iswitch_analytic_profile==2)then
+        ni_in_FDFD=ni_read
+    elseif(iswitch_analytic_profile==3 .and. iz_inject_plane>1)then
+        ni_in_FDFD(:,1:iz_inject_plane)=ni_read(:,1:iz_inject_plane)
+    endif
 
     coeff_ompe2= qe_abs*qe_abs/(epson0*me)
     coeff_ompi2= qi*qi/(epson0*mi)
@@ -299,6 +304,8 @@ subroutine find_Dielectric_tensor
                 te_collision=(tell_uni+2.0d0*t2pp_uni)/3.0d0
             else
                 te_collision=te_in_FDFD(ir,iz)
+                if(iswitch_analytic_profile==3 .and. iz<=iz_inject_plane) &
+                    te_collision=(tell_uni+2.0d0*t2pp_uni)/3.0d0
             endif
             call find_ve_vi(te_collision,ve,vi)
 
@@ -318,11 +325,11 @@ subroutine find_Dielectric_tensor
             b0_abs=b0_DC(ir,iz,4)
             b02=b0_abs*b0_abs
             coeff_ve_om=1.0D0+i*(ve/om)
-            ompe2=coeff_ompe2*ni(ir,iz)/coeff_ve_om
+            ompe2=coeff_ompe2*ni_in_FDFD(ir,iz)/coeff_ve_om
             omce=qem*b0_abs/coeff_ve_om
             omce2=omce*omce
             coeff_vi_om=1.0D0+i*(vi/om)
-            ompi2=coeff_ompi2*ni(ir,iz)/coeff_vi_om
+            ompi2=coeff_ompi2*ni_in_FDFD(ir,iz)/coeff_vi_om
             if(iswitch_dielectric==2)ompi2=0.0d0
             omci=qim*b0_abs/coeff_vi_om
             omci2=omci*omci
@@ -334,7 +341,9 @@ subroutine find_Dielectric_tensor
             kap_ll=dcmplx(0.0d0,0.0d0)
             omega_d=dcmplx(om,0.0d0)
             if (iswitch_dielectric==3 .or. iswitch_dielectric==4) then
-                if(iswitch_v_closure_type==1)then
+                if(iswitch_analytic_profile==3 .and. iz<=iz_inject_plane)then
+                    vl=vl_in_FDFD
+                elseif(iswitch_v_closure_type==1)then
                     vl = vl_in_FDFD
                 elseif(iswitch_v_closure_type==2)then
                     vl_pic = vl_closure_prev(ir,iz)
@@ -358,7 +367,12 @@ subroutine find_Dielectric_tensor
             tpp(1,1) = ti_ll; tpp(2,1) = ti_perp
             tpp(1,2) = te_ll; tpp(2,2) = te_perp
 
-            if (iswitch_T_closure_type == 1) then
+            if(iswitch_analytic_profile==3 .and. iz<=iz_inject_plane)then
+                tpp(1,1)=till_uni
+                tpp(2,1)=tipp_uni
+                tpp(1,2)=tell_uni
+                tpp(2,2)=t2pp_uni
+            elseif (iswitch_T_closure_type == 1) then
                 tpp(1,1) = till_uni; tpp(2,1) = tipp_uni
                 tpp(1,2) = tell_uni; tpp(2,2) = t2pp_uni
             elseif (iswitch_T_closure_type == 2) then
@@ -448,7 +462,7 @@ subroutine find_Dielectric_tensor
 
                 coeff_ompi2= qi*qi/(epson0*mi)
                 coeff_vi_om=1.0D0+i*(vi/om)
-                ompi2=coeff_ompi2*ni(ir,iz)/coeff_vi_om
+                ompi2=coeff_ompi2*ni_in_FDFD(ir,iz)/coeff_vi_om
                 if(iswitch_dielectric==2)ompi2=0.0d0
                 omci=q_mass_i*b0_abs/coeff_vi_om
                 omci2=omci*omci
@@ -517,7 +531,7 @@ subroutine find_Dielectric_tensor
                     fdfd_ion_min_t_perp=tpp(2,1)
                     fdfd_ion_min_v_parallel=vl
                     fdfd_ion_min_n_depo=n_depo(ir,iz)
-                    fdfd_ion_min_density=ni(ir,iz)
+                    fdfd_ion_min_density=ni_in_FDFD(ir,iz)
                     fdfd_ion_min_b=b0_abs
                 endif
             endif
@@ -628,9 +642,6 @@ subroutine find_Dielectric_tensor
         error stop 66
     endif
 
-    if (iswitch_analytic_profile == 1 .or. iswitch_analytic_profile == 2) then
-        ni=ni_midVal
-    end if
     if(fdfd_ion_min_ir==0)fdfd_ion_min_dissipative_eigenvalue=0.0d0
     continue
 contains

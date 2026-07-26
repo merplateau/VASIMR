@@ -287,8 +287,7 @@ module the_whole_varibles
     ! change
     integer*4 :: iswitch_analytic_profile
     integer*4 :: iswitch_T_closure_type
-    real*8, allocatable :: ni_midVal(:,:)
-    real*8, allocatable :: ni_read(:,:)
+    real*8, allocatable :: ni_read(:,:),ni_in_FDFD(:,:)
     real*8, allocatable :: kap_ll_read_raw(:,:)
     complex*16, allocatable :: kap_ll_read(:,:)
     real*8 :: till_uni

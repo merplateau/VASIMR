@@ -18,29 +18,30 @@ NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
 2. 确认工作树干净，创建 annotated tag，例如：
 
    ```powershell
-   git tag -a v6.0.10 -m "VASIMR 6.0.10"
+   git tag -a v6.0.11 -m "VASIMR 6.0.11"
    ```
 
 3. 从这个 exact tag 编译一次正式版本：
 
    ```powershell
-   .\compile1.bat 6.0.10
+   .\compile1.bat 6.0.11
    ```
 
-4. 创建全新的 `D:\Data\nml\6.0.10@1.nml`。`outputDir`、
+4. 创建全新的 `D:\Data\nml\6.0.11@1.nml`。`outputDir`、
    `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
-   全新的同名目录 `D:\Data\6.0.10@1\`。
+   全新的同名目录 `D:\Data\6.0.11@1\`。
 5. 运行：
 
    ```powershell
-   .\run1.bat 6.0.10@1 --preflight-only
-   .\run1.bat 6.0.10@1
+   .\run1.bat 6.0.11@1 --preflight-only
+   .\run1.bat 6.0.11@1
    ```
 
 `compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
-已经存在的同版本 EXE/manifest。正式构建先在 `tmp` 生成，完成 SHA256 后才
-移入 `bin`，并将二者设为只读。`-d` 只生成 `X.Y.Z-debug.exe`，不能用于正式
-case。
+已经存在的同版本 EXE/manifest。为保留 Windows Device Guard 赋予可信编译器
+输出的系统扩展属性，正式 EXE 直接生成在其最终 `bin` 路径；manifest 仍先在
+`tmp` 生成，SHA256 和 manifest 完成后将二者设为只读。任一步失败都会删除不完整
+产物。`-d` 只生成 `X.Y.Z-debug.exe`，不能用于正式 case。
 
 `run.bat` 会在启动前核对 tag object、commit、manifest 和 EXE SHA256，检查
 NML 三条路径，并拒绝已经存在的输出目录。求解器在任何其它输出之前创建：
@@ -81,8 +82,8 @@ python src\check_b0_scaling_mode.py
 python src\check_postprocess_ilin.py
 python src\check_postprocess_deposition.py
 .\check_zeta_runtime.bat
-python src\check_nml_case_isolation.py D:\Data\nml\6.0.10@1.nml
-python src\check_release_provenance.py D:\Data\6.0.10@1
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.11@1.nml
+python src\check_release_provenance.py D:\Data\6.0.11@1
 python src\check_physics_validation.py --require-all
 ```
 
@@ -130,3 +131,6 @@ python src\summarize_case_history.py D:\Data\6.0.2@4 --tail 20
   天线源范数、二维阶跃几何口径、制造回归和仍未解除的耦合运行门禁。
 - [6.0.10 Ilin 式混合上游靶](PHYSICS_VALIDATION_6.0.10.md)：PIC 从磁峰后注入，
   FDFD 在注入面上游使用磁通映射解析密度及解析温度/速度，下游切换为 PIC 闭合。
+- [6.0.11 Device Guard 构建落盘修复](PHYSICS_VALIDATION_6.0.11.md)：保留
+  Windows 为可信编译器输出附加的系统信任属性，同时维持不可覆盖、tag/commit/hash
+  一致的发布约束。

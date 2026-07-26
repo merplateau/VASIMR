@@ -90,7 +90,12 @@ if "%DEBUG%"=="1" (
     set "ARTIFACT_STEM=%V%"
 )
 set "EXE=%ROOT%bin\!ARTIFACT_STEM!.exe"
-set "BUILD_EXE=%ROOT%tmp\!ARTIFACT_STEM!.building.exe"
+rem Build directly at the immutable final path. Windows VerifiedAndReputable
+rem attaches an OS-managed trust EA to output created by the trusted compiler;
+rem cmd.exe "move" from tmp to bin purges that EA and Device Guard then rejects
+rem the otherwise identical unsigned local executable. The existence checks
+rem below still prevent overwrite, and failure paths remove partial artifacts.
+set "BUILD_EXE=!EXE!"
 set "MANIFEST=%ROOT%bin\!ARTIFACT_STEM!.build.txt"
 set "MANIFEST_TMP=%ROOT%tmp\!ARTIFACT_STEM!.build.tmp"
 if exist "!EXE!" (
@@ -169,14 +174,6 @@ if not defined EXE_SHA256 (
     echo compiler_version=!IFX_VERSION!
     echo compiler_flags=!COMMON_FLAGS! !DBGFLAGS! /Qmkl /link /STACK:500000000
     echo built_utc=!BUILD_UTC!
-)
-move "!BUILD_EXE!" "!EXE!" >nul
-if errorlevel 1 (
-    if exist "!BUILD_EXE!" del /q "!BUILD_EXE!" >nul 2>&1
-    if exist "!MANIFEST_TMP!" del /q "!MANIFEST_TMP!" >nul 2>&1
-    echo ERROR: could not finalize the executable; no release artifact was retained.
-    popd >nul
-    exit /b 10
 )
 move "!MANIFEST_TMP!" "!MANIFEST!" >nul
 if errorlevel 1 (

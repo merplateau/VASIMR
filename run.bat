@@ -139,6 +139,28 @@ if errorlevel 1 (
     exit /b 8
 )
 
+set "HYPIC_RESOURCE_HASH_PREFLIGHT="
+set "HYPIC_B0_RESOURCE_SHA256="
+set "HYPIC_KAP_RESOURCE_SHA256="
+set "HYPIC_PLASMA_LOAD_RESOURCE_SHA256="
+for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%src\get_nml_resource_hashes.ps1" -NmlPath "!NML_PATH!"`) do set "%%A=%%B"
+if /i not "!HYPIC_RESOURCE_HASH_PREFLIGHT!"=="PASS" (
+    echo ERROR: external resource hash/shape preflight failed.
+    exit /b 9
+)
+if not defined HYPIC_B0_RESOURCE_SHA256 (
+    echo ERROR: could not hash the B0 resource declared by the NML.
+    exit /b 9
+)
+if not defined HYPIC_KAP_RESOURCE_SHA256 (
+    echo ERROR: could not hash the k_parallel resource declared by the NML.
+    exit /b 9
+)
+if not defined HYPIC_PLASMA_LOAD_RESOURCE_SHA256 (
+    echo ERROR: could not hash the plasma-profile resource declared by the NML.
+    exit /b 9
+)
+
 set "HYPIC_NML_PATH=!NML_PATH!"
 set "HYPIC_NML_SHA256="
 for /f "delims=" %%A in ('powershell -NoProfile -Command "(Get-FileHash -LiteralPath $env:HYPIC_NML_PATH -Algorithm SHA256).Hash.ToLowerInvariant()"') do set "HYPIC_NML_SHA256=%%A"
@@ -174,6 +196,9 @@ echo [run.bat] tag=!HYPIC_BUILD_TAG!
 echo [run.bat] commit=!HYPIC_BUILD_COMMIT!
 echo [run.bat] exe_sha256=!HYPIC_EXE_SHA256!
 echo [run.bat] nml_sha256=!HYPIC_NML_SHA256!
+echo [run.bat] b0_resource_sha256=!HYPIC_B0_RESOURCE_SHA256!
+echo [run.bat] kap_resource_sha256=!HYPIC_KAP_RESOURCE_SHA256!
+echo [run.bat] plasma_load_resource_sha256=!HYPIC_PLASMA_LOAD_RESOURCE_SHA256!
 if "!PREFLIGHT_ONLY!"=="1" (
     echo [run.bat] preflight PASS; solver was not started.
     endlocal & exit /b 0

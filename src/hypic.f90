@@ -187,8 +187,15 @@ module the_whole_varibles
     real*8 :: thrust_source=0.0d0, thrust_total=0.0d0
     real*8 :: ISP_global=0.0d0, ISP_plume=0.0d0
     real*8 :: perf_exit_momentum_z=0.0d0, perf_inject_momentum_z=0.0d0
+    real*8 :: perf_source_return_momentum_z=0.0d0, perf_wall_momentum_z=0.0d0
+    real*8 :: perf_baffle_momentum_z=0.0d0
     real*8 :: perf_source_gain_z=0.0d0
     real*8 :: perf_exit_count=0.0d0, perf_inject_count=0.0d0, perf_t0=0.0d0
+    real*8 :: perf_source_return_count=0.0d0, perf_wall_count=0.0d0
+    real*8 :: perf_baffle_count=0.0d0, perf_numerical_count=0.0d0
+    real*8 :: perf_inject_energy_eV=0.0d0, perf_source_return_energy_eV=0.0d0
+    real*8 :: perf_exit_energy_eV=0.0d0, perf_wall_energy_eV=0.0d0
+    real*8 :: perf_baffle_energy_eV=0.0d0
     real*8 :: particle_rf_power=0.0d0, particle_es_power=0.0d0, particle_numerical_power=0.0d0
     real*8 :: particle_collision_power=0.0d0
     real*8 :: particle_power_sample_t=0.0d0
@@ -302,6 +309,9 @@ module the_whole_varibles
     character(len=32)  :: build_type=''
     character(len=64)  :: run_case_name=''
     character(len=64)  :: run_nml_sha256=''
+    character(len=64)  :: b0_resource_sha256=''
+    character(len=64)  :: kap_resource_sha256=''
+    character(len=64)  :: plasma_load_resource_sha256=''
 
     integer*4 :: mTruncation
 

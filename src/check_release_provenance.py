@@ -116,6 +116,25 @@ def check_case(
         64,
     )
     require_hex(failures, "provenance nml_sha256", provenance.get("nml_sha256"), 64)
+    if tuple(int(part) for part in version.split(".")) >= (6, 0, 8):
+        for resource_name in ("b0", "kap", "plasma_load"):
+            path_key = f"{resource_name}_resource_path"
+            hash_key = f"{resource_name}_resource_sha256"
+            require_hex(failures, f"provenance {hash_key}", provenance.get(hash_key), 64)
+            resource_path_text = provenance.get(path_key)
+            if resource_path_text is None:
+                failures.append(f"provenance has no {path_key}")
+                continue
+            resource_path = Path(resource_path_text)
+            if not resource_path.is_file():
+                failures.append(f"resource no longer exists: {resource_path}")
+                continue
+            require_equal(
+                failures,
+                f"current {resource_name} resource SHA256",
+                sha256_file(resource_path),
+                provenance.get(hash_key, ""),
+            )
 
     require_equal(failures, "manifest schema", manifest.get("schema"), "1")
     require_equal(failures, "manifest version", manifest.get("version"), version)

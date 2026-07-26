@@ -143,7 +143,8 @@ def metric_stats(x_values: Iterable[float], values: Iterable[float]) -> dict[str
         return {}
     mean = statistics.fmean(y)
     scale = abs(mean)
-    cv = 100.0 * statistics.pstdev(y) / scale if len(y) > 1 and scale > 0.0 else 0.0
+    standard_deviation = statistics.pstdev(y) if len(y) > 1 else 0.0
+    cv = 100.0 * standard_deviation / scale if scale > 0.0 else 0.0
     trend = 0.0
     if len(y) > 1 and scale > 0.0:
         x_mean = statistics.fmean(x)
@@ -156,10 +157,32 @@ def metric_stats(x_values: Iterable[float], values: Iterable[float]) -> dict[str
             trend = 100.0 * slope * (x[-1] - x[0]) / scale
     midpoint = len(y) // 2
     half_shift = 0.0
+    first_half_cv = 0.0
+    second_half_cv = 0.0
+    envelope_ratio = 1.0
     if midpoint > 0 and midpoint < len(y) and scale > 0.0:
+        first_half = y[:midpoint]
+        second_half = y[midpoint:]
         half_shift = 100.0 * (
-            statistics.fmean(y[midpoint:]) - statistics.fmean(y[:midpoint])
+            statistics.fmean(second_half) - statistics.fmean(first_half)
         ) / scale
+        first_half_std = statistics.pstdev(first_half) if len(first_half) > 1 else 0.0
+        second_half_std = statistics.pstdev(second_half) if len(second_half) > 1 else 0.0
+        first_half_cv = 100.0 * first_half_std / scale
+        second_half_cv = 100.0 * second_half_std / scale
+        envelope_floor = max(scale * 1.0e-12, 1.0e-300)
+        envelope_ratio = (second_half_std + envelope_floor) / (
+            first_half_std + envelope_floor
+        )
+    step_floor = max(scale * 1.0e-12, 1.0e-300)
+    step_signs = [
+        1 if step > step_floor else -1 if step < -step_floor else 0
+        for step in (right - left for left, right in zip(y, y[1:]))
+    ]
+    step_signs = [sign for sign in step_signs if sign]
+    direction_reversals = sum(
+        left != right for left, right in zip(step_signs, step_signs[1:])
+    )
     return {
         "now": y[-1],
         "mean": mean,
@@ -167,8 +190,15 @@ def metric_stats(x_values: Iterable[float], values: Iterable[float]) -> dict[str
         "minimum": min(y),
         "maximum": max(y),
         "cv_percent": cv,
+        "peak_to_peak_percent": (
+            100.0 * (max(y) - min(y)) / scale if scale > 0.0 else 0.0
+        ),
         "trend_percent": trend,
         "half_shift_percent": half_shift,
+        "first_half_cv_percent": first_half_cv,
+        "second_half_cv_percent": second_half_cv,
+        "oscillation_envelope_ratio": envelope_ratio,
+        "direction_reversals": float(direction_reversals),
         "samples": float(len(y)),
     }
 
@@ -291,27 +321,60 @@ def summarize(
         }
 
     practical_reasons: list[str] = []
+    inventory_reasons: list[str] = []
+    field_loading_reasons: list[str] = []
+    particle_loading_reasons: list[str] = []
     active = metrics.get("n_active", {})
     resistance = metrics.get("R_FDFD_plasma_spatial_ohm", {})
+    particle_resistance = metrics.get("R_RF_ohm", {})
+    fdfd_loading = loading_metrics.get("fdfd_loading_mohm", {})
+    particle_loading = loading_metrics.get("particle_loading_mohm", {})
     available = min(int(active.get("samples", 0.0)), int(resistance.get("samples", 0.0)))
     if available < min(12, tail_count):
         practical_reasons.append("fewer than the requested practical tail samples")
     if active and active.get("cv_percent", math.inf) > 5.0:
-        practical_reasons.append("active-particle CV exceeds 5%")
+        inventory_reasons.append("active-particle CV exceeds 5%")
     if active and abs(active.get("half_shift_percent", math.inf)) > 5.0:
-        practical_reasons.append("active-particle two-half shift exceeds 5%")
+        inventory_reasons.append("active-particle two-half shift exceeds 5%")
     if resistance and resistance.get("cv_percent", math.inf) > 10.0:
-        practical_reasons.append("FDFD loading CV exceeds 10%")
+        field_loading_reasons.append("online FDFD loading CV exceeds 10%")
     if resistance and abs(resistance.get("trend_percent", math.inf)) > 10.0:
-        practical_reasons.append("FDFD loading fitted drift exceeds 10%")
+        field_loading_reasons.append("online FDFD loading fitted drift exceeds 10%")
     if resistance and abs(resistance.get("half_shift_percent", math.inf)) > 5.0:
-        practical_reasons.append("FDFD loading two-half shift exceeds 5%")
+        field_loading_reasons.append("online FDFD loading two-half shift exceeds 5%")
+    if fdfd_loading and fdfd_loading.get("cv_percent", math.inf) > 15.0:
+        field_loading_reasons.append("event-history FDFD loading CV exceeds 15%")
+    if fdfd_loading and abs(fdfd_loading.get("trend_percent", math.inf)) > 20.0:
+        field_loading_reasons.append("event-history FDFD loading fitted drift exceeds 20%")
+    if fdfd_loading and abs(fdfd_loading.get("half_shift_percent", math.inf)) > 10.0:
+        field_loading_reasons.append("event-history FDFD loading two-half shift exceeds 10%")
+    if particle_resistance and particle_resistance.get("cv_percent", math.inf) > 20.0:
+        particle_loading_reasons.append("online particle loading CV exceeds 20%")
+    if particle_resistance and abs(particle_resistance.get("trend_percent", math.inf)) > 20.0:
+        particle_loading_reasons.append("online particle loading fitted drift exceeds 20%")
+    if particle_resistance and abs(particle_resistance.get("half_shift_percent", math.inf)) > 10.0:
+        particle_loading_reasons.append("online particle loading two-half shift exceeds 10%")
+    if particle_loading and particle_loading.get("cv_percent", math.inf) > 25.0:
+        particle_loading_reasons.append("event-history particle loading CV exceeds 25%")
+    if particle_loading and abs(particle_loading.get("trend_percent", math.inf)) > 25.0:
+        particle_loading_reasons.append("event-history particle loading fitted drift exceeds 25%")
+    if particle_loading and abs(particle_loading.get("half_shift_percent", math.inf)) > 15.0:
+        particle_loading_reasons.append("event-history particle loading two-half shift exceeds 15%")
+    practical_reasons.extend(inventory_reasons)
+    practical_reasons.extend(field_loading_reasons)
+    practical_reasons.extend(particle_loading_reasons)
     result["practical_stationarity_evidence"] = {
         "candidate": available > 0 and not practical_reasons,
         "reasons": practical_reasons,
+        "components": {
+            "active_inventory": available > 0 and not inventory_reasons,
+            "fdfd_loading": bool(resistance) and not field_loading_reasons,
+            "particle_loading": bool(particle_resistance) and not particle_loading_reasons,
+        },
         "note": (
-            "Evidence only: thresholds are deliberately looser than the solver's "
-            "strict gate and do not prove physical convergence or trigger stopping."
+            "Evidence only: thresholds are deliberately broader than the solver's "
+            "strict 3% gate. Inventory, FDFD loading and particle loading are assessed "
+            "separately; none proves physical convergence or triggers stopping."
         ),
     }
     return result
@@ -320,8 +383,11 @@ def summarize(
 def format_metric(name: str, stats: dict[str, float]) -> str:
     return (
         f"  {name}: now={stats['now']:.7g}, mean={stats['mean']:.7g}, "
-        f"CV={stats['cv_percent']:.3f}%, drift={stats['trend_percent']:+.3f}%, "
-        f"half-shift={stats['half_shift_percent']:+.3f}% "
+        f"CV={stats['cv_percent']:.3f}%, p2p={stats['peak_to_peak_percent']:.3f}%, "
+        f"drift={stats['trend_percent']:+.3f}%, "
+        f"half-shift={stats['half_shift_percent']:+.3f}%, "
+        f"envelope={stats['oscillation_envelope_ratio']:.3f}, "
+        f"reversals={int(stats['direction_reversals'])} "
         f"(n={int(stats['samples'])})"
     )
 
@@ -401,6 +467,13 @@ def print_text(summary: dict[str, object]) -> None:
         )
     practical = summary["practical_stationarity_evidence"]
     print(f"practical stationarity evidence: candidate={practical['candidate']}")
+    print(
+        "  components: "
+        + ", ".join(
+            f"{name}={candidate}"
+            for name, candidate in practical.get("components", {}).items()
+        )
+    )
     for reason in practical["reasons"]:
         print(f"  - {reason}")
     print(f"  {practical['note']}")

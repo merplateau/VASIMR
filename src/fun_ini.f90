@@ -599,6 +599,7 @@ subroutine initialize
 
 
     call rec_para
+    call record_profile_schema
     open (unit=42,file=trim(outputDir)//trim('1time_average.dat'),status='replace',iostat=ierror)
     open (unit=43,file=trim(outputDir)//trim('1time_trajectory.dat'),status='replace',iostat=ierror)
     if(iswitch_log==1)then
@@ -721,7 +722,8 @@ subroutine record_physical_configuration(z_requested)
     real*8 :: bscale,btol,ztol,y1,y2,zroot,b_requested,b_antenna
     real*8 :: ratio_requested,ratio_antenna,ratio_lock,nan_value
     real*8 :: particle_rate,flux_integral_rate,sccm_particle_rate
-    real*8 :: particles_per_sccm,omega_ci,omega_ratio
+    real*8 :: particles_per_sccm,omega_ci,omega_ratio,antenna_b_slope
+    real*8 :: antenna_b_normalized_slope
     real*8, allocatable :: roots(:),interval_start(:),interval_end(:)
     character(len=64) :: key
 
@@ -797,6 +799,14 @@ subroutine record_physical_configuration(z_requested)
     ratio_requested=safe_ratio(B_resonance,b_requested)
     ratio_antenna=safe_ratio(B_resonance,b_antenna)
     ratio_lock=safe_ratio(B_resonance,b0_lock_B_post_axis)
+    if(nza<=1)then
+        antenna_b_slope=(b0_DC(1,2,4)-b0_DC(1,1,4))/dz
+    elseif(nza>=nz)then
+        antenna_b_slope=(b0_DC(1,nz,4)-b0_DC(1,nz-1,4))/dz
+    else
+        antenna_b_slope=(b0_DC(1,nza+1,4)-b0_DC(1,nza-1,4))/(2.0d0*dz)
+    endif
+    antenna_b_normalized_slope=safe_ratio(antenna_b_slope,b_antenna)
 
     auto_lock_applied=0
     scaling_mode_effective=0
@@ -825,12 +835,43 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'schema=',1
     write(iu,'(a,es26.17e3)') 'frequency_Hz=',frequency
     write(iu,'(a,es26.17e3)') 'omega_radps=',2.0d0*pi*frequency
+    write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
+    write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
+    write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
+    write(iu,'(a,es26.17e3)') 'external_circuit_resistance_ohm=',resistance
+    write(iu,'(a)') 'loading_definition=2P_over_requested_peak_current_squared'
+    if(iswitch_antenna_type==11)then
+        write(iu,'(a)') 'antenna_current_convention=series_dual_strip_same_peak_current_per_strip'
+    else
+        write(iu,'(a)') 'antenna_current_convention=legacy_single_port_peak_current'
+    endif
+    write(iu,'(a,i0)') 'fdfd_m_start=',m_start
+    write(iu,'(a,i0)') 'fdfd_m_end=',m_end
+    write(iu,'(a,i0)') 'fdfd_m_delta=',m_delta
     write(iu,'(a,es26.17e3)') 'ion_q_over_m_Cpkg=',q_mass_i
+    write(iu,'(a,es26.17e3)') 'ion_mass_kg=',mi
+    write(iu,'(a,es26.17e3)') 'peak_density_m-3=',max_density_set
+    write(iu,'(a,es26.17e3)') 'source_peak_density_m-3=',n0_set
+    write(iu,'(a,es26.17e3)') 'macro_particle_weight=',n_macro
+    write(iu,'(a,es26.17e3)') 'initial_macro_particle_target=',ntar_set
+    write(iu,'(a,i0)') 'macro_particle_capacity=',np_max
+    write(iu,'(a,es26.17e3)') 'injection_T_parallel_eV=',Ti_inj_para
+    write(iu,'(a,es26.17e3)') 'injection_T_perpendicular_eV=',Ti_inj_perp
+    write(iu,'(a,es26.17e3)') 'requested_injection_drift_mps=',vz0
+    write(iu,'(a,i0)') 'grid_nr=',nr
+    write(iu,'(a,i0)') 'grid_nz=',nz
+    write(iu,'(a,es26.17e3)') 'plasma_radius_m=',rp
+    write(iu,'(a,es26.17e3)') 'radial_domain_end_m=',rd
+    write(iu,'(a,es26.17e3)') 'axial_domain_start_m=',zs
+    write(iu,'(a,es26.17e3)') 'axial_domain_end_m=',zd
     write(iu,'(a,es26.17e3)') 'cold_resonance_B_T=',B_resonance
     write(iu,'(a,i0)') 'i_switch_B0=',i_switch_B0
     write(iu,'(a)') 'b0_input_path='//trim(b0Dir)
+    write(iu,'(a)') 'b0_input_sha256='//trim(b0_resource_sha256)
     write(iu,'(a)') 'kap_input_path='//trim(kapDir)
+    write(iu,'(a)') 'kap_input_sha256='//trim(kap_resource_sha256)
     write(iu,'(a)') 'plasma_load_input_path='//trim(plasmaLoadDir)
+    write(iu,'(a)') 'plasma_load_input_sha256='//trim(plasma_load_resource_sha256)
     write(iu,'(a,i0)') 'b0_scaling_mode_requested=',b0_scaling_mode
     write(iu,'(a,i0)') 'b0_scaling_mode_effective=',scaling_mode_effective
     write(iu,'(a,i0)') 'auto_lock_applied=',auto_lock_applied
@@ -847,6 +888,8 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'antenna_center_z_m=',za
     write(iu,'(a,es26.17e3)') 'antenna_center_B_interpolated_T=',b_antenna
     write(iu,'(a,es26.17e3)') 'antenna_center_omega_over_omega_ci=',ratio_antenna
+    write(iu,'(a,es26.17e3)') 'antenna_center_B_slope_Tpm=',antenna_b_slope
+    write(iu,'(a,es26.17e3)') 'antenna_center_normalized_B_slope_pm-1=',antenna_b_normalized_slope
     write(iu,'(a,i0)') 'cold_root_count_full_domain=',nroots
     write(iu,'(a,i0)') 'cold_root_count_active_pic=',nactive_roots
     write(iu,'(a,i0)') 'cold_resonant_interval_count_full_domain=',nintervals
@@ -1419,9 +1462,21 @@ subroutine power_ini
     ISP_plume = 0.0d0
     perf_exit_momentum_z = 0.0d0
     perf_inject_momentum_z = 0.0d0
+    perf_source_return_momentum_z = 0.0d0
+    perf_wall_momentum_z = 0.0d0
+    perf_baffle_momentum_z = 0.0d0
     perf_source_gain_z = 0.0d0
     perf_exit_count = 0.0d0
     perf_inject_count = 0.0d0
+    perf_source_return_count = 0.0d0
+    perf_wall_count = 0.0d0
+    perf_baffle_count = 0.0d0
+    perf_numerical_count = 0.0d0
+    perf_inject_energy_eV = 0.0d0
+    perf_source_return_energy_eV = 0.0d0
+    perf_exit_energy_eV = 0.0d0
+    perf_wall_energy_eV = 0.0d0
+    perf_baffle_energy_eV = 0.0d0
     perf_t0 = t
     loading_stability_data(:,1:20)=0.0d0
     loading_cv_history(1:20)=0.0d0
@@ -1454,6 +1509,7 @@ subroutine power_ini
     diag_pred_reflect_wall_before_diag_cum=0_8
     diag_outcome_work_sum=0.0d0
     if(iswitch_online_diagnostics==1)call initialize_online_diagnostics
+    if(iswitch_log==1)call initialize_performance_history
 end subroutine power_ini
 
 subroutine configure_variable_particles
@@ -1748,6 +1804,9 @@ subroutine load_and_validate_build_provenance
     call get_required_environment('HYPIC_BUILD_TYPE',build_type,77)
     call get_required_environment('HYPIC_CASE_NAME',run_case_name,78)
     call get_required_environment('HYPIC_NML_SHA256',run_nml_sha256,79)
+    call get_required_environment('HYPIC_B0_RESOURCE_SHA256',b0_resource_sha256,106)
+    call get_required_environment('HYPIC_KAP_RESOURCE_SHA256',kap_resource_sha256,107)
+    call get_required_environment('HYPIC_PLASMA_LOAD_RESOURCE_SHA256',plasma_load_resource_sha256,108)
 
     if(trim(build_tag)/='v'//trim(build_version))then
         write(*,*) 'FATAL ERROR: build tag/version identity mismatch.'
@@ -1786,7 +1845,10 @@ subroutine load_and_validate_build_provenance
     if(.not.is_hex_identity(build_commit,40) .or. &
         .not.is_hex_identity(build_exe_sha256,64) .or. &
         .not.is_hex_identity(build_manifest_sha256,64) .or. &
-        .not.is_hex_identity(run_nml_sha256,64))then
+        .not.is_hex_identity(run_nml_sha256,64) .or. &
+        .not.is_hex_identity(b0_resource_sha256,64) .or. &
+        .not.is_hex_identity(kap_resource_sha256,64) .or. &
+        .not.is_hex_identity(plasma_load_resource_sha256,64))then
         write(*,*) 'FATAL ERROR: malformed Git/SHA256 build provenance.'
         error stop 84
     endif
@@ -1913,6 +1975,18 @@ subroutine record_build_provenance
     write(provenance_unit,'(a)',iostat=write_status) 'nml_path='//trim(nmlfile)
     if(write_status/=0)goto 900
     write(provenance_unit,'(a)',iostat=write_status) 'nml_sha256='//trim(run_nml_sha256)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'b0_resource_path='//trim(b0Dir)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'b0_resource_sha256='//trim(b0_resource_sha256)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'kap_resource_path='//trim(kapDir)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'kap_resource_sha256='//trim(kap_resource_sha256)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'plasma_load_resource_path='//trim(plasmaLoadDir)
+    if(write_status/=0)goto 900
+    write(provenance_unit,'(a)',iostat=write_status) 'plasma_load_resource_sha256='//trim(plasma_load_resource_sha256)
     if(write_status/=0)goto 900
     close(provenance_unit,iostat=close_status)
     if(close_status/=0)then

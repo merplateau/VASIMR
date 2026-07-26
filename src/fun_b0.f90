@@ -430,14 +430,39 @@ end subroutine find_relative_mu
 
 subroutine load_B0
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8:: b0_load(1:nr,1:nzx2)
+    real*8:: trailing_value
+    integer*4 :: read_status,trailing_status
     !load the existing magnetic field data directly.
 
 202 format(<nr>(e12.4,' '))
     open (unit=2002,file=trim(b0Dir),status='old',action='read',iostat=ierror)
-    read (2002,202)b0_load
+    if(ierror/=0)then
+        write(*,*) 'FATAL ERROR: B0 resource could not be opened: ',trim(b0Dir)
+        error stop 109
+    endif
+    b0_load=0.0d0
+    read (2002,202,iostat=read_status)b0_load
+    if(read_status/=0)then
+        close(2002)
+        write(*,*) 'FATAL ERROR: B0 resource does not contain the required nr by 2*nz values.'
+        write(*,*) 'nr, 2*nz, iostat, path = ',nr,nzx2,read_status,trim(b0Dir)
+        error stop 110
+    endif
+    read(2002,*,iostat=trailing_status)trailing_value
+    if(trailing_status>=0)then
+        close(2002)
+        write(*,*) 'FATAL ERROR: B0 resource contains extra or malformed data after nr by 2*nz values.'
+        write(*,*) 'nr, 2*nz, trailing iostat, path = ',nr,nzx2,trailing_status,trim(b0Dir)
+        error stop 111
+    endif
     close(2002)
+    if(.not.all(ieee_is_finite(b0_load)))then
+        write(*,*) 'FATAL ERROR: B0 resource contains NaN or Infinity: ',trim(b0Dir)
+        error stop 112
+    endif
 
     b0_DC(1:nr,1:nz,1)=b0_load(1:nr,1:nz);
     b0_DC(:,:,2)=0.0D0

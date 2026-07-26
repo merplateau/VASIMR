@@ -387,6 +387,7 @@ subroutine injection_inlet_sub(ip_set)
     life_and_ek(ip_set,1)=birth_time
     life_and_ek(ip_set,2)=mass_q_i_05*sum(v(ip_set,1:3)**2)
     Ek_inject_tol=Ek_inject_tol+life_and_ek(ip_set,2)
+    perf_inject_energy_eV=perf_inject_energy_eV+life_and_ek(ip_set,2)
     perf_inject_momentum_z=perf_inject_momentum_z+v(ip_set,3)
     perf_inject_count=perf_inject_count+1.0d0
     diag_injected_cum=diag_injected_cum+1_8
@@ -1619,7 +1620,7 @@ subroutine register_particle_loss(iloss,loss_detail)
     USE the_whole_varibles
     implicit none
     integer::iloss,loss_detail
-    real*8::rtp,delat_t
+    real*8::rtp,delat_t,kinetic_energy_eV
     !when the ion escapes and then inject a new particle
     !replace the information of old particle (ip) with new born particle  
     !Particle energy loss at the boundary is counted
@@ -1642,7 +1643,11 @@ subroutine register_particle_loss(iloss,loss_detail)
  
     ! A numerical-loss state may contain NaN/Inf velocity.  It is not a
     ! physical boundary energy flux and must never poison the interval ledger.
-    if(iloss/=4)Ek_loss_tol(iloss)=Ek_loss_tol(iloss)+mass_q_i_05*sum(v(ip,1:3)**2)
+    kinetic_energy_eV=0.0d0
+    if(iloss/=4)then
+        kinetic_energy_eV=mass_q_i_05*sum(v(ip,1:3)**2)
+        Ek_loss_tol(iloss)=Ek_loss_tol(iloss)+kinetic_energy_eV
+    endif
     num_loss(iloss)=num_loss(iloss)+1
     N_lost_particles=N_lost_particles+1
     if(iloss==4)diag_numeric_loss_all_cum=diag_numeric_loss_all_cum+1_8
@@ -1651,16 +1656,30 @@ subroutine register_particle_loss(iloss,loss_detail)
         select case(iloss)
         case(1)
             diag_source_return_cum=diag_source_return_cum+1_8
+            perf_source_return_momentum_z=perf_source_return_momentum_z+v(ip,3)
+            perf_source_return_count=perf_source_return_count+1.0d0
+            perf_source_return_energy_eV=perf_source_return_energy_eV+kinetic_energy_eV
         case(2)
             diag_downstream_exit_cum=diag_downstream_exit_cum+1_8
         case(3)
             if(loss_detail==1)then
                 diag_baffle_loss_cum=diag_baffle_loss_cum+1_8
+                perf_baffle_momentum_z=perf_baffle_momentum_z+v(ip,3)
+                perf_baffle_count=perf_baffle_count+1.0d0
+                perf_baffle_energy_eV=perf_baffle_energy_eV+kinetic_energy_eV
             elseif(x(ip,3)<mirror_diagnostic_z)then
                 diag_wall_upstream_cum=diag_wall_upstream_cum+1_8
+                perf_wall_momentum_z=perf_wall_momentum_z+v(ip,3)
+                perf_wall_count=perf_wall_count+1.0d0
+                perf_wall_energy_eV=perf_wall_energy_eV+kinetic_energy_eV
             else
                 diag_wall_downstream_cum=diag_wall_downstream_cum+1_8
+                perf_wall_momentum_z=perf_wall_momentum_z+v(ip,3)
+                perf_wall_count=perf_wall_count+1.0d0
+                perf_wall_energy_eV=perf_wall_energy_eV+kinetic_energy_eV
             endif
+        case(4)
+            perf_numerical_count=perf_numerical_count+1.0d0
         end select
         if(mirror_passed(ip)==0)then
             if(iloss==1)then
@@ -1690,6 +1709,7 @@ subroutine register_particle_loss(iloss,loss_detail)
         perf_exit_momentum_z=perf_exit_momentum_z+v(ip,3)
         perf_source_gain_z=perf_source_gain_z+(v(ip,3)-vz_inject(ip))
         perf_exit_count=perf_exit_count+1.0d0
+        perf_exit_energy_eV=perf_exit_energy_eV+kinetic_energy_eV
     endif
 
 end subroutine register_particle_loss
@@ -1722,13 +1742,25 @@ subroutine update_performance_period
         ISP_plume=0.0d0
     endif
 
-    call record_performance_history
+    call record_performance_history(perf_dt,mdot_in,mdot_out)
 
     perf_exit_momentum_z=0.0d0
     perf_inject_momentum_z=0.0d0
+    perf_source_return_momentum_z=0.0d0
+    perf_wall_momentum_z=0.0d0
+    perf_baffle_momentum_z=0.0d0
     perf_source_gain_z=0.0d0
     perf_exit_count=0.0d0
     perf_inject_count=0.0d0
+    perf_source_return_count=0.0d0
+    perf_wall_count=0.0d0
+    perf_baffle_count=0.0d0
+    perf_numerical_count=0.0d0
+    perf_inject_energy_eV=0.0d0
+    perf_source_return_energy_eV=0.0d0
+    perf_exit_energy_eV=0.0d0
+    perf_wall_energy_eV=0.0d0
+    perf_baffle_energy_eV=0.0d0
     perf_t0=t
 end subroutine update_performance_period
 

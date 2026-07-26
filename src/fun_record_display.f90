@@ -714,18 +714,81 @@ subroutine record_online_diagnostics
 end subroutine record_online_diagnostics
 
 
-subroutine record_performance_history
+subroutine initialize_performance_history
     USE the_whole_varibles
     implicit none
     integer*4 :: ierror_log
 
     if(iswitch_log/=1)return
-
-300 format(e14.7,1x,i12,4(1x,e14.7))
     open(unit=45,file=trim(outputDir)//trim('1performance_history.dat'), &
-        status='unknown',position='append',iostat=ierror_log)
+        status='replace',action='write',iostat=ierror_log)
     if(ierror_log/=0)return
-    write(45,300)t,it,thrust_source,thrust_total,ISP_global,ISP_plume
+    write(45,'(a)') '# Interval ledger contains continuously injected ions only; the startup fill is excluded.'
+    write(45,'(a)') '# thrust_transmitted_increment_N is downstream sum m_i*(vz_exit-vz_inject)/dt.'
+    write(45,'(a)') '# thrust_downstream_plume_N is downstream ion axial momentum flux only; electron/pressure terms are absent.'
+    write(45,'(a)') '# particle_boundary_momentum_difference_N includes wall/baffle deposition and is not complete device thrust.'
+    write(45,'(a)') '# Numerical losses are counted but excluded from physical momentum and energy fluxes.'
+    write(45,'(a)') '# Window transmission can show transit-delay excursions; aggregate counts over a stable tail for comparison.'
+    write(45,'(a)') '# t_s periods it n_active interval_dt_s injected_count source_return_count ' // &
+        'downstream_count wall_count baffle_count numerical_count mdot_in_kgps mdot_downstream_kgps ' // &
+        'window_transmission injection_momentum_flux_N source_return_momentum_flux_N ' // &
+        'downstream_momentum_flux_N wall_momentum_flux_N baffle_momentum_flux_N ' // &
+        'thrust_transmitted_increment_N thrust_downstream_plume_N isp_global_s isp_plume_s ' // &
+        'particle_boundary_momentum_difference_N injection_kinetic_power_W ' // &
+        'source_return_kinetic_power_W downstream_kinetic_power_W wall_kinetic_power_W ' // &
+        'baffle_kinetic_power_W mean_injected_ion_energy_eV mean_source_return_ion_energy_eV ' // &
+        'mean_downstream_ion_energy_eV mean_wall_ion_energy_eV mean_baffle_ion_energy_eV'
+    close(45)
+end subroutine initialize_performance_history
+
+
+subroutine record_performance_history(perf_dt,mdot_in,mdot_out)
+    USE the_whole_varibles
+    implicit none
+    integer*4 :: ierror_log
+    real*8, intent(in) :: perf_dt,mdot_in,mdot_out
+    real*8 :: count_transmission,momentum_scale,boundary_momentum_difference,energy_scale
+    real*8 :: mean_injected_energy,mean_source_return_energy,mean_downstream_energy
+    real*8 :: mean_wall_energy,mean_baffle_energy
+
+    if(iswitch_log/=1)return
+
+    count_transmission=0.0d0
+    if(perf_inject_count>0.0d0)count_transmission=perf_exit_count/perf_inject_count
+    momentum_scale=n_macro*mi/perf_dt
+    boundary_momentum_difference=momentum_scale*(perf_source_return_momentum_z+ &
+        perf_exit_momentum_z+perf_wall_momentum_z+perf_baffle_momentum_z-perf_inject_momentum_z)
+    energy_scale=n_macro*qe_abs/perf_dt
+    mean_injected_energy=0.0d0
+    mean_source_return_energy=0.0d0
+    mean_downstream_energy=0.0d0
+    mean_wall_energy=0.0d0
+    mean_baffle_energy=0.0d0
+    if(perf_inject_count>0.0d0)mean_injected_energy=perf_inject_energy_eV/perf_inject_count
+    if(perf_source_return_count>0.0d0)then
+        mean_source_return_energy=perf_source_return_energy_eV/perf_source_return_count
+    endif
+    if(perf_exit_count>0.0d0)mean_downstream_energy=perf_exit_energy_eV/perf_exit_count
+    if(perf_wall_count>0.0d0)mean_wall_energy=perf_wall_energy_eV/perf_wall_count
+    if(perf_baffle_count>0.0d0)mean_baffle_energy=perf_baffle_energy_eV/perf_baffle_count
+
+    open(unit=45,file=trim(outputDir)//trim('1performance_history.dat'), &
+        status='unknown',position='append',action='write',iostat=ierror_log)
+    if(ierror_log/=0)return
+    write(45,'(2(es24.16e3,1x),2(i0,1x),30(es24.16e3,1x))') &
+        t,t/trf,it,n_active,perf_dt,perf_inject_count,perf_source_return_count, &
+        perf_exit_count,perf_wall_count,perf_baffle_count,perf_numerical_count, &
+        mdot_in,mdot_out,count_transmission, &
+        momentum_scale*perf_inject_momentum_z, &
+        momentum_scale*perf_source_return_momentum_z, &
+        momentum_scale*perf_exit_momentum_z, &
+        momentum_scale*perf_wall_momentum_z, &
+        momentum_scale*perf_baffle_momentum_z, &
+        thrust_source,thrust_total,ISP_global,ISP_plume,boundary_momentum_difference, &
+        energy_scale*perf_inject_energy_eV,energy_scale*perf_source_return_energy_eV, &
+        energy_scale*perf_exit_energy_eV,energy_scale*perf_wall_energy_eV, &
+        energy_scale*perf_baffle_energy_eV,mean_injected_energy,mean_source_return_energy, &
+        mean_downstream_energy,mean_wall_energy,mean_baffle_energy
     close(45)
 end subroutine record_performance_history
 
@@ -972,6 +1035,57 @@ subroutine record_profile_plasma
         & +power_depo_rthz(1:nr,1:nz,2)+power_depo_rthz(1:nr,1:nz,3)
     close (20)
 end subroutine record_profile_plasma
+
+
+subroutine record_profile_schema
+    USE the_whole_varibles
+    implicit none
+    integer*4 :: schema_unit,schema_status,mode_count
+
+    ! rec_deposition writes every integer m slot, including unsolved zero
+    ! slots when the field solver uses m_delta > 1.
+    mode_count=1+m_end-m_start
+    open(newunit=schema_unit,file=trim(outputDir)//'1profile_schema.dat', &
+        status='replace',action='write',iostat=schema_status)
+    if(schema_status/=0)return
+    write(schema_unit,'(a)') '# Machine-readable layout and units for text profile snapshots.'
+    write(schema_unit,'(a)') '# Power fields already contain the azimuthal 2*pi factor.'
+    write(schema_unit,'(a)') '# Integrate power as integral(q_2pi*r dr dz); never multiply by 2*pi again.'
+    write(schema_unit,'(a)') '# Signed local species power is retained and must not be clipped before closure checks.'
+    write(schema_unit,'(a)') 'schema=1'
+    write(schema_unit,'(a,i0)') 'nr=',nr
+    write(schema_unit,'(a,i0)') 'nz=',nz
+    write(schema_unit,'(a,es26.17e3)') 'r_start_m=',rs
+    write(schema_unit,'(a,es26.17e3)') 'dr_m=',dr
+    write(schema_unit,'(a,es26.17e3)') 'plasma_radius_m=',rp
+    write(schema_unit,'(a,i0)') 'plasma_radial_node_count=',nrp
+    write(schema_unit,'(a,es26.17e3)') 'z_start_m=',zs
+    write(schema_unit,'(a,es26.17e3)') 'dz_m=',dz
+    write(schema_unit,'(a)') 'text_row_axis=z'
+    write(schema_unit,'(a)') 'text_column_axis=r'
+    write(schema_unit,'(a,i0)') 'plasma_block_count=',4
+    write(schema_unit,'(a)') 'plasma_block_1=region_code'
+    write(schema_unit,'(a)') 'plasma_block_2=ion_density_m-3'
+    write(schema_unit,'(a)') 'plasma_block_3=electron_temperature_eV'
+    write(schema_unit,'(a)') 'plasma_block_4=medium_power_2pi_W_m-3'
+    write(schema_unit,'(a)') 'plasma_power_integral=trapezoid_over_r_z_of_q_times_r'
+    write(schema_unit,'(a,i0)') 'deposition_species_count=',2
+    write(schema_unit,'(a)') 'deposition_species_1=ion'
+    write(schema_unit,'(a)') 'deposition_species_2=electron'
+    write(schema_unit,'(a,i0)') 'deposition_m_start=',m_start
+    write(schema_unit,'(a,i0)') 'deposition_m_end=',m_end
+    write(schema_unit,'(a,i0)') 'deposition_m_delta=',m_delta
+    write(schema_unit,'(a)') 'deposition_recorded_m_stride=1'
+    write(schema_unit,'(a)') 'deposition_unsolved_m_slots=recorded_as_zero'
+    write(schema_unit,'(a,i0)') 'deposition_mode_count=',mode_count
+    write(schema_unit,'(a,i0)') 'deposition_block_count=',2*mode_count
+    write(schema_unit,'(a)') 'deposition_block_order=species_outer_m_inner'
+    write(schema_unit,'(a)') 'deposition_power_field=species_power_2pi_W_m-3'
+    write(schema_unit,'(a)') 'deposition_power_integral=trapezoid_over_r_z_of_q_times_r'
+    write(schema_unit,'(a,i0)') 'record_plasma_enabled=',rec_plasma
+    write(schema_unit,'(a,i0)') 'record_deposition_enabled=',rec_deposition
+    close(schema_unit)
+end subroutine record_profile_schema
 
 subroutine record_profile_rf_field
     USE the_whole_varibles

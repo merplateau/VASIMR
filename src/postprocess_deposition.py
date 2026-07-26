@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+"""Read one text-profile snapshot and make signed deposition diagnostics.
+
+The reader opens only ``1profile_schema.dat`` (or legacy ``1parameter.dat``),
+``plasma_N.dat`` and ``deposition_N.dat``.  It never reads replay output.
+Power-density fields already include the azimuthal 2*pi factor, so the volume
+integral used here is exactly ``trapz_z(trapz_r(q*r))``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Sequence
+from xml.sax.saxutils import escape
+
+
+SCHEMA_FILE = "1profile_schema.dat"
+PARAMETER_FILE = "1parameter.dat"
+MAX_METADATA_BYTES = 2 * 1024 * 1024
+MAX_PROFILE_BYTES = 1024 * 1024 * 1024
+MAX_HEATMAP_CELLS = 50_000
+
+
+def parse_number(text: str) -> float:
+    return float(text.replace("D", "e").replace("d", "e"))
+
+
+def read_limited(path: Path, limit: int, inputs: list[dict[str, object]]) -> str:
+    size = path.stat().st_size
+    if size > limit:
+        raise ValueError(f"{path}: {size} bytes exceeds safety limit {limit}")
+    inputs.append({"path": str(path.resolve()), "name": path.name, "bytes": size})
+    return path.read_text(encoding="utf-8", errors="strict")
+
+
+def key_values(text: str) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "!")) or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        result[key.strip().lower()] = value.strip()
+    return result
+
+
+def require_int(values: dict[str, str], key: str) -> int:
+    if key not in values:
+        raise ValueError(f"schema is missing {key}")
+    value = parse_number(values[key])
+    if not math.isfinite(value) or value != int(value):
+        raise ValueError(f"schema {key} must be an integer")
+    return int(value)
+
+
+def require_float(values: dict[str, str], key: str) -> float:
+    if key not in values:
+        raise ValueError(f"schema is missing {key}")
+    value = parse_number(values[key])
+    if not math.isfinite(value):
+        raise ValueError(f"schema {key} must be finite")
+    return value
+
+
+def numeric_rows(text: str, nr: int, path: Path) -> list[list[float]]:
+    rows: list[list[float]] = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        fields = line.split()
+        if len(fields) != nr:
+            raise ValueError(
+                f"{path.name}:{line_number}: expected {nr} columns, got {len(fields)}"
+            )
+        try:
+            row = [parse_number(field) for field in fields]
+        except ValueError as error:
+            raise ValueError(f"{path.name}:{line_number}: nonnumeric field") from error
+        if not all(math.isfinite(value) for value in row):
+            raise ValueError(f"{path.name}:{line_number}: nonfinite field")
+        rows.append(row)
+    return rows
+
+
+def blocks(rows: Sequence[Sequence[float]], nz: int) -> list[list[list[float]]]:
+    if nz < 2 or len(rows) % nz:
+        raise ValueError(f"profile row count {len(rows)} is not a multiple of nz={nz}")
+    return [
+        [list(row) for row in rows[start : start + nz]]
+        for start in range(0, len(rows), nz)
+    ]
+
+
+def trapz(values: Sequence[float], spacing: float) -> float:
+    return spacing * sum(
+        0.5 * (values[index] + values[index + 1])
+        for index in range(len(values) - 1)
+    )
+
+
+def axial_power(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float) -> list[float]:
+    return [trapz([q * r for q, r in zip(row, radii)], dr) for row in field]
+
+
+def integrate(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float, dz: float) -> float:
+    return trapz(axial_power(field, radii, dr), dz)
+
+
+def add_fields(fields: Iterable[Sequence[Sequence[float]]], nz: int, nr: int) -> list[list[float]]:
+    total = [[0.0 for _ in range(nr)] for _ in range(nz)]
+    for field in fields:
+        for iz in range(nz):
+            for ir in range(nr):
+                total[iz][ir] += field[iz][ir]
+    return total
+
+
+def clipped(field: Sequence[Sequence[float]], positive: bool) -> list[list[float]]:
+    if positive:
+        return [[max(value, 0.0) for value in row] for row in field]
+    return [[min(value, 0.0) for value in row] for row in field]
+
+
+def power_summary(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float, dz: float) -> dict[str, float]:
+    positive = integrate(clipped(field, True), radii, dr, dz)
+    negative = integrate(clipped(field, False), radii, dr, dz)
+    return {
+        "net_W": integrate(field, radii, dr, dz),
+        "positive_W": positive,
+        "negative_W": negative,
+        "absolute_W": positive - negative,
+    }
+
+
+def choose_snapshot(case: Path, requested: str) -> int:
+    pattern = re.compile(r"^(plasma|deposition)_(\d+)\.dat$")
+    found: dict[str, set[int]] = {"plasma": set(), "deposition": set()}
+    for path in case.iterdir():
+        match = pattern.match(path.name)
+        if match:
+            found[match.group(1)].add(int(match.group(2)))
+    common = found["plasma"] & found["deposition"]
+    if requested.lower() == "latest":
+        if not common:
+            raise ValueError("no common plasma_N.dat/deposition_N.dat snapshot")
+        return max(common)
+    try:
+        number = int(requested)
+    except ValueError as error:
+        raise ValueError("--snapshot must be an integer or 'latest'") from error
+    if number not in common:
+        raise ValueError(f"snapshot {number} does not have both profile files")
+    return number
+
+
+def load_layout(
+    case: Path,
+    deposition_path: Path,
+    inputs: list[dict[str, object]],
+) -> dict[str, object]:
+    schema_path = case / SCHEMA_FILE
+    if schema_path.is_file():
+        values = key_values(read_limited(schema_path, MAX_METADATA_BYTES, inputs))
+        if require_int(values, "schema") != 1:
+            raise ValueError("unsupported profile schema")
+        if values.get("text_row_axis", "").lower() != "z":
+            raise ValueError("schema text_row_axis must be z")
+        if values.get("text_column_axis", "").lower() != "r":
+            raise ValueError("schema text_column_axis must be r")
+        if require_int(values, "plasma_block_count") != 4:
+            raise ValueError("schema plasma_block_count must be four")
+        if "2pi" not in values.get("plasma_block_4", "").lower():
+            raise ValueError("schema does not identify plasma block 4 as a 2*pi field")
+        if require_int(values, "deposition_species_count") != 2:
+            raise ValueError("schema deposition_species_count must be two")
+        if "2pi" not in values.get("deposition_power_field", "").lower():
+            raise ValueError("schema does not identify deposition as a 2*pi field")
+        return {
+            "source": "profile_schema",
+            "nr": require_int(values, "nr"),
+            "nz": require_int(values, "nz"),
+            "r_start_m": require_float(values, "r_start_m"),
+            "dr_m": require_float(values, "dr_m"),
+            "plasma_radius_m": require_float(values, "plasma_radius_m"),
+            "plasma_radial_node_count": require_int(
+                values, "plasma_radial_node_count"
+            ),
+            "z_start_m": require_float(values, "z_start_m"),
+            "dz_m": require_float(values, "dz_m"),
+            "m_start": require_int(values, "deposition_m_start"),
+            "m_end": require_int(values, "deposition_m_end"),
+            "m_delta": require_int(values, "deposition_m_delta"),
+            "mode_count": require_int(values, "deposition_mode_count"),
+            "block_order": values.get("deposition_block_order", ""),
+        }
+
+    parameter_path = case / PARAMETER_FILE
+    text = read_limited(parameter_path, MAX_METADATA_BYTES, inputs)
+    values = [parse_number(token) for token in text.split()]
+    if len(values) != 40 or not all(math.isfinite(value) for value in values):
+        raise ValueError("legacy 1parameter.dat must contain exactly 40 finite values")
+    nr, nz = int(values[0]), int(values[1])
+    if nr != values[0] or nz != values[1] or nr < 2 or nz < 2:
+        raise ValueError("invalid legacy nr/nz")
+    # The legacy parameter file stores m_end but not m_start.  Infer the
+    # recorded integer-mode count from the deposition file row count.
+    profile_text = read_limited(deposition_path, MAX_PROFILE_BYTES, inputs)
+    nonempty_rows = sum(bool(line.strip()) for line in profile_text.splitlines())
+    denominator = 2 * nz
+    if nonempty_rows % denominator:
+        raise ValueError("legacy deposition row count cannot define two species")
+    mode_count = nonempty_rows // denominator
+    m_end = int(values[38])
+    if m_end != values[38] or mode_count < 1:
+        raise ValueError("invalid legacy mode metadata")
+    plasma_radius = values[39]
+    dr = values[5]
+    if not math.isfinite(plasma_radius) or plasma_radius < values[4] or dr <= 0.0:
+        raise ValueError("invalid legacy plasma radius/grid spacing")
+    plasma_radial_node_count = 1 + round((plasma_radius - values[4]) / dr)
+    return {
+        "source": "legacy_parameter",
+        "nr": nr,
+        "nz": nz,
+        "r_start_m": values[4],
+        "dr_m": values[5],
+        "plasma_radius_m": plasma_radius,
+        "plasma_radial_node_count": plasma_radial_node_count,
+        "z_start_m": values[7],
+        "dz_m": values[8],
+        "m_start": m_end - mode_count + 1,
+        "m_end": m_end,
+        "m_delta": None,
+        "mode_count": mode_count,
+        "block_order": "species_outer_m_inner (legacy layout)",
+        "_deposition_text": profile_text,
+    }
+
+
+def write_axial_csv(path: Path, z: Sequence[float], curves: dict[str, Sequence[float]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["z_m", *curves])
+        for index, coordinate in enumerate(z):
+            writer.writerow([f"{coordinate:.16e}", *(f"{curves[name][index]:.16e}" for name in curves)])
+
+
+def svg_header(title: str, description: str, width: int, height: int) -> list[str]:
+    return [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
+        f"<title id=\"title\">{escape(title)}</title>",
+        f"<desc id=\"desc\">{escape(description)}</desc>",
+        '<rect width="100%" height="100%" fill="#ffffff"/>',
+    ]
+
+
+def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[float]], snapshot: int) -> None:
+    width, height = 900, 520
+    left, right, top, bottom = 85, 24, 48, 72
+    plot_w, plot_h = width - left - right, height - top - bottom
+    values = [value for curve in curves.values() for value in curve]
+    ymin, ymax = min(values), max(values)
+    if ymin == ymax:
+        ymin -= 1.0
+        ymax += 1.0
+    margin = 0.06 * (ymax - ymin)
+    ymin, ymax = ymin - margin, ymax + margin
+    zmin, zmax = min(z), max(z)
+    colors = {"plasma_total_W_per_m": "#202020", "ion_W_per_m": "#d95f02", "electron_W_per_m": "#1b75bb"}
+    lines = svg_header(
+        "Axial signed RF power deposition",
+        f"Snapshot {snapshot}; radial trapezoid of q_2pi times r. Negative values are retained.",
+        width,
+        height,
+    )
+    lines.append(f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="#fafafa" stroke="#333"/>')
+    if ymin < 0.0 < ymax:
+        yzero = top + (ymax / (ymax - ymin)) * plot_h
+        lines.append(f'<line x1="{left}" y1="{yzero:.2f}" x2="{left+plot_w}" y2="{yzero:.2f}" stroke="#999" stroke-dasharray="5 4"/>')
+    for name, curve in curves.items():
+        points = []
+        for coordinate, value in zip(z, curve):
+            x = left + (coordinate - zmin) / (zmax - zmin) * plot_w
+            y = top + (ymax - value) / (ymax - ymin) * plot_h
+            points.append(f"{x:.2f},{y:.2f}")
+        lines.append(f'<polyline points="{" ".join(points)}" fill="none" stroke="{colors[name]}" stroke-width="2"/>')
+    lines.extend([
+        f'<text x="{left + plot_w/2:.1f}" y="{height-22}" text-anchor="middle" font-family="sans-serif" font-size="15">z [m]</text>',
+        f'<text x="22" y="{top + plot_h/2:.1f}" transform="rotate(-90 22 {top + plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">Axial deposition [W/m]</text>',
+        f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">Axial signed RF power deposition — snapshot {snapshot}</text>',
+    ])
+    legend_x = left + 12
+    for index, name in enumerate(curves):
+        y = top + 22 + 22 * index
+        lines.append(f'<line x1="{legend_x}" y1="{y}" x2="{legend_x+25}" y2="{y}" stroke="{colors[name]}" stroke-width="3"/>')
+        lines.append(f'<text x="{legend_x+33}" y="{y+5}" font-family="sans-serif" font-size="13">{escape(name)}</text>')
+    lines.append("</svg>")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def color(value: float, scale: float) -> str:
+    ratio = min(abs(value) / scale, 1.0) if scale > 0.0 else 0.0
+    pale = int(round(255 - 190 * ratio))
+    if value >= 0.0:
+        return f"rgb(255,{pale},{pale})"
+    return f"rgb({pale},{pale},255)"
+
+
+def render_heatmap_svg(
+    path: Path,
+    title: str,
+    field: Sequence[Sequence[float]],
+    region: Sequence[Sequence[float]],
+    r: Sequence[float],
+    z: Sequence[float],
+) -> dict[str, int]:
+    nz, nr = len(field), len(field[0])
+    stride = max(1, math.ceil(math.sqrt(nr * nz / MAX_HEATMAP_CELLS)))
+    irs = list(range(0, nr, stride))
+    izs = list(range(0, nz, stride))
+    finite = [
+        field[iz][ir]
+        for iz in izs
+        for ir in irs
+        if region[iz][ir] > 0.5
+    ]
+    scale = max((abs(value) for value in finite), default=1.0)
+    width, height = 900, 510
+    left, right, top, bottom = 90, 115, 50, 65
+    plot_w, plot_h = width - left - right, height - top - bottom
+    lines = svg_header(
+        title,
+        "Signed power density; red is positive, blue is negative, grey is outside the plasma region. Cells are sampled without interpolation.",
+        width,
+        height,
+    )
+    # The disk matrix is [z row][r column], but the physical plot uses z on
+    # the horizontal axis and r on the vertical axis.
+    cw, ch = plot_w / len(izs), plot_h / len(irs)
+    for i, iz in enumerate(izs):
+        for j, ir in enumerate(irs):
+            fill = color(field[iz][ir], scale) if region[iz][ir] > 0.5 else "#d8d8d8"
+            x = left + i * cw
+            y = top + (len(irs) - 1 - j) * ch
+            lines.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{cw+0.15:.2f}" height="{ch+0.15:.2f}" fill="{fill}"/>')
+    lines.extend([
+        f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#222"/>',
+        f'<text x="{left+plot_w/2:.1f}" y="{height-20}" text-anchor="middle" font-family="sans-serif" font-size="15">z [{z[0]:.4g}, {z[-1]:.4g}] m</text>',
+        f'<text x="25" y="{top+plot_h/2:.1f}" transform="rotate(-90 25 {top+plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">r [{r[0]:.4g}, {r[-1]:.4g}] m</text>',
+        f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">{escape(title)}</text>',
+        f'<text x="{left+plot_w+18}" y="{top+20}" font-family="sans-serif" font-size="12">symmetric scale</text>',
+        f'<text x="{left+plot_w+18}" y="{top+40}" font-family="sans-serif" font-size="12">±{scale:.4g} W/m³</text>',
+        f'<rect x="{left+plot_w+18}" y="{top+58}" width="24" height="18" fill="{color(scale, scale)}"/><text x="{left+plot_w+48}" y="{top+72}" font-family="sans-serif" font-size="12">positive</text>',
+        f'<rect x="{left+plot_w+18}" y="{top+84}" width="24" height="18" fill="{color(-scale, scale)}"/><text x="{left+plot_w+48}" y="{top+98}" font-family="sans-serif" font-size="12">negative</text>',
+        f'<rect x="{left+plot_w+18}" y="{top+110}" width="24" height="18" fill="#d8d8d8"/><text x="{left+plot_w+48}" y="{top+124}" font-family="sans-serif" font-size="12">outside</text>',
+        "</svg>",
+    ])
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"radial_stride": stride, "axial_stride": stride, "cells_drawn": len(irs) * len(izs)}
+
+
+def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
+    case = case.resolve()
+    if not case.is_dir():
+        raise ValueError(f"case directory does not exist: {case}")
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    snapshot = choose_snapshot(case, snapshot_request)
+    plasma_path = case / f"plasma_{snapshot}.dat"
+    deposition_path = case / f"deposition_{snapshot}.dat"
+    inputs: list[dict[str, object]] = []
+    layout = load_layout(case, deposition_path, inputs)
+    nr, nz = int(layout["nr"]), int(layout["nz"])
+    plasma = blocks(numeric_rows(read_limited(plasma_path, MAX_PROFILE_BYTES, inputs), nr, plasma_path), nz)
+    if len(plasma) != 4:
+        raise ValueError(f"{plasma_path.name}: expected four blocks, got {len(plasma)}")
+    deposition_text = layout.pop("_deposition_text", None)
+    if deposition_text is None:
+        deposition_text = read_limited(deposition_path, MAX_PROFILE_BYTES, inputs)
+    deposition = blocks(numeric_rows(str(deposition_text), nr, deposition_path), nz)
+    mode_count = int(layout["mode_count"])
+    if len(deposition) != 2 * mode_count:
+        raise ValueError(f"{deposition_path.name}: expected {2*mode_count} blocks, got {len(deposition)}")
+    if layout["block_order"] not in ("species_outer_m_inner", "species_outer_m_inner (legacy layout)"):
+        raise ValueError("unsupported deposition block order")
+    if int(layout["m_end"]) - int(layout["m_start"]) + 1 != mode_count:
+        raise ValueError("mode count is inconsistent with m_start/m_end")
+
+    dr, dz = float(layout["dr_m"]), float(layout["dz_m"])
+    if dr <= 0.0 or dz <= 0.0:
+        raise ValueError("grid spacing must be positive")
+    r = [float(layout["r_start_m"]) + index * dr for index in range(nr)]
+    z = [float(layout["z_start_m"]) + index * dz for index in range(nz)]
+    integration_nr = int(layout["plasma_radial_node_count"])
+    if integration_nr < 2 or integration_nr > nr:
+        raise ValueError("plasma_radial_node_count must satisfy 2 <= nrp <= nr")
+    expected_radius = r[integration_nr - 1]
+    radius_tolerance = max(1.0e-12, 1.0e-8 * max(abs(expected_radius), dr))
+    if abs(expected_radius - float(layout["plasma_radius_m"])) > radius_tolerance:
+        raise ValueError("plasma radius is not aligned with plasma_radial_node_count")
+    r_integrated = r[:integration_nr]
+    region, _density, _temperature, plasma_total = plasma
+    ion_modes = deposition[:mode_count]
+    electron_modes = deposition[mode_count:]
+    ion = add_fields(ion_modes, nz, nr)
+    electron = add_fields(electron_modes, nz, nr)
+    species_total = add_fields((ion, electron), nz, nr)
+    difference = add_fields((species_total, [[-value for value in row] for row in plasma_total]), nz, nr)
+    plasma_integrated = [row[:integration_nr] for row in plasma_total]
+    ion_integrated = [row[:integration_nr] for row in ion]
+    electron_integrated = [row[:integration_nr] for row in electron]
+    species_integrated = [row[:integration_nr] for row in species_total]
+    difference_integrated = [row[:integration_nr] for row in difference]
+
+    curves = {
+        "plasma_total_W_per_m": axial_power(plasma_integrated, r_integrated, dr),
+        "ion_W_per_m": axial_power(ion_integrated, r_integrated, dr),
+        "electron_W_per_m": axial_power(electron_integrated, r_integrated, dr),
+    }
+    csv_path = out / f"deposition_{snapshot}_axial.csv"
+    axial_svg = out / f"deposition_{snapshot}_axial.svg"
+    write_axial_csv(csv_path, z, curves)
+    render_axial_svg(axial_svg, z, curves, snapshot)
+    heatmaps: dict[str, object] = {}
+    for name, title, field in (
+        ("total", "Total medium signed deposition", plasma_total),
+        ("ion", "Ion signed deposition", ion),
+        ("electron", "Electron signed deposition", electron),
+    ):
+        path = out / f"deposition_{snapshot}_{name}_2d.svg"
+        heatmaps[name] = {"path": str(path), **render_heatmap_svg(path, title, field, region, r, z)}
+
+    plasma_summary = power_summary(plasma_integrated, r_integrated, dr, dz)
+    ion_summary = power_summary(ion_integrated, r_integrated, dr, dz)
+    electron_summary = power_summary(electron_integrated, r_integrated, dr, dz)
+    species_summary = power_summary(species_integrated, r_integrated, dr, dz)
+    delta = integrate(difference_integrated, r_integrated, dr, dz)
+    closure_scale = max(abs(plasma_summary["net_W"]), abs(species_summary["net_W"]), 1.0e-300)
+    l1_difference = integrate(
+        [[abs(value) for value in row] for row in difference_integrated],
+        r_integrated,
+        dr,
+        dz,
+    )
+    l1_reference = integrate(
+        [[abs(value) for value in row] for row in plasma_integrated],
+        r_integrated,
+        dr,
+        dz,
+    )
+    modes = []
+    for species_name, fields in (("ion", ion_modes), ("electron", electron_modes)):
+        for offset, field in enumerate(fields):
+            m_value = int(layout["m_start"]) + offset
+            summary = power_summary(
+                [row[:integration_nr] for row in field],
+                r_integrated,
+                dr,
+                dz,
+            )
+            modes.append({"species": species_name, "m": m_value, **summary})
+
+    report: dict[str, object] = {
+        "schema": 1,
+        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "case": str(case),
+        "snapshot": snapshot,
+        "layout": layout,
+        "read_policy": {
+            "inputs_read": inputs,
+            "replay_read": False,
+            "allowed_names": [SCHEMA_FILE, PARAMETER_FILE, plasma_path.name, deposition_path.name],
+            "power_field_contains_2pi": True,
+            "integration": "trapz_z(trapz_r(q_2pi * r, dr), dz); no additional 2*pi",
+            "visualization_outside_region": "NaN-equivalent grey mask; no interpolation",
+        },
+        "power": {
+            "plasma_total": plasma_summary,
+            "ion": ion_summary,
+            "electron": electron_summary,
+            "deposition_species_sum": species_summary,
+        "modes": modes,
+        },
+        "closure": {
+            "species_minus_plasma_W": delta,
+            "relative_integrated_error": abs(delta) / closure_scale,
+            "weighted_L1_field_error_W": l1_difference,
+            "relative_weighted_L1_field_error": l1_difference / max(l1_reference, 1.0e-300),
+        },
+        "outputs": {
+            "axial_csv": str(csv_path),
+            "axial_svg": str(axial_svg),
+            "heatmaps": heatmaps,
+            "report_json": str(out / "deposition_report.json"),
+        },
+    }
+    (out / "deposition_report.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+    return report
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", required=True, type=Path)
+    parser.add_argument("--snapshot", default="latest")
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args(argv)
+    try:
+        report = analyze(args.case, args.out, args.snapshot)
+    except (OSError, ValueError) as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        return 2
+    power = report["power"]
+    closure = report["closure"]
+    print(f"snapshot {report['snapshot']}")
+    print(f"plasma total: {power['plasma_total']['net_W']:.9g} W")
+    print(f"ion/electron: {power['ion']['net_W']:.9g} / {power['electron']['net_W']:.9g} W")
+    print(f"species/plasma closure: {closure['relative_integrated_error']:.3e}")
+    print(f"wrote {report['outputs']['report_json']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -66,6 +66,19 @@ PERFORMANCE_COLUMNS = (
     "mean_baffle_ion_energy_eV",
 )
 
+ANTENNA_SOURCE_COLUMNS = (
+    "t_s",
+    "periods",
+    "maxwellcount",
+    "m",
+    "unit_source_L2_A2_per_m_at_1A",
+    "unit_Jr_L2",
+    "unit_Jtheta_L2",
+    "unit_Jz_L2",
+    "fdfd_peak_current_A",
+    "applied_source_L2_A2_per_m",
+)
+
 
 def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
@@ -244,6 +257,27 @@ def write_legacy_performance(case: Path) -> None:
     )
 
 
+def write_antenna_source(case: Path) -> None:
+    # The last row is a future FDFD refresh relative to the online tail and
+    # must not leak into the as-of stable-window selection.
+    rows = [
+        (1.0, 1.0, 10, -1, 2.0, 0.0, 1.0, 1.0, 10.0, 200.0),
+        (1.0, 1.0, 10, +1, 3.0, 0.0, 2.0, 1.0, 10.0, 300.0),
+        (2.0, 2.0, 11, -1, 4.0, 0.0, 2.0, 2.0, 10.0, 400.0),
+        (2.0, 2.0, 11, +1, 6.0, 0.0, 4.0, 2.0, 10.0, 600.0),
+        (2.5, 2.5, 12, -1, 5.0, 0.0, 3.0, 2.0, 10.0, 500.0),
+        (2.5, 2.5, 12, +1, 10.0, 0.0, 6.0, 4.0, 10.0, 1000.0),
+        (4.0, 4.0, 13, -1, 40.0, 0.0, 20.0, 20.0, 10.0, 4000.0),
+        (4.0, 4.0, 13, +1, 60.0, 0.0, 40.0, 20.0, 10.0, 6000.0),
+    ]
+    lines = [
+        "# manufactured long-format antenna source history",
+        "# " + " ".join(ANTENNA_SOURCE_COLUMNS),
+        *(" ".join(f"{value:.16e}" for value in row) for row in rows),
+    ]
+    write_text(case / "1antenna_source_history.dat", "\n".join(lines) + "\n")
+
+
 def assert_close(actual: float, expected: float, tolerance: float = 1.0e-10) -> None:
     if not math.isclose(actual, expected, rel_tol=tolerance, abs_tol=tolerance):
         raise AssertionError(f"{actual!r} != {expected!r}")
@@ -291,6 +325,7 @@ def main() -> int:
         write_new_performance(case_a)
         write_new_performance(case_missing)
         write_legacy_performance(case_b)
+        write_antenna_source(case_a)
 
         out_dir = root / "analysis"
         completed = subprocess.run(
@@ -327,6 +362,10 @@ def main() -> int:
         assert_close(resistance["mean"], 2.4)
         assert_close(resistance["std"], math.sqrt(0.08))
         assert_close(
+            first["metrics"]["coupling_efficiency_percent"]["mean"],
+            0.5 * (100.0 * 110.0 / 120.0 + 100.0 * 130.0 / 140.0),
+        )
+        assert_close(
             first["metrics"]["downstream_ion_energy_eV"]["mean"],
             (42.0 * 30.0 + 43.0 * 100.0) / 130.0,
         )
@@ -335,6 +374,25 @@ def main() -> int:
         assert_close(transmission["mean"], 100.0 * 130.0 / 300.0)
         if first["history"]["performance"]["schema"] != "explicit_header":
             raise AssertionError("new performance ledger was not parsed by header")
+        source_history = first["history"]["antenna_source"]
+        if source_history["valid_refreshes"] != 4:
+            raise AssertionError("antenna source rows were not grouped by FDFD refresh")
+        if source_history["tail_refreshes"] != 2:
+            raise AssertionError("source stable tail did not select two as-of refreshes")
+        if source_history["latest_tail_maxwellcount"] != 12:
+            raise AssertionError("future FDFD refresh leaked into the online stable tail")
+        unit_source = first["metrics"]["unit_source_norm_total"]
+        assert unit_source["n"] == 2
+        assert_close(unit_source["mean"], 12.5)
+        assert_close(first["metrics"]["applied_source_norm"]["mean"], 1250.0)
+        assert_close(
+            first["metrics"]["plasma_power_per_unit_source_norm"]["mean"],
+            0.5 * (110.0 / 10.0 + 130.0 / 15.0),
+        )
+        assert_close(
+            first["metrics"]["medium_power_per_unit_source_norm"]["mean"],
+            0.5 * (110.0 / 10.0 + 130.0 / 15.0),
+        )
 
         legacy_metric = legacy["metrics"]["downstream_plume_thrust_N"]
         if legacy_metric["interpretation"] != "partial_proxy":
@@ -379,6 +437,18 @@ def main() -> int:
             raise AssertionError("CSV does not contain one row per case")
         if "thrust_total_N_mean" in csv_rows[0]:
             raise AssertionError("CSV incorrectly exposes a complete total-thrust metric")
+        csv_by_case = {row["case"]: row for row in csv_rows}
+        assert_close(
+            float(csv_by_case[case_a.name]["unit_source_norm_total_mean"]), 12.5
+        )
+        legacy_source = legacy["metrics"]["unit_source_norm_total"]
+        if (
+            legacy_source["status"] != "skipped"
+            or "1antenna_source_history.dat" not in legacy_source["reason"]
+        ):
+            raise AssertionError("legacy case source-history fallback was not explicit")
+        if csv_by_case[case_b.name]["unit_source_norm_total_status"] != "skipped":
+            raise AssertionError("legacy case source metric was not skipped in CSV")
 
         for filename, _title, _ylabel in (
             ("fig11_plasma_loading_resistance.svg", "", ""),

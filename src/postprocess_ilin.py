@@ -31,6 +31,7 @@ MAX_HISTORY_BYTES = 64 * 1024 * 1024
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 ONLINE_HISTORY = "1online_diagnostics.dat"
 PERFORMANCE_HISTORY = "1performance_history.dat"
+ANTENNA_SOURCE_HISTORY = "1antenna_source_history.dat"
 PHYSICAL_CONFIGURATION = "1physical_configuration.dat"
 PROVENANCE = "1build_provenance.dat"
 ARCHIVED_NML = "1input.nml"
@@ -124,6 +125,10 @@ CSV_METRICS = (
     "particle_boundary_momentum_difference_N",
     "isp_global_s",
     "isp_plume_s",
+    "unit_source_norm_total",
+    "applied_source_norm",
+    "plasma_power_per_unit_source_norm",
+    "medium_power_per_unit_source_norm",
 )
 
 
@@ -622,15 +627,145 @@ def direct_metric(
     )
 
 
+def aggregate_antenna_source_refreshes(
+    table: NamedTable,
+) -> tuple[list[dict[str, float]], list[dict[str, object]]]:
+    """Sum long-format antenna-source rows over solved m for each FDFD refresh."""
+
+    aggregation_issues: list[dict[str, object]] = []
+    required = (
+        "t_s",
+        "maxwellcount",
+        "m",
+        "unit_source_L2_A2_per_m_at_1A",
+        "applied_source_L2_A2_per_m",
+    )
+    missing = [name for name in required if name not in table.header]
+    if missing:
+        if table.path.is_file():
+            aggregation_issues.append(
+                issue(
+                    "warning",
+                    "antenna_source_columns_missing",
+                    "antenna source history lacks required columns",
+                    missing_columns=missing,
+                )
+            )
+        return [], aggregation_issues
+
+    component_fields = ("unit_Jr_L2", "unit_Jtheta_L2", "unit_Jz_L2")
+    grouped: dict[tuple[int, float], dict[str, object]] = {}
+    for row in table.rows:
+        key = (int(row["maxwellcount"]), row["t_s"])
+        refresh = grouped.setdefault(
+            key,
+            {
+                "t_s": row["t_s"],
+                "periods": row.get("periods", math.nan),
+                "maxwellcount": float(int(row["maxwellcount"])),
+                "unit_source_norm_total": 0.0,
+                "applied_source_norm": 0.0,
+                "unit_Jr_norm": 0.0,
+                "unit_Jtheta_norm": 0.0,
+                "unit_Jz_norm": 0.0,
+                "modes": set(),
+            },
+        )
+        mode = int(row["m"])
+        modes = refresh["modes"]
+        assert isinstance(modes, set)
+        if mode in modes:
+            aggregation_issues.append(
+                issue(
+                    "warning",
+                    "duplicate_antenna_source_mode",
+                    "duplicate m row within one FDFD antenna-source refresh",
+                    maxwellcount=key[0],
+                    t_s=key[1],
+                    m=mode,
+                )
+            )
+            continue
+        modes.add(mode)
+        refresh["unit_source_norm_total"] = float(
+            refresh["unit_source_norm_total"]
+        ) + row["unit_source_L2_A2_per_m_at_1A"]
+        refresh["applied_source_norm"] = float(
+            refresh["applied_source_norm"]
+        ) + row["applied_source_L2_A2_per_m"]
+        for source, destination in zip(
+            component_fields,
+            ("unit_Jr_norm", "unit_Jtheta_norm", "unit_Jz_norm"),
+        ):
+            if source in row:
+                refresh[destination] = float(refresh[destination]) + row[source]
+
+    refreshes: list[dict[str, float]] = []
+    for refresh in grouped.values():
+        modes = refresh.pop("modes")
+        assert isinstance(modes, set)
+        refresh["solved_mode_count"] = float(len(modes))
+        refreshes.append(
+            {
+                name: float(value)
+                for name, value in refresh.items()
+                if isinstance(value, (int, float))
+            }
+        )
+    refreshes.sort(key=lambda row: (row["t_s"], row["maxwellcount"]))
+    return refreshes, aggregation_issues
+
+
+def select_antenna_source_tail(
+    refreshes: Sequence[dict[str, float]],
+    online_tail_rows: Sequence[dict[str, float]],
+    online_header: Sequence[str],
+) -> tuple[list[dict[str, float]], list[tuple[dict[str, float], dict[str, float]]]]:
+    """As-of match each online-tail row to the last completed FDFD refresh."""
+
+    time_field = first_column(online_header, ("t_s", "time_s", "time"))
+    if not refreshes or not online_tail_rows or time_field is None:
+        return [], []
+    selected: list[dict[str, float]] = []
+    paired: list[tuple[dict[str, float], dict[str, float]]] = []
+    refresh_index = -1
+    ordered = sorted(refreshes, key=lambda row: (row["t_s"], row["maxwellcount"]))
+    for online_row in online_tail_rows:
+        online_time = online_row[time_field]
+        while (
+            refresh_index + 1 < len(ordered)
+            and ordered[refresh_index + 1]["t_s"]
+            <= online_time + 1.0e-12 * max(abs(online_time), 1.0)
+        ):
+            refresh_index += 1
+        if refresh_index < 0:
+            continue
+        refresh = ordered[refresh_index]
+        paired.append((online_row, refresh))
+        if (
+            not selected
+            or refresh["maxwellcount"] != selected[-1]["maxwellcount"]
+            or refresh["t_s"] != selected[-1]["t_s"]
+        ):
+            selected.append(refresh)
+    return selected, paired
+
+
 def compute_metrics(
     table: NamedTable,
     tail_rows: Sequence[dict[str, float]],
     parameters: Mapping[str, object],
     performance: NamedTable,
     performance_tail_rows: Sequence[dict[str, float]],
+    source_refresh_tail: Sequence[dict[str, float]],
+    source_pairs: Sequence[tuple[dict[str, float], dict[str, float]]],
 ) -> dict[str, dict[str, object]]:
     metrics: dict[str, dict[str, object]] = {}
     header = table.header
+    ion_field = first_column(header, ("P_FDFD_ion_W", "P_ion_W", "ion_power_W"))
+    electron_field = first_column(
+        header, ("P_FDFD_electron_W", "P_electron_W", "electron_power_W")
+    )
 
     plasma_r_field = first_column(
         header,
@@ -685,6 +820,146 @@ def compute_metrics(
         "W",
         "total time-averaged power deposited in the FDFD medium",
     )
+    source_history_fields = [
+        f"{ANTENNA_SOURCE_HISTORY}:unit_source_L2_A2_per_m_at_1A",
+        f"{ANTENNA_SOURCE_HISTORY}:m",
+        f"{ANTENNA_SOURCE_HISTORY}:maxwellcount",
+    ]
+    if source_refresh_tail:
+        metrics["unit_source_norm_total"] = metric_stats(
+            [row["unit_source_norm_total"] for row in source_refresh_tail],
+            "A^2/m at 1 A peak",
+            "S_unit = sum_m 2*pi*integral(|J_m(I_peak=1 A)|^2*r dr dz)",
+            source_history_fields,
+            0,
+        )
+        metrics["applied_source_norm"] = metric_stats(
+            [row["applied_source_norm"] for row in source_refresh_tail],
+            "A^2/m",
+            "S_applied = sum_m S_unit,m * I_FDFD_peak^2",
+            source_history_fields
+            + [f"{ANTENNA_SOURCE_HISTORY}:fdfd_peak_current_A"],
+            0,
+        )
+    else:
+        missing_source_reason = (
+            f"missing or unusable {ANTENNA_SOURCE_HISTORY}; source-normalized "
+            "metrics are optional for legacy cases"
+        )
+        metrics["unit_source_norm_total"] = skipped_metric(
+            "A^2/m at 1 A peak",
+            "S_unit = sum_m 2*pi*integral(|J_m(I_peak=1 A)|^2*r dr dz)",
+            missing_source_reason,
+            source_history_fields,
+        )
+        metrics["applied_source_norm"] = skipped_metric(
+            "A^2/m",
+            "S_applied = sum_m S_unit,m * I_FDFD_peak^2",
+            missing_source_reason,
+            source_history_fields,
+        )
+    metrics["unit_source_norm_total"]["aggregation"] = (
+        "sum solved-m rows within each FDFD refresh, then summarize unique "
+        "as-of refreshes represented in the online stable tail"
+    )
+    metrics["unit_source_norm_total"]["interpretation"] = (
+        "antenna source geometry/spectrum diagnostic; does not replace "
+        "R_plasma = 2 P_plasma / I_peak^2"
+    )
+    metrics["applied_source_norm"]["aggregation"] = metrics[
+        "unit_source_norm_total"
+    ]["aggregation"]
+    metrics["applied_source_norm"]["interpretation"] = (
+        "unit source norm multiplied by the actual FDFD peak-current squared"
+    )
+
+    plasma_source_power_field = first_column(
+        header, ("P_FDFD_plasma_spatial_W", "P_FDFD_plasma_W")
+    )
+    plasma_source_power_fields: list[str] = []
+
+    def plasma_source_power(row: dict[str, float]) -> float | None:
+        if plasma_source_power_field is not None:
+            return row[plasma_source_power_field]
+        if ion_field is not None and electron_field is not None:
+            return row[ion_field] + row[electron_field]
+        return None
+
+    if plasma_source_power_field is not None:
+        plasma_source_power_fields = [plasma_source_power_field]
+    elif ion_field is not None and electron_field is not None:
+        plasma_source_power_fields = [ion_field, electron_field]
+    medium_source_power_field = first_column(
+        header, ("P_FDFD_medium_W", "P_FDFD_total_W", "total_deposited_power_W")
+    )
+
+    def source_normalized_power(
+        power_getter: Callable[[dict[str, float]], float | None],
+        unit: str,
+        formula: str,
+        fields: Sequence[str],
+    ) -> dict[str, object]:
+        if not fields:
+            return skipped_metric(
+                unit,
+                formula,
+                "missing compatible online FDFD power field",
+                source_history_fields,
+            )
+        values: list[float] = []
+        invalid = len(tail_rows) - len(source_pairs)
+        for online_row, source_refresh in source_pairs:
+            denominator = source_refresh["unit_source_norm_total"]
+            numerator = power_getter(online_row)
+            if (
+                numerator is None
+                or not math.isfinite(numerator)
+                or not math.isfinite(denominator)
+                or denominator <= 0.0
+            ):
+                invalid += 1
+            else:
+                values.append(numerator / denominator)
+        if not source_pairs:
+            return skipped_metric(
+                unit,
+                formula,
+                f"requires {ANTENNA_SOURCE_HISTORY} and an as-of FDFD refresh "
+                "at or before an online-tail row",
+                list(fields) + source_history_fields,
+            )
+        return metric_stats(
+            values, unit, formula, list(fields) + source_history_fields, invalid
+        )
+
+    metrics["plasma_power_per_unit_source_norm"] = source_normalized_power(
+        plasma_source_power,
+        "W m/A^2",
+        "P_plasma / S_unit, using the last completed FDFD source refresh at each online-tail row",
+        plasma_source_power_fields,
+    )
+    metrics["medium_power_per_unit_source_norm"] = source_normalized_power(
+        (
+            (lambda row: row[medium_source_power_field])
+            if medium_source_power_field is not None
+            else (lambda _row: None)
+        ),
+        "W m/A^2",
+        "P_all_FDFD_media / S_unit, using the last completed FDFD source refresh at each online-tail row",
+        [medium_source_power_field] if medium_source_power_field is not None else [],
+    )
+    for source_power_metric in (
+        "plasma_power_per_unit_source_norm",
+        "medium_power_per_unit_source_norm",
+    ):
+        metrics[source_power_metric]["aggregation"] = (
+            "row-wise power divided by the last completed as-of FDFD unit "
+            "source norm for each online stable-tail row"
+        )
+        metrics[source_power_metric]["current_dependence"] = (
+            "retains the power dependence on antenna peak current; it is an "
+            "additional source-geometry diagnostic, not a replacement loading"
+        )
     metrics["pic_absorbed_power_W"] = direct_metric(
         table,
         tail_rows,
@@ -730,10 +1005,6 @@ def compute_metrics(
         ("n_active", "active_particles"),
         "particles",
         "active macro-particle inventory",
-    )
-    ion_field = first_column(header, ("P_FDFD_ion_W", "P_ion_W", "ion_power_W"))
-    electron_field = first_column(
-        header, ("P_FDFD_electron_W", "P_electron_W", "electron_power_W")
     )
     if ion_field is not None and electron_field is not None:
         metrics["plasma_power_W"] = evaluate_rows(
@@ -1242,6 +1513,17 @@ def analyze_case(case_dir: Path, tail: int) -> dict[str, object]:
     )
     case_issues.extend(performance.issues)
     performance_tail_rows = performance.rows[-tail:]
+    antenna_source = read_header_table(
+        case_dir / ANTENNA_SOURCE_HISTORY, inputs_read
+    )
+    case_issues.extend(antenna_source.issues)
+    source_refreshes, source_aggregation_issues = (
+        aggregate_antenna_source_refreshes(antenna_source)
+    )
+    case_issues.extend(source_aggregation_issues)
+    source_refresh_tail, source_pairs = select_antenna_source_tail(
+        source_refreshes, tail_rows, table.header
+    )
     start_time, end_time = time_bounds(tail_rows, table.header)
     performance_start, performance_end = time_bounds(
         performance_tail_rows, performance.header
@@ -1268,6 +1550,8 @@ def analyze_case(case_dir: Path, tail: int) -> dict[str, object]:
         parameters,
         performance,
         performance_tail_rows,
+        source_refresh_tail,
+        source_pairs,
     )
     checks = {
         "plasma_loading_identity_with_configured_current": loading_identity_check(
@@ -1346,6 +1630,31 @@ def analyze_case(case_dir: Path, tail: int) -> dict[str, object]:
                     "treated as complete device thrust."
                 ),
                 "issues": performance.issues,
+            },
+            "antenna_source": {
+                "name": ANTENNA_SOURCE_HISTORY,
+                "schema": antenna_source.schema,
+                "header_columns": antenna_source.header,
+                "valid_mode_rows": len(antenna_source.rows),
+                "valid_refreshes": len(source_refreshes),
+                "tail_refreshes": len(source_refresh_tail),
+                "tail_paired_online_rows": len(source_pairs),
+                "tail_start_s": (
+                    source_refresh_tail[0]["t_s"] if source_refresh_tail else None
+                ),
+                "tail_end_s": (
+                    source_refresh_tail[-1]["t_s"] if source_refresh_tail else None
+                ),
+                "latest_tail_maxwellcount": (
+                    int(source_refresh_tail[-1]["maxwellcount"])
+                    if source_refresh_tail
+                    else None
+                ),
+                "aggregation": (
+                    "sum solved-m rows per (maxwellcount,t_s), then as-of match "
+                    "the last completed refresh at each online-tail row"
+                ),
+                "issues": antenna_source.issues + source_aggregation_issues,
             },
         },
         "window": window,
@@ -1710,7 +2019,11 @@ def postprocess(
         "tail_requested": tail,
         "read_policy": {
             "history_requires_explicit_header": True,
-            "history_files_read": [ONLINE_HISTORY, PERFORMANCE_HISTORY],
+            "history_files_read": [
+                ONLINE_HISTORY,
+                PERFORMANCE_HISTORY,
+                ANTENNA_SOURCE_HISTORY,
+            ],
             "legacy_history_exception": {
                 "file": PERFORMANCE_HISTORY,
                 "exact_column_count": 6,

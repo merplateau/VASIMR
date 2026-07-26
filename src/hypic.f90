@@ -84,6 +84,9 @@ module the_whole_varibles
     real*8, external :: DBesselJZero
     real*8, allocatable :: ni(:,:),b0_DC(:,:,:),te_in_FDFD(:,:)
     real*8, allocatable ::fvm(:,:),ptotm(:,:,:),power_depo_rthz(:,:,:),th(:),ptotal_m(:),max_eth(:)
+    ! Unit-peak-current antenna source L2 norm for each solved Fourier mode.
+    ! Index 1 is the vector total; indices 2:4 are r, theta, and z.
+    real*8, allocatable :: antenna_source_norm_m(:,:)
     real*8, allocatable :: power_depo_species_m(:,:,:,:)
     complex*16:: im,imp,iom,m_max
     complex*16, allocatable ::eq_b(:),eq_xlast(:,:),ja_m_nor(:,:,:), ja_record(:,:,:,:),ja_AC(:,:,:,:)
@@ -128,10 +131,11 @@ module the_whole_varibles
     integer,parameter :: ns=3,nth=200,n3=3
     integer iswitch_RF2
     integer::nr,nz,n_vac,nra,nza,i_vac,nz6
-    integer*4 :: nzx2,nrd,nzs,nzd,nrp,itp,ir,iz,ierror
+    integer*4 :: nzx2,nrd,nzs,nzd,nrp,nrp_source,nrp_max,itp,ir,iz,ierror
     integer:: Nrz_shield_region1(1:4),Nrz_shield_region2(1:4)
     integer, allocatable :: nr_met(:),nz_met(:),nr_vac(:),nz_vac(:)
-    integer, allocatable::i_plasma_region(:,:)
+    integer, allocatable::i_plasma_region(:,:),nr_wall(:)
+    logical, allocatable :: plasma_active_mask(:,:)
     integer*4 :: iswitch_baffle=0, iswitch_zBaffle=0, iswitch_cancel_Erf_before_peak=0
     integer*4 :: iswitch_particle_baffle=0
     integer*4 :: iswitch_wall_expansion=0
@@ -139,7 +143,7 @@ module the_whole_varibles
     integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
     real*8 :: irf_mean,n_mean=1
-    real*8 :: rp,zp,d2r,d2z
+    real*8 :: rp,rp_source,rp_max,zp,d2r,d2z
     real*8 :: dr,dz,rs,rd,rl,zs,zd,zl,ra,za,r1,drz,dr22,dz22,dr_2,dz_2
     real*8 :: wall_expansion_z=0.0d0, wall_expansion_slope=0.0d0
     real*8 :: wall_expansion_max_radius=0.0d0
@@ -395,10 +399,12 @@ contains
         implicit none
         real*8, intent(in) :: z_query
 
-        wall_radius=rp
+        wall_radius=rp_source
         if(iswitch_wall_expansion==1 .and. z_query>wall_expansion_z)then
             wall_radius=min(wall_expansion_max_radius, &
-                rp+wall_expansion_slope*(z_query-wall_expansion_z))
+                rp_source+wall_expansion_slope*(z_query-wall_expansion_z))
+        elseif(iswitch_wall_expansion==2 .and. z_query>=wall_expansion_z)then
+            wall_radius=rp_max
         endif
     end function wall_radius
 

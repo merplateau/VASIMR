@@ -165,7 +165,10 @@ def check_fortran_contract() -> None:
 
     # The new static configuration must not silently grow the append-only
     # online schema; v6.0.6 established exactly 85 columns.
-    header_start = record.index("'# t_s")
+    # Anchor the online diagnostic unit explicitly.  Other independent,
+    # append-only diagnostics are also allowed to start with ``# t_s``.
+    write_start = record.index("write(48,'(a)') '# t_s")
+    header_start = record.index("'# t_s", write_start)
     header_end = record.index("    close(48)", header_start)
     import re
 

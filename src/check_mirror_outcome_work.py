@@ -105,7 +105,8 @@ def check_manufactured_outcomes() -> None:
 
 
 def online_header_columns(source: str) -> list[str]:
-    start = source.index("'# t_s")
+    write_start = source.index("write(48,'(a)') '# t_s")
+    start = source.index("'# t_s", write_start)
     end = source.index("    close(48)", start)
     pieces = re.findall(r"'([^']*)'", source[start:end])
     tokens = "".join(pieces).split()

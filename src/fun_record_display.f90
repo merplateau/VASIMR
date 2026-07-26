@@ -343,6 +343,42 @@ subroutine record_loading_history(event_type)
 end subroutine record_loading_history
 
 
+subroutine record_antenna_source_history
+    use the_whole_varibles
+    implicit none
+    integer :: source_unit, source_ios, m_source
+    integer(kind=8) :: source_size
+    logical :: source_exists
+    character(len=512) :: source_path
+    real*8 :: applied_norm
+
+    if(iswitch_log/=1)return
+    source_path=trim(outputDir)//'1antenna_source_history.dat'
+    source_size=0_8
+    inquire(file=trim(source_path),exist=source_exists,size=source_size)
+    open(newunit=source_unit,file=trim(source_path),status='unknown', &
+        position='append',action='write',iostat=source_ios)
+    if(source_ios/=0)return
+    if(.not.source_exists .or. source_size==0_8)then
+        write(source_unit,'(a)') '# One row per solved azimuthal Fourier mode and FDFD refresh.'
+        write(source_unit,'(a)') '# unit_source_L2 = 2*pi*integral(|J_m|^2*r dr dz), using the r-z trapezoidal rule.'
+        write(source_unit,'(a)') '# J_m is the complex antenna-current-density coefficient at 1 A peak current.'
+        write(source_unit,'(a)') '# unit and component norms: A^2/m at 1 A peak; applied norm: A^2/m.'
+        write(source_unit,'(a)') '# Parseval: summing retained modal norms gives the theta-integrated source L2 norm.'
+        write(source_unit,'(a)') '# t_s periods maxwellcount m unit_source_L2_A2_per_m_at_1A ' // &
+            'unit_Jr_L2 unit_Jtheta_L2 unit_Jz_L2 fdfd_peak_current_A applied_source_L2_A2_per_m'
+    endif
+    do m_source=m_start,m_end,m_delta
+        applied_norm=antenna_source_norm_m(1,m_source)*fdfd_current_peak**2
+        write(source_unit,'(2(es24.16e3,1x),2(i12,1x),6(es24.16e3,1x))') &
+            t,t/trf,maxwellcount,m_source,antenna_source_norm_m(1,m_source), &
+            antenna_source_norm_m(2,m_source),antenna_source_norm_m(3,m_source), &
+            antenna_source_norm_m(4,m_source),fdfd_current_peak,applied_norm
+    enddo
+    close(source_unit)
+end subroutine record_antenna_source_history
+
+
 subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     USE the_whole_varibles
     USE, intrinsic :: ieee_arithmetic, only: ieee_is_finite

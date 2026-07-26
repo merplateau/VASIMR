@@ -1,7 +1,9 @@
-subroutine antenna
+subroutine antenna(build_modal_source)
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
+    logical, intent(in) :: build_modal_source
+    logical :: do_build_modal_source
     real*8:: width_r,width_th,width_z,spacing_th,la,ra_p,z1_m,z2_p,elth,elz
     real*8:: z1,z2,z3,z4,ra1
     real*8:: sq_rz,sq_rth,j_loop,j_helical
@@ -21,6 +23,7 @@ subroutine antenna
         & spacing_th, &
         & la
 
+    do_build_modal_source=build_modal_source
     spacing_th=-1.0D0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
@@ -139,6 +142,13 @@ subroutine antenna
     j_loop_nor=1./sq_rz
     j_helical_nor=1./sq_rth
 
+    ! fun_ini calls this routine before the FDFD mode loop solely to establish
+    ! geometry such as nza and antenna regions.  Return before the first access
+    ! to global m so initialization is independent of undefined modal state.
+    if(.not.do_build_modal_source)then
+        ja_m_nor=0.0d0
+        return
+    endif
 
     im=m*i
     imp=im*pi
@@ -255,6 +265,36 @@ subroutine antenna
     continue
     !pause
 end subroutine antenna
+
+
+subroutine calculate_antenna_source_norm
+    use the_whole_varibles
+    implicit none
+    integer :: i_component
+    real*8 :: cell_norm
+
+    antenna_source_norm_m(:,m)=0.0d0
+    do i_component=1,3
+        do ir=1,nr-1
+            do iz=1,nz-1
+                ! ja_m_nor is the complex Fourier coefficient of current
+                ! density for a 1 A peak current.  This is the cylindrical
+                ! trapezoidal discretization of
+                !   2*pi*integral(|J_m|^2*r dr dz).
+                ! Its value has units A^2/m when the unit-current source is
+                ! interpreted as a physical A/m^2 current density.
+                cell_norm=0.5d0*pi*dr*dz*( &
+                    abs(ja_m_nor(ir,iz,i_component))**2*r(ir) &
+                    +abs(ja_m_nor(ir+1,iz,i_component))**2*r(ir+1) &
+                    +abs(ja_m_nor(ir,iz+1,i_component))**2*r(ir) &
+                    +abs(ja_m_nor(ir+1,iz+1,i_component))**2*r(ir+1))
+                antenna_source_norm_m(i_component+1,m)= &
+                    antenna_source_norm_m(i_component+1,m)+cell_norm
+            enddo
+        enddo
+    enddo
+    antenna_source_norm_m(1,m)=sum(antenna_source_norm_m(2:4,m))
+end subroutine calculate_antenna_source_norm
 
 subroutine find_irf_now
     use the_whole_varibles

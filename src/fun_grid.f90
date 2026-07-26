@@ -2,9 +2,10 @@ subroutine grid_ini
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    integer::ir1,ir2,ir3,iz1,iz2,i1,i2,i4
+    integer::ir1,ir2,ir3,iz1,iz2,i1,i2,i4,iz_expansion
 
-    real*8 :: r_var_1, r_met_1, z_vac_1,r_grid_boundary,alignment_tolerance
+    real*8 :: r_var_1, r_met_1, z_vac_1,r_grid_boundary,z_grid_boundary
+    real*8 :: alignment_tolerance,z_alignment_tolerance
     integer :: nmlid
 
     namelist /gridConfig/ &
@@ -36,28 +37,53 @@ subroutine grid_ini
         write(*,*) 'FATAL ERROR: grid dimensions must be finite, ordered, positive, and have at least 3 nodes.'
         error stop 39
     endif
+    if(iswitch_wall_expansion<0 .or. iswitch_wall_expansion>2)then
+        write(*,*) 'FATAL ERROR: iswitch_wall_expansion must be 0, 1 or 2.'
+        error stop 40
+    endif
+    if(iswitch_wall_expansion==2)then
+        if(.not.ieee_is_finite(wall_expansion_z) .or. &
+            .not.ieee_is_finite(wall_expansion_slope) .or. &
+            .not.ieee_is_finite(wall_expansion_max_radius))then
+            write(*,*) 'FATAL ERROR: coupled step expansion controls must be finite.'
+            error stop 48
+        endif
+        if(wall_expansion_z<=-z_vac_1 .or. wall_expansion_z>=z_vac_1)then
+            write(*,*) 'FATAL ERROR: coupled step expansion z must lie strictly inside the axial domain.'
+            error stop 41
+        endif
+        if(wall_expansion_max_radius<=r_var_1 .or. &
+            wall_expansion_max_radius>=r_met_1)then
+            write(*,*) 'FATAL ERROR: coupled step radius must lie between source and metal radii.'
+            error stop 43
+        endif
+    endif
 
 
-    !Device configuration
-    !in meter
-    n_vac=1; !Number of vacuum cylinders
+    ! Device configuration, in metres.  Coupled step mode reuses the dormant
+    ! two-cylinder region machinery.  The expansion plane is the common end
+    ! node of the narrow segment and start node of the wide segment.
+    n_vac=1
+    if(iswitch_wall_expansion==2)n_vac=2
     allocate (r_vac(n_vac),r_met(n_vac),z_vac(n_vac))
     allocate (nr_vac(n_vac),nz_vac(n_vac),nr_met(n_vac),nz_met(n_vac))
 
-    i_vac=1
-    !r_vac(i_vac)=0.07 !@namelist
-    r_vac(i_vac)=r_var_1
-    !r_met(i_vac)=0.2 !@namelist
-    r_met(i_vac)=r_met_1
-    !z_vac(i_vac)=0.5 !@namelist
-    z_vac(i_vac)=z_vac_1
+    r_vac(1)=r_var_1
+    r_met(1)=r_met_1
+    z_vac(1)=z_vac_1
+    if(iswitch_wall_expansion==2)then
+        r_vac(2)=wall_expansion_max_radius
+        r_met(2)=r_met_1
+        z_vac(1)=wall_expansion_z
+        z_vac(2)=z_vac_1
+    endif
 
 
     !plasma region
     ! r_start  z_start  r_end z_end
-    rs=0. ; zs=-z_vac(i_vac);
+    rs=0. ; zs=-z_vac_1;
     rd=maxval(r_met); !radial position of Al sheild window
-    zd=maxval(z_vac);
+    zd=z_vac_1
 
     rl=rd-rs;  !radial length
     zl=zd-zs;  ! axial length
@@ -86,13 +112,24 @@ subroutine grid_ini
     !nrz_diploe(3)=nint(real(nz)*real((rz_dipole(3)-zs)/zl))-1;
     !nrz_diploe(4)=nint(real(nz)*real((rz_dipole(4)-zs)/zl))+1;
     !
-    rp=maxval(r_vac)
-    nrp=1+nint((nr-1)*(rp-rs)/rl)  ;
-    !nrp=maxval(nr_vac)
+    rp_source=r_var_1
+    nrp_source=nr_vac(1)
+    rp_max=maxval(r_vac)
+    nrp_max=maxval(nr_vac)
+    ! Preserve rp/nrp as the inlet/source radius.  Density, source CDF and
+    ! macro-particle weighting still use this legacy meaning until the full
+    ! geometry-aware coupled closure is implemented.
+    rp=rp_source
+    nrp=nrp_source
     if(nrp<2 .or. nrp>=nr)then
         write(*,*) 'FATAL ERROR: plasma-wall grid index must lie strictly inside the radial domain.'
         write(*,*) 'rp, nrp, nr = ',rp,nrp,nr
         error stop 46
+    endif
+    if(nrp_max<nrp_source .or. nrp_max>=nr)then
+        write(*,*) 'FATAL ERROR: maximum plasma-wall grid index is invalid.'
+        write(*,*) 'nrp_source, nrp_max, nr = ',nrp_source,nrp_max,nr
+        error stop 49
     endif
     r_grid_boundary=rs+dr*real(nrp-1,8)
     alignment_tolerance=1.0d-10*max(abs(rp),abs(dr),tiny(1.0d0))
@@ -120,11 +157,7 @@ subroutine grid_ini
         z(iz)=zs+dz*(real(iz)-1.)
     end do
 
-    if(iswitch_wall_expansion/=0 .and. iswitch_wall_expansion/=1)then
-        write(*,*) 'FATAL ERROR: iswitch_wall_expansion must be 0 or 1.'
-        error stop 40
-    endif
-    if(iswitch_wall_expansion==1)then
+    if(iswitch_wall_expansion==1 .or. iswitch_wall_expansion==2)then
         if(.not.ieee_is_finite(wall_expansion_z) .or. &
             .not.ieee_is_finite(wall_expansion_slope) .or. &
             .not.ieee_is_finite(wall_expansion_max_radius))then
@@ -135,22 +168,49 @@ subroutine grid_ini
             write(*,*) 'FATAL ERROR: wall_expansion_z must lie inside [zs,zd).'
             error stop 41
         endif
-        if(wall_expansion_slope<=0.0d0)then
+        if(iswitch_wall_expansion==1 .and. wall_expansion_slope<=0.0d0)then
             write(*,*) 'FATAL ERROR: wall_expansion_slope must be positive.'
             error stop 42
         endif
-        if(wall_expansion_max_radius<=rp)then
-            write(*,*) 'FATAL ERROR: wall_expansion_max_radius must be greater than rp.'
+        if(wall_expansion_max_radius<=rp_source)then
+            write(*,*) 'FATAL ERROR: wall_expansion_max_radius must exceed the source radius.'
             error stop 43
         endif
         if(wall_expansion_max_radius>r(nr)-dr)then
             write(*,*) 'FATAL ERROR: wall_expansion_max_radius exceeds r(nr)-dr.'
             error stop 44
         endif
-        if(iswitch_electrostatic_field/=0 .or. iswitch_rf_solver/=0 .or. iswitch_mcc/=0)then
+        if(iswitch_wall_expansion==2)then
+            iz_expansion=1+nint((wall_expansion_z-zs)/dz)
+            z_grid_boundary=zs+dz*real(iz_expansion-1,8)
+            z_alignment_tolerance=1.0d-10*max(abs(wall_expansion_z),abs(dz),tiny(1.0d0))
+            if(abs(z_grid_boundary-wall_expansion_z)>z_alignment_tolerance)then
+                write(*,*) 'FATAL ERROR: coupled step expansion z must coincide with an axial grid node.'
+                write(*,*) 'requested z, nearest grid z, difference = ', &
+                    wall_expansion_z,z_grid_boundary,z_grid_boundary-wall_expansion_z
+                error stop 50
+            endif
+            r_grid_boundary=rs+dr*real(nrp_max-1,8)
+            alignment_tolerance=1.0d-10*max(abs(rp_max),abs(dr),tiny(1.0d0))
+            if(abs(r_grid_boundary-rp_max)>alignment_tolerance)then
+                write(*,*) 'FATAL ERROR: coupled step maximum radius must coincide with a radial grid node.'
+                write(*,*) 'requested radius, nearest grid radius, difference = ', &
+                    rp_max,r_grid_boundary,r_grid_boundary-rp_max
+                error stop 51
+            endif
+        endif
+        if(iswitch_wall_expansion==1 .and. &
+            (iswitch_electrostatic_field/=0 .or. iswitch_rf_solver/=0 .or. iswitch_mcc/=0))then
             write(*,*) 'FATAL ERROR: particle-only wall expansion requires Es, RF, and MCC off.'
             write(*,*) 'Set iswitch_electrostatic_field=0, iswitch_rf_solver=0, iswitch_mcc=0.'
             error stop 45
+        endif
+        if(iswitch_wall_expansion==2 .and. &
+            (iswitch_electrostatic_field/=0 .or. iswitch_rf_solver/=0 .or. iswitch_mcc/=0))then
+            write(*,*) 'FATAL ERROR: coupled step geometry is not released for coupled production.'
+            write(*,*) 'Density/Es/FDFD dielectric and power integration do not yet consume its 2-D mask.'
+            write(*,*) 'For geometry-only validation set Es, RF, and MCC off.'
+            error stop 52
         endif
     endif
 
@@ -158,8 +218,18 @@ subroutine grid_ini
     dr22=dr**2; dz22=dz**2;
     dr_2=dr/2.; dz_2=dz/2.
 
-    allocate(i_plasma_region(1:nr,1:nz))
+    allocate(i_plasma_region(1:nr,1:nz),nr_wall(1:nz))
+    allocate(plasma_active_mask(1:nr,1:nz))
     i_plasma_region=0;
+    nr_wall=nrp_source
+    if(iswitch_wall_expansion==2)then
+        iz_expansion=nz_vac(1)
+        nr_wall(iz_expansion:nz)=nrp_max
+    endif
+    plasma_active_mask=.false.
+    do iz=1,nz
+        plasma_active_mask(1:nr_wall(iz),iz)=.true.
+    enddo
 
 
     iz1=1;
@@ -280,6 +350,7 @@ subroutine grid_ini
     allocate(power_depo_species_m(1:nr,1:nz,1:2,m_start:m_end))
     allocate(e_output(m_start:m_end,1:nr,1:nz,1:n3),Xkz_e(m_start:m_end,-(nz-1)/2:(nz-1)/2,1:n3)) 
     allocate(ptotal_m(m_start:m_end),max_eth(m_start:m_end))
+    allocate(antenna_source_norm_m(1:4,m_start:m_end))
     allocate(pdf_ne_r(1:nr),pdf_ne_source_r(1:nrp),pdf_ne_z(1:nz),pdf_ne_source_z(1:nz))
     allocate(density_2D(1:nr,1:nz),Es_2D(1:nr,1:nz,1:2),Ek_ion_2D(1:nr,1:nz),te_2D(1:nr,1:nz),Ek_ion_2D_r(1:nr,1:nz))
     allocate(te_mhd(1:nr,1:nz),u_mhd(0:nr,0:nz,1:2),Q_ie(1:nr,1:nz),u_pic(1:nr,1:nz,1:2))
@@ -287,6 +358,7 @@ subroutine grid_ini
 
     Erf6=0.
     e_output=0.0D0
+    antenna_source_norm_m=0.0d0
     ni=0.;e_int=0.;Q_ie=0;
     e_AC=0.0D0; b_AC=0.0D0; jp_AC=0.0D0;
     ptotm=0.0D0;power_depo_rthz=0.

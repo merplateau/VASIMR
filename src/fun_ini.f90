@@ -399,7 +399,9 @@ subroutine initialize
     call grid_ini
     if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
     call configure_injection_plane_grid
-    call antenna
+    ! This call establishes antenna geometry and grid indices only.  No Fourier
+    ! mode exists yet, so modal source construction must not inspect global m.
+    call antenna(.false.)
     
     r_inject_cener=0.0;    !m, rc, central axial position of inject particle    
 
@@ -840,6 +842,9 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
     write(iu,'(a,es26.17e3)') 'external_circuit_resistance_ohm=',resistance
     write(iu,'(a)') 'loading_definition=2P_over_requested_peak_current_squared'
+    write(iu,'(a)') 'antenna_source_norm_history=1antenna_source_history.dat'
+    write(iu,'(a)') 'antenna_source_norm_definition=2pi_integral_abs_Jm_squared_r_dr_dz_at_unit_peak_current'
+    write(iu,'(a)') 'antenna_source_norm_unit=A2_per_m_at_1A_peak'
     if(iswitch_antenna_type==11)then
         write(iu,'(a)') 'antenna_current_convention=series_dual_strip_same_peak_current_per_strip'
     else

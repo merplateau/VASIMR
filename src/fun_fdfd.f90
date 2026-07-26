@@ -108,7 +108,8 @@ subroutine maxwell_FDFD
     do m= m_start,m_end,m_delta
         m_real=dble(m)
         im=dcmplx(0.0d0,1.0d0)*m
-        call antenna
+        call antenna(.true.)
+        call calculate_antenna_source_norm
         call set_eq_b
         call set_A
         call do_reallocate
@@ -123,6 +124,7 @@ subroutine maxwell_FDFD
     endif
     !call find_irf_now
     call update_and_calculate
+    call record_antenna_source_history
     maxwellcount=maxwellcount+1
     call record_loading_history(2)
     call record_dielectric_health_history
@@ -619,6 +621,7 @@ subroutine set_0
     ptotal_species_negative=0.0d0
     ptotal_unattributed_material=0.0d0
     fdfd_current_peak=0.0d0
+    antenna_source_norm_m=0.0d0
     fdfd_duplicate_coo_count_max=0_8
     !ptotal_BI=0.0D0
     power_depo_2D=0.0D0*i

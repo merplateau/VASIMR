@@ -145,6 +145,7 @@ module the_whole_varibles
     real*8 :: irf_mean,n_mean=1
     real*8 :: rp,rp_source,rp_max,zp,d2r,d2z
     real*8 :: dr,dz,rs,rd,rl,zs,zd,zl,ra,za,r1,drz,dr22,dz22,dr_2,dz_2
+    real*8 :: pic_geometry_volume=0.0d0
     real*8 :: wall_expansion_z=0.0d0, wall_expansion_slope=0.0d0
     real*8 :: wall_expansion_max_radius=0.0d0
     real*8 :: zBaffle=-0.08d0, dzBaffle=0.01d0, rBaffle=-1.0d0, zBPeak=0.0d0
@@ -414,6 +415,34 @@ contains
 
         particle_inside_wall=sqrt(x_query*x_query+y_query*y_query)<wall_radius(z_query)
     end function particle_inside_wall
+
+    pure real*8 function plasma_node_area(ir_query,iz_query)
+        implicit none
+        integer, intent(in) :: ir_query,iz_query
+
+        plasma_node_area=0.0d0
+        if(ir_query<1 .or. ir_query>nr .or. iz_query<1 .or. iz_query>nz)return
+        if(.not.plasma_active_mask(ir_query,iz_query))return
+        if(ir_query==1)then
+            plasma_node_area=pi*(0.5d0*dr)**2
+        elseif(ir_query==nr_wall(iz_query))then
+            plasma_node_area=pi*(r(ir_query)**2-(r(ir_query)-0.5d0*dr)**2)
+        else
+            plasma_node_area=pi*(r2(ir_query)**2-r2(ir_query-1)**2)
+        endif
+    end function plasma_node_area
+
+    pure real*8 function plasma_node_volume(ir_query,iz_query)
+        implicit none
+        integer, intent(in) :: ir_query,iz_query
+        real*8 :: z_width
+
+        plasma_node_volume=0.0d0
+        if(iz_query<iz_inject_plane .or. iz_query>nz)return
+        z_width=dz
+        if(iz_query==iz_inject_plane .or. iz_query==nz)z_width=0.5d0*dz
+        plasma_node_volume=plasma_node_area(ir_query,iz_query)*z_width
+    end function plasma_node_volume
 end module the_whole_varibles
 
 Program hypic

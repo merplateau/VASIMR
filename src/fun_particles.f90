@@ -119,6 +119,40 @@ subroutine interp_radial_position(n_len,pdf_r,r_grid,r_out)
 end subroutine interp_radial_position
 
 
+subroutine normalize_active_cic(ir1,iz1,w11,w21,w22,w12,valid)
+    USE the_whole_varibles
+    implicit none
+    integer, intent(in) :: ir1,iz1
+    real*8, intent(inout) :: w11,w21,w22,w12
+    logical, intent(out) :: valid
+    real*8 :: weight_sum
+
+    valid=.false.
+    if(ir1<1 .or. ir1>=nr .or. iz1<1 .or. iz1>=nz)return
+    if(iswitch_wall_expansion/=2)then
+        valid=.true.
+        return
+    endif
+    ! Preserve the exact legacy arithmetic when all four nodes are active.
+    if(plasma_active_mask(ir1,iz1) .and. plasma_active_mask(ir1+1,iz1) .and. &
+        plasma_active_mask(ir1+1,iz1+1) .and. plasma_active_mask(ir1,iz1+1))then
+        valid=.true.
+        return
+    endif
+    if(.not.plasma_active_mask(ir1,iz1))w11=0.0d0
+    if(.not.plasma_active_mask(ir1+1,iz1))w21=0.0d0
+    if(.not.plasma_active_mask(ir1+1,iz1+1))w22=0.0d0
+    if(.not.plasma_active_mask(ir1,iz1+1))w12=0.0d0
+    weight_sum=w11+w21+w22+w12
+    if(weight_sum<=tiny(1.0d0))return
+    w11=w11/weight_sum
+    w21=w21/weight_sum
+    w22=w22/weight_sum
+    w12=w12/weight_sum
+    valid=.true.
+end subroutine normalize_active_cic
+
+
 subroutine particles_initialization
     USE the_whole_varibles
     implicit none
@@ -149,7 +183,8 @@ subroutine particles_initialization
         endif
 
         if(rtp<0)rtp=abs(rtp)
-        if(rtp<rp )then ! .or. (rtp<rl .and. ztp>z_vac(1) .and. ztp<z_vac(2))
+        if((iswitch_wall_expansion/=2 .and. rtp<rp) .or. &
+            (iswitch_wall_expansion==2 .and. particle_inside_wall(rtp,0.0d0,ztp)))then
             call random_number(rand_0_1)
             th_tp=2*pi*rand_0_1
             xtp=rtp*cos(th_tp);
@@ -359,7 +394,7 @@ subroutine injection_inlet_sub(ip_set)
     integer*4 :: ip_set
     real*8 :: rand_0_1, rtp, th_tp, birth_time, v_parallel_source
 
-    call interp_radial_position(nrp,pdf_ne_source_r,r_particle_inj,rtp)
+    call interp_radial_position(nrp_source,pdf_ne_source_r,r_particle_inj,rtp)
     if(rtp<0)rtp=abs(rtp)
 
     call random_number(rand_0_1)
@@ -1066,7 +1101,12 @@ subroutine find_density_and_Es_2D
     ! Multiplying a node-local Te by grad(log(n)) is valid only while Te is
     ! spatially uniform.  A future nonuniform-Te closure must discretise
     ! -(1/n_e)*grad(n_e*Te), preferably as a face-centred pressure flux.
-    density_reference=max(maxval(density_2D(1:nr_vac(1),iz_inject_plane:nz)),tiny(1.0d0))
+    if(iswitch_wall_expansion==2)then
+        density_reference=max(maxval(density_2D(:,iz_inject_plane:nz), &
+            mask=plasma_active_mask(:,iz_inject_plane:nz)),tiny(1.0d0))
+    else
+        density_reference=max(maxval(density_2D(1:nr_vac(1),iz_inject_plane:nz)),tiny(1.0d0))
+    endif
     density_regularization=max(density_floor_fraction*density_reference,tiny(1.0d0))
     ! Subtract logarithms instead of taking the ratio first.  This remains
     ! finite when a user explicitly sets density_floor_fraction=0 and the
@@ -1075,6 +1115,19 @@ subroutine find_density_and_Es_2D
     log_n_eff(:,iz_inject_plane:nz)= &
         log(max(density_2D(:,iz_inject_plane:nz),0.0d0)+density_regularization)-log(density_reference)
     Es_2D=0.
+
+    if(iswitch_wall_expansion==2)then
+        call find_masked_boltzmann_Es(log_n_eff)
+        if(iz_inject_plane>1)Es_2D(:,1:iz_inject_plane-1,:)=0.0d0
+        max_abs_Er_near_axis=0.0d0
+        if(nr>=2)max_abs_Er_near_axis=maxval(abs(Es_2D(2,iz_inject_plane:nz,1)), &
+            mask=plasma_active_mask(2,iz_inject_plane:nz))
+        max_abs_Er_plasma=maxval(abs(Es_2D(:,iz_inject_plane:nz,1)), &
+            mask=plasma_active_mask(:,iz_inject_plane:nz))
+        max_abs_Ez_plasma=maxval(abs(Es_2D(:,iz_inject_plane:nz,2)), &
+            mask=plasma_active_mask(:,iz_inject_plane:nz))
+        return
+    endif
 
     ir1=2;ir2=nr_vac(1)-1;iz1=iz_inject_plane;iz2=nz;
     if(ir1<=ir2 .and. iz1<=iz2)call find_Es_center(ir1,ir2,iz1,iz2,1,log_n_eff) !find Er
@@ -1121,6 +1174,47 @@ subroutine find_density_and_Es_2D
         max_abs_Ez_plasma=maxval(abs(Es_2D(1:nr_vac(1),iz_inject_plane:nz,2)))
     endif
 end subroutine find_density_and_Es_2D
+
+subroutine find_masked_boltzmann_Es(log_n_eff)
+    USE the_whole_varibles
+    implicit none
+    real*8, intent(in) :: log_n_eff(1:nr,1:nz)
+    integer :: ir_mask,iz_mask
+
+    Es_2D=0.0d0
+    do iz_mask=iz_inject_plane,nz
+        do ir_mask=1,nr_wall(iz_mask)
+            if(.not.plasma_active_mask(ir_mask,iz_mask))cycle
+            if(ir_mask==1)then
+                Es_2D(ir_mask,iz_mask,1)=0.0d0
+            elseif(ir_mask<nr .and. plasma_active_mask(ir_mask+1,iz_mask) .and. &
+                plasma_active_mask(ir_mask-1,iz_mask))then
+                Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask+1,iz_mask)-log_n_eff(ir_mask-1,iz_mask))/(2.0d0*dr)
+            elseif(plasma_active_mask(ir_mask-1,iz_mask))then
+                Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask,iz_mask)-log_n_eff(ir_mask-1,iz_mask))/dr
+            elseif(ir_mask<nr .and. plasma_active_mask(ir_mask+1,iz_mask))then
+                Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask+1,iz_mask)-log_n_eff(ir_mask,iz_mask))/dr
+            endif
+
+            if(iz_mask==iz_inject_plane)then
+                Es_2D(ir_mask,iz_mask,2)=0.0d0
+            elseif(iz_mask<nz .and. plasma_active_mask(ir_mask,iz_mask+1) .and. &
+                plasma_active_mask(ir_mask,iz_mask-1))then
+                Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask,iz_mask+1)-log_n_eff(ir_mask,iz_mask-1))/(2.0d0*dz)
+            elseif(iz_mask<nz .and. plasma_active_mask(ir_mask,iz_mask+1))then
+                Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask,iz_mask+1)-log_n_eff(ir_mask,iz_mask))/dz
+            elseif(plasma_active_mask(ir_mask,iz_mask-1))then
+                Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
+                    *(log_n_eff(ir_mask,iz_mask)-log_n_eff(ir_mask,iz_mask-1))/dz
+            endif
+        enddo
+    enddo
+end subroutine find_masked_boltzmann_Es
 
 subroutine find_Es_center(ir1,ir2,iz1,iz2,iEs,log_n_eff)
     USE the_whole_varibles
@@ -1174,6 +1268,7 @@ subroutine density_Ek_2D_sub
     real*8::sinth,costh,rtp,ur_tp,cell_volume,cell_area,z_width,density_floor,filter_scale
     real*8::s1,s2,s3,s4,vtp2
     integer::ir2,ir1,iz2,iz1,ip_dep,n_sm,itp_s
+    logical :: valid_cic
     real*8, allocatable :: density_loc(:,:), Ek_ion_loc(:,:), Ek_ion_r_loc(:,:), u_pic_loc(:,:,:)
 
     density_2D=0.0d0
@@ -1202,7 +1297,7 @@ subroutine density_Ek_2D_sub
     !   x(r,z)
     !  |s1| |s2|
 
-    !$omp parallel default(shared) private(ip_dep,ir1,ir2,iz1,iz2,s1,s2,s3,s4,vtp2,rtp,sinth,costh,ur_tp) &
+    !$omp parallel default(shared) private(ip_dep,ir1,ir2,iz1,iz2,s1,s2,s3,s4,vtp2,rtp,sinth,costh,ur_tp,valid_cic) &
     !$omp& private(density_loc,Ek_ion_loc,Ek_ion_r_loc,u_pic_loc)
     allocate(density_loc(1:nr,1:nz), Ek_ion_loc(1:nr,1:nz), Ek_ion_r_loc(1:nr,1:nz), u_pic_loc(1:nr,1:nz,1:2))
     density_loc=0.0d0
@@ -1224,6 +1319,8 @@ subroutine density_Ek_2D_sub
         s2=x_to_grid(ip_dep,1)*(1.-x_to_grid(ip_dep,2))
         s3=(1.-x_to_grid(ip_dep,1))*(1.-x_to_grid(ip_dep,2))
         s4=(1.-x_to_grid(ip_dep,1))*x_to_grid(ip_dep,2)
+        call normalize_active_cic(ir1,iz1,s3,s2,s1,s4,valid_cic)
+        if(.not.valid_cic)cycle
 
         density_loc(ir1,iz1)=density_loc(ir1,iz1)+s3
         density_loc(ir2,iz2)=density_loc(ir2,iz2)+s1
@@ -1272,18 +1369,19 @@ subroutine density_Ek_2D_sub
     ! previous implementation normalised energy first and then box-smoothed it,
     ! which gave sparse/empty cells equal statistical weight and produced
     ! artificial temperature and drift ripples.
-    do ir=1,nr
-        if(ir==1)then
-            cell_area=pi*(0.5d0*dr)**2
-        elseif(ir==nrp)then
-            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
-        else
-            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
-        endif
-        do iz=iz_inject_plane,nz
+    do iz=iz_inject_plane,nz
+        do ir=1,nr
+            cell_area=plasma_node_area(ir,iz)
             z_width=dz
             if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
             cell_volume=cell_area*z_width
+            if(cell_volume<=0.0d0)then
+                density_2D(ir,iz)=0.0d0
+                Ek_ion_2D(ir,iz)=0.0d0
+                Ek_ion_2D_r(ir,iz)=0.0d0
+                u_pic(ir,iz,:)=0.0d0
+                cycle
+            endif
             density_2D(ir,iz)=density_2D(ir,iz)/cell_volume
             Ek_ion_2D(ir,iz)=Ek_ion_2D(ir,iz)/cell_volume
             Ek_ion_2D_r(ir,iz)=Ek_ion_2D_r(ir,iz)/cell_volume
@@ -1293,22 +1391,18 @@ subroutine density_Ek_2D_sub
     enddo
 
     density_raw_particle_integral=0.0d0
-    do ir=1,nr_vac(1)
-        if(ir==1)then
-            cell_area=pi*(0.5d0*dr)**2
-        elseif(ir==nrp)then
-            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
-        else
-            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
-        endif
-        do iz=iz_inject_plane,nz
-            z_width=dz
-            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
-            density_raw_particle_integral=density_raw_particle_integral+density_2D(ir,iz)*cell_area*z_width
+    do iz=iz_inject_plane,nz
+        do ir=1,nr_wall(iz)
+            density_raw_particle_integral=density_raw_particle_integral &
+                +density_2D(ir,iz)*plasma_node_volume(ir,iz)
         enddo
     enddo
 
-    ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz
+    if(iswitch_wall_expansion==2)then
+        ir1=1;ir2=nrp_max;iz1=iz_inject_plane;iz2=nz
+    else
+        ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz
+    endif
     do itp_s=1,2
         if(itp_s==1)n_sm=3
         if(itp_s==2)n_sm=2
@@ -1320,19 +1414,10 @@ subroutine density_Ek_2D_sub
     enddo
 
     density_particle_integral=0.0d0
-    do ir=1,nr_vac(1)
-        if(ir==1)then
-            cell_area=pi*(0.5d0*dr)**2
-        elseif(ir==nrp)then
-            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
-        else
-            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
-        endif
-        do iz=iz_inject_plane,nz
-            z_width=dz
-            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
-            cell_volume=cell_area*z_width
-            density_particle_integral=density_particle_integral+density_2D(ir,iz)*cell_volume
+    do iz=iz_inject_plane,nz
+        do ir=1,nr_wall(iz)
+            density_particle_integral=density_particle_integral &
+                +density_2D(ir,iz)*plasma_node_volume(ir,iz)
         enddo
     enddo
     if(density_expected_particle_count>0_8)then
@@ -1353,33 +1438,45 @@ subroutine density_Ek_2D_sub
         u_pic(:,iz_inject_plane:nz,:)=u_pic(:,iz_inject_plane:nz,:)*filter_scale
     endif
 
-    density_floor=density_floor_fraction*maxval(density_2D(1:nr_vac(1),iz_inject_plane:nz))
+    density_floor=density_floor_fraction*maxval( &
+        density_2D(:,iz_inject_plane:nz), &
+        mask=plasma_active_mask(:,iz_inject_plane:nz))
     density_floor_added_integral=0.0d0
-    do ir=1,nr_vac(1)
-        if(ir==1)then
-            cell_area=pi*(0.5d0*dr)**2
-        elseif(ir==nrp)then
-            cell_area=pi*(r(ir)**2-(r(ir)-0.5d0*dr)**2)
-        else
-            cell_area=pi*(r2(ir)**2-r2(ir-1)**2)
-        endif
-        do iz=iz_inject_plane,nz
-            z_width=dz
-            if(iz==iz_inject_plane .or. iz==nz)z_width=0.5d0*dz
+    do iz=iz_inject_plane,nz
+        do ir=1,nr_wall(iz)
             density_floor_added_integral=density_floor_added_integral &
-                +max(density_floor-density_2D(ir,iz),0.0d0)*cell_area*z_width
+                +max(density_floor-density_2D(ir,iz),0.0d0)*plasma_node_volume(ir,iz)
         enddo
     enddo
-    density_2D(:,iz_inject_plane:nz)= &
-        max(density_2D(:,iz_inject_plane:nz),max(density_floor,1.0d-30))
-    Ek_ion_2D(:,iz_inject_plane:nz)=Ek_ion_2D(:,iz_inject_plane:nz) &
-        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
-    Ek_ion_2D_r(:,iz_inject_plane:nz)=Ek_ion_2D_r(:,iz_inject_plane:nz) &
-        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
-    u_pic(:,iz_inject_plane:nz,1)=u_pic(:,iz_inject_plane:nz,1) &
-        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
-    u_pic(:,iz_inject_plane:nz,2)=u_pic(:,iz_inject_plane:nz,2) &
-        /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    if(iswitch_wall_expansion==2)then
+        do iz=iz_inject_plane,nz
+            do ir=1,nr
+                if(plasma_active_mask(ir,iz))then
+                    density_2D(ir,iz)=max(density_2D(ir,iz),max(density_floor,1.0d-30))
+                    Ek_ion_2D(ir,iz)=Ek_ion_2D(ir,iz)/density_2D(ir,iz)
+                    Ek_ion_2D_r(ir,iz)=Ek_ion_2D_r(ir,iz)/density_2D(ir,iz)
+                    u_pic(ir,iz,:)=u_pic(ir,iz,:)/density_2D(ir,iz)
+                else
+                    density_2D(ir,iz)=0.0d0
+                    Ek_ion_2D(ir,iz)=0.0d0
+                    Ek_ion_2D_r(ir,iz)=0.0d0
+                    u_pic(ir,iz,:)=0.0d0
+                endif
+            enddo
+        enddo
+    else
+        ! Preserve the straight-tube floor and array arithmetic exactly.
+        density_2D(:,iz_inject_plane:nz)= &
+            max(density_2D(:,iz_inject_plane:nz),max(density_floor,1.0d-30))
+        Ek_ion_2D(:,iz_inject_plane:nz)=Ek_ion_2D(:,iz_inject_plane:nz) &
+            /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+        Ek_ion_2D_r(:,iz_inject_plane:nz)=Ek_ion_2D_r(:,iz_inject_plane:nz) &
+            /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+        u_pic(:,iz_inject_plane:nz,1)=u_pic(:,iz_inject_plane:nz,1) &
+            /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+        u_pic(:,iz_inject_plane:nz,2)=u_pic(:,iz_inject_plane:nz,2) &
+            /max(density_2D(:,iz_inject_plane:nz),1.0d-30)
+    endif
     if(iz_inject_plane>1)then
         density_2D(:,1:iz_inject_plane-1)=0.0d0
         Ek_ion_2D(:,1:iz_inject_plane-1)=0.0d0
@@ -1399,23 +1496,18 @@ subroutine smooth_2d_cylindrical(n_smr,n_smz,nr_sta,nr_end,nz_sta,nz_end,data_in
     real*8 :: volume_weight(nr_sta:nr_end,nz_sta:nz_end)
 
     do ir_sm=nr_sta,nr_end
-        if(ir_sm==1)then
-            cell_area=pi*(0.5d0*dr)**2
-        elseif(ir_sm==nrp)then
-            cell_area=pi*(r(ir_sm)**2-(r(ir_sm)-0.5d0*dr)**2)
-        else
-            cell_area=pi*(r2(ir_sm)**2-r2(ir_sm-1)**2)
-        endif
         do iz_sm=nz_sta,nz_end
-            z_width=dz
-            if(iz_sm==iz_inject_plane .or. iz_sm==nz)z_width=0.5d0*dz
-            volume_weight(ir_sm,iz_sm)=cell_area*z_width
+            volume_weight(ir_sm,iz_sm)=plasma_node_volume(ir_sm,iz_sm)
         enddo
     enddo
 
     !$omp parallel do default(shared) private(ir_sm,iz_sm,k1,k2,k3,k4,weight_sum) collapse(2) schedule(static)
     do ir_sm=nr_sta,nr_end
         do iz_sm=nz_sta,nz_end
+            if(.not.plasma_active_mask(ir_sm,iz_sm))then
+                data_out(ir_sm,iz_sm)=0.0d0
+                cycle
+            endif
             ! Keep the requested half width and truncate only at a physical
             ! boundary.  The legacy symmetric-shrink rule reduced the r=0 and
             ! source-plane kernels to one node, precisely where PIC statistics
@@ -2440,6 +2532,8 @@ contains
         valid_particle = ir1>=1 .and. ir2<=nr .and. &
             iz1>=iz_inject_plane .and. iz2<=nz
         if(.not. valid_particle)return
+        call normalize_active_cic(ir1,iz1,s3,s2,s1,s4,valid_particle)
+        if(.not.valid_particle)return
 
         br=s3*b0_DC(ir1,iz1,1)+s1*b0_DC(ir2,iz2,1)+s2*b0_DC(ir2,iz1,1)+s4*b0_DC(ir1,iz2,1);
         bz=s3*b0_DC(ir1,iz1,3)+s1*b0_DC(ir2,iz2,3)+s2*b0_DC(ir2,iz1,3)+s4*b0_DC(ir1,iz2,3);
@@ -2490,20 +2584,35 @@ contains
     end subroutine restStatistic
 
     subroutine smooStatistic
-        ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz;
+        if(iswitch_wall_expansion==2)then
+            ir1=1;ir2=nrp_max;iz1=iz_inject_plane;iz2=nz;
+        else
+            ir1=1;ir2=nr_vac(1);iz1=iz_inject_plane;iz2=nz;
+        endif
         do itp=1,2
             if(itp==1)n_sm=3
             if(itp==2)n_sm=2
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,n_now(ir1:ir2,iz1:iz2)) ! N
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,1)) ! vx
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,2)) ! vy
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,3)) ! vz
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,4)) ! vr
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,5)) ! vth
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,6)) ! vl
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,nu_now(ir1:ir2,iz1:iz2,7)) ! vpr
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,u2_now(ir1:ir2,iz1:iz2,1)) ! vl^2
-            call smooth_2d(n_sm,2*n_sm,ir1,ir2,iz1,iz2,u2_now(ir1:ir2,iz1:iz2,2)) ! vpr^2+vth^2
+            if(iswitch_wall_expansion==2)then
+                call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2,n_now(ir1:ir2,iz1:iz2))
+                do i_comp=1,7
+                    call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2, &
+                        nu_now(ir1:ir2,iz1:iz2,i_comp))
+                enddo
+                do i_comp=1,2
+                    call smooth_2d_cylindrical(n_sm,2*n_sm,ir1,ir2,iz1,iz2, &
+                        u2_now(ir1:ir2,iz1:iz2,i_comp))
+                enddo
+            else
+                call smooth_2d(n_sm,2*n_sm,ir1,nrp_source,iz1,iz2,n_now(ir1:nrp_source,iz1:iz2))
+                do i_comp=1,7
+                    call smooth_2d(n_sm,2*n_sm,ir1,nrp_source,iz1,iz2, &
+                        nu_now(ir1:nrp_source,iz1:iz2,i_comp))
+                enddo
+                do i_comp=1,2
+                    call smooth_2d(n_sm,2*n_sm,ir1,nrp_source,iz1,iz2, &
+                        u2_now(ir1:nrp_source,iz1:iz2,i_comp))
+                enddo
+            endif
         enddo
     end subroutine smooStatistic
 end subroutine findStatistic

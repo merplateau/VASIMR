@@ -1065,6 +1065,12 @@ subroutine set_ne_Te_ini_file
     integer :: file_unit, read_status,iz_source
     character(len=100) :: input_filename
 
+    if(iswitch_wall_expansion==2)then
+        write(*,*) 'FATAL ERROR: file-defined initial density is not yet supported for step geometry.'
+        write(*,*) 'Use the analytic initial density until a masked full-radius file schema is implemented.'
+        error stop 81
+    endif
+
     allocate(ni_custom_profile(nrp, nz))
 
     input_filename = 'plasma_density_for_fortran.dat'
@@ -1260,6 +1266,9 @@ subroutine set_ne_Te_ini
     enddo
     if(iz_inject_plane>1)ni(:,1:iz_inject_plane-1)=1.0d7
     if(iz_inject_plane>1)sz(1:iz_inject_plane-1)=0.0d0
+    if(iswitch_wall_expansion==2)then
+        where(.not.plasma_active_mask)ni=0.0d0
+    endif
     if(iz_inject_plane==1)then
         sz(1)=0.0d0
         sz(nz)=0.0d0
@@ -1330,23 +1339,23 @@ subroutine set_ne_Te_ini
     ! so n0_set*A_eff and the radial CDF describe exactly the same profile even
     ! when n0_set differs from max_density_set.
     source_beta=ni_bd/n0_set
-    do ir=1,nrp
+    do ir=1,nrp_source
         tp1=exp(-(r_particle_inj(ir)-r_inject_cener)**2/(2*width_ne_r**2));
         sr(ir)=source_beta+(1.0d0-source_beta)*tp1
     enddo
-    sr_half(2:nrp)=0.5*(sr(1:nrp-1)+sr(2:nrp))
+    sr_half(2:nrp_source)=0.5*(sr(1:nrp_source-1)+sr(2:nrp_source))
 
     pdf_ne_source_r(1)=0.0d0
-    do ir=2,nrp
+    do ir=2,nrp_source
         pdf_ne_source_r(ir)=pdf_ne_source_r(ir-1) &
             +pi*(r_particle_inj(ir)**2-r_particle_inj(ir-1)**2)*sr_half(ir)
     enddo
-    source_effective_area=pdf_ne_source_r(nrp)
+    source_effective_area=pdf_ne_source_r(nrp_source)
     if(.not.ieee_is_finite(source_effective_area) .or. source_effective_area<=tiny(1.0d0))then
         write(*,*) 'FATAL ERROR: analytic inlet radial CDF has zero effective area.'
         error stop 69
     endif
-    pdf_ne_source_r=pdf_ne_source_r/source_effective_area
+    pdf_ne_source_r(1:nrp_source)=pdf_ne_source_r(1:nrp_source)/source_effective_area
 
 
     sz=0.0d0
@@ -1396,15 +1405,27 @@ subroutine set_ne_Te_ini
 
     !normalization
     ds=dr*dz
-    ni_int=0.
-    do iz=iz_inject_plane,nz-1
-        do ir=1,nrp-1
-            ni_int=ni_int+2*pi/max_density_set*1./4.*(ni(ir,iz)*r(ir)+ni(ir+1,iz)*r(ir+1) &
-                &               +ni(ir,iz+1)*r(ir)+ni(ir+1,iz+1)*r(ir+1))*ds
+    ni_int=0.0d0
+    if(iswitch_wall_expansion==2)then
+        pic_geometry_volume=0.0d0
+        do iz=iz_inject_plane,nz
+            do ir=1,nr_wall(iz)
+                volume=plasma_node_volume(ir,iz)
+                ni_int=ni_int+ni(ir,iz)*volume/max_density_set
+                pic_geometry_volume=pic_geometry_volume+volume
+            enddo
+        enddo
+        volume=pic_geometry_volume
+    else
+        do iz=iz_inject_plane,nz-1
+            do ir=1,nrp-1
+                ni_int=ni_int+2*pi/max_density_set*1./4.*(ni(ir,iz)*r(ir)+ni(ir+1,iz)*r(ir+1) &
+                    &               +ni(ir,iz+1)*r(ir)+ni(ir+1,iz+1)*r(ir+1))*ds
+            end do
         end do
-    end do
-
-    volume=pi*rp**2*pic_axial_length
+        volume=pi*rp**2*pic_axial_length
+        pic_geometry_volume=volume
+    endif
     ni_ave_ratio=ni_int/volume
     density_ave=ni_ave_ratio*max_density_set  !m-3
 
@@ -1588,7 +1609,11 @@ subroutine configure_variable_particles
     endif
 
     n_active = nint(ntar_set)
-    if(CrCzType==1)then
+    if(iswitch_wall_expansion==2)then
+        ! The step-domain initial fill represents the mask-integrated analytic
+        ! density.  Inlet flux remains independently tied to nrp_source below.
+        Mig=max_density_set*ni_ave_ratio*pic_geometry_volume/ntar_set
+    elseif(CrCzType==1)then
         ! Cr/Cz describe the represented profile only on the active PIC
         ! interval.  Using the full electromagnetic length would overweight an
         ! internal-source case by including its deliberately empty upstream.
@@ -1601,7 +1626,9 @@ subroutine configure_variable_particles
         Mig=max_density_set*ni_ave_ratio*pi*rp**2*pic_axial_length/ntar_set
     endif
     n_macro = Mig
-    if(CrCzType==1)then
+    if(iswitch_wall_expansion==2)then
+        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro
+    elseif(CrCzType==1)then
         deltaN_real=ntar_set*inlet_flux_speed*dt/(pic_axial_length*Cz)
     else
         deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro

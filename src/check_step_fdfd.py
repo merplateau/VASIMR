@@ -212,6 +212,10 @@ def check_matrix_region_coverage_and_source_guards() -> None:
         "local_plasma_radius=r(ir)-0.5d0*dr",
         "node_weight=plasma_node_rz_weight(ir,iz)",
         "local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)",
+        "call repair_coupled_step_interface_regions(FindRegion)",
+        "FindRegion(nrp_source+1:nrp_max,iz_expansion-1)=2",
+        "FindRegion(nrp_source:nrp_max-1,iz_expansion)=1",
+        "FindRegion(nrp_max,iz_expansion)=9",
     )
     for token in required:
         require(token in source, f"missing step FDFD source guard: {token}")
@@ -226,10 +230,33 @@ def check_matrix_region_coverage_and_source_guards() -> None:
     )
 
 
+def check_nonconducting_step_interface_regions() -> None:
+    source_wall = 2
+    maximum_wall = 6
+    # Synthetic Find_Region transition output before the production repair:
+    # 14 is the upstream one-sided axial row; 4/7 are axial PEC rows.
+    upstream = [10, 1, 9, 14, 14, 14, 2, 2]
+    step_plane = [10, 1, 4, 4, 4, 4, 7, 2]
+    upstream[source_wall] = 9
+    for radial in range(source_wall + 1, maximum_wall + 1):
+        upstream[radial] = 2
+    for radial in range(source_wall, maximum_wall):
+        step_plane[radial] = 1
+    step_plane[maximum_wall] = 9
+    require(upstream == [10, 1, 9, 2, 2, 2, 2, 2], "upstream interface repair failed")
+    require(step_plane == [10, 1, 1, 1, 1, 1, 9, 2], "step-plane interface repair failed")
+    require(
+        all(code not in (4, 7, 14) for code in upstream[source_wall:maximum_wall + 1])
+        and all(code not in (4, 7, 14) for code in step_plane[source_wall + 1:maximum_wall + 1]),
+        "internal plasma/vacuum shoulder retained a conducting axial boundary",
+    )
+
+
 def main() -> None:
     check_tensor_mask_and_closure()
     check_uniform_power_and_closure()
     check_matrix_region_coverage_and_source_guards()
+    check_nonconducting_step_interface_regions()
     print("PASS step dielectric mask, boundary normals, matrix regions and power closures")
 
 

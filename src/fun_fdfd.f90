@@ -772,6 +772,7 @@ subroutine set_A
 
     if(iswitch_output_Region==1)open(unit=545,file=trim(outputDir)//trim('Region.txt'),status='REPLACE',iostat=ierror)
     Call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion) !,nrz_diploe,iswtich_inner_dipole
+    if(iswitch_wall_expansion==2)call repair_coupled_step_interface_regions(FindRegion)
     do ir=1,nr
         do iz=1,nz
             !!!plasma region(2 <= ir <= nrp-1)
@@ -1102,6 +1103,29 @@ subroutine set_A
     call findnzmax(A_helicon)
     !pause
 end subroutine set_A
+
+subroutine repair_coupled_step_interface_regions(FindRegion)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(inout) :: FindRegion(nr,nz)
+
+    ! Find_Region was written for conducting axial section changes.  Its
+    ! transition table labels a 2->1 vacuum/plasma step as Region 4/14, whose
+    ! set_A rows impose an axial PEC boundary.  r_var is instead the
+    ! plasma/vacuum interface inside the unchanged r_met conductor: the
+    ! Maxwell stencil must cross the material step, while the dielectric mask
+    ! separately removes normal plasma conductivity at the shoulder.
+    !
+    ! Restore ordinary vacuum rows immediately upstream and ordinary plasma
+    ! rows on the first expanded plane.  Keep the two radial interfaces as
+    ! Region 9, exactly as in each uniform cylindrical section.
+    FindRegion(nrp_source,iz_expansion-1)=9
+    if(nrp_max>nrp_source)then
+        FindRegion(nrp_source+1:nrp_max,iz_expansion-1)=2
+        FindRegion(nrp_source:nrp_max-1,iz_expansion)=1
+    endif
+    FindRegion(nrp_max,iz_expansion)=9
+end subroutine repair_coupled_step_interface_regions
 
 subroutine set(l1,sml1,Als,A1)
     use Types

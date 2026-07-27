@@ -1104,10 +1104,10 @@ subroutine set_A
     !pause
 end subroutine set_A
 
-subroutine repair_coupled_step_interface_regions(FindRegion)
+subroutine repair_coupled_step_interface_regions(region_map)
     use the_whole_varibles
     implicit none
-    integer*4, intent(inout) :: FindRegion(nr,nz)
+    integer*4, intent(inout) :: region_map(nr,nz)
 
     ! Find_Region was written for conducting axial section changes.  Its
     ! transition table labels a 2->1 vacuum/plasma step as Region 4/14, whose
@@ -1119,12 +1119,12 @@ subroutine repair_coupled_step_interface_regions(FindRegion)
     ! Restore ordinary vacuum rows immediately upstream and ordinary plasma
     ! rows on the first expanded plane.  Keep the two radial interfaces as
     ! Region 9, exactly as in each uniform cylindrical section.
-    FindRegion(nrp_source,iz_expansion-1)=9
+    region_map(nrp_source,iz_expansion-1)=9
     if(nrp_max>nrp_source)then
-        FindRegion(nrp_source+1:nrp_max,iz_expansion-1)=2
-        FindRegion(nrp_source:nrp_max-1,iz_expansion)=1
+        region_map(nrp_source+1:nrp_max,iz_expansion-1)=2
+        region_map(nrp_source:nrp_max-1,iz_expansion)=1
     endif
-    FindRegion(nrp_max,iz_expansion)=9
+    region_map(nrp_max,iz_expansion)=9
 end subroutine repair_coupled_step_interface_regions
 
 subroutine set(l1,sml1,Als,A1)

@@ -341,6 +341,9 @@ module the_whole_varibles
     integer*4 :: CrCzType
     real*8 :: Cr_guess,Cz_guess,Cr,Cz
     real*8 :: n0_set
+    ! Analytic inlet/FDFD guard density.  Keep the historical 1e17 m^-3
+    ! default when old NML files omit the new injectionConfig field.
+    real*8 :: inlet_background_density=1.0d17
     real*8 :: ntar_set
 
     integer*4 :: n_active

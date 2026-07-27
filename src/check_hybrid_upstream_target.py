@@ -93,6 +93,19 @@ def static_source_checks() -> None:
     grid = compact(ROOT / "fun_grid.f90")
 
     required_ini = {
+        "background in injection namelist": (
+            "namelist/injectionconfig/&&n0_set,&&inlet_background_density"
+        ),
+        "backward-compatible background default": (
+            "inlet_background_density=1.0d17"
+        ),
+        "shared PIC background": "ni_bd=inlet_background_density",
+        "shared FDFD background": (
+            "analytic_background=inlet_background_density"
+        ),
+        "background provenance": (
+            "'inlet_background_density_m-3=',inlet_background_density"
+        ),
         "mode validation": "iswitch_analytic_profile>3",
         "mode 3 builder": "elseif(iswitch_analytic_profile==3)then",
         "flux mapping": "r_mapped=r(ir)*sqrt(b_ratio)",

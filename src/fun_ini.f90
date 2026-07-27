@@ -69,6 +69,7 @@ subroutine initialize
 
     namelist /injectionConfig/ &
         & n0_set, &
+        & inlet_background_density, &
         & ntar_set, &
         & deltaNtype, &
         & CrCzType, &
@@ -133,6 +134,7 @@ subroutine initialize
     Ti_inj_para=1.0d0
     TminLim=3.0d0
     width_ne_r=0.005d0
+    inlet_background_density=1.0d17
     z_inject_plane=huge(1.0d0)
     ! Omitted fields in an old NML must reproduce the historical field lock.
     b0_scaling_mode=1
@@ -262,6 +264,11 @@ subroutine initialize
         write(*,*) 'FATAL ERROR: n0_set and max_density_set must be finite and positive.'
         error stop 59
     endif
+    if(.not.ieee_is_finite(inlet_background_density) .or. &
+        inlet_background_density<=0.0d0)then
+        write(*,*) 'FATAL ERROR: inlet_background_density must be finite and positive.'
+        error stop 104
+    endif
     if(.not.ieee_is_finite(ntar_set) .or. ntar_set<1.0d0 .or. &
         .not.ieee_is_finite(width_ne_r) .or. width_ne_r<=0.0d0 .or. &
         .not.ieee_is_finite(vz0) .or. vz0<=0.0d0 .or. &
@@ -274,9 +281,11 @@ subroutine initialize
         write(*,*) 'One peak-density convention is required for initial FDFD, PIC weight and inlet flux.'
         error stop 61
     endif
-    if(n0_set<=1.0d17 .or. max_density_set<=1.0d17)then
-        write(*,*) 'FATAL ERROR: analytic peak densities must exceed the 1e17 m^-3 background.'
-        write(*,*) 'n0_set, max_density_set = ',n0_set,max_density_set
+    if(n0_set<=inlet_background_density .or. &
+        max_density_set<=inlet_background_density)then
+        write(*,*) 'FATAL ERROR: analytic peak densities must exceed the inlet background.'
+        write(*,*) 'background, n0_set, max_density_set = ', &
+            inlet_background_density,n0_set,max_density_set
         error stop 62
     endif
 
@@ -867,6 +876,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'ion_mass_kg=',mi
     write(iu,'(a,es26.17e3)') 'peak_density_m-3=',max_density_set
     write(iu,'(a,es26.17e3)') 'source_peak_density_m-3=',n0_set
+    write(iu,'(a,es26.17e3)') 'inlet_background_density_m-3=',inlet_background_density
     write(iu,'(a,i0)') 'fdfd_target_profile_mode=',iswitch_analytic_profile
     if(iswitch_analytic_profile==3)then
         write(iu,'(a)') 'fdfd_upstream_target=flux_mapped_analytic'
@@ -1258,7 +1268,7 @@ subroutine set_ne_Te_ini
     real*8  :: ni_int,volume,ni_bd,source_beta
     real*8  :: sr(1:nr),sz(1:nz),sr_half(2:nr),sz_half(2:nz)
 
-    ni_bd=1e17; !m-3
+    ni_bd=inlet_background_density; !m-3
     if(max_density_set<=ni_bd)then
         write(*,*) 'FATAL ERROR: analytic peak density must exceed its background density.'
         error stop 74
@@ -1759,7 +1769,7 @@ subroutine presetDensityProfile
             error stop 39
         endif
         b_inlet=max(b0_DC(1,iz_inject_plane,4),tiny(1.0d0))
-        analytic_background=min(1.0d17,1.0d-2*n0_set)
+        analytic_background=inlet_background_density
         ni_read=1.0d7
         do iz=1,iz_inject_plane
             b_ratio=max(b0_DC(1,iz,4),tiny(1.0d0))/b_inlet

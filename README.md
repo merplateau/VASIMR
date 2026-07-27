@@ -156,3 +156,6 @@ python src\plot_particle_distribution.py D:\Data\6.0.16@3 --snapshot 5 --style s
   发现的 use-associated 名称冲突；6.0.14 未生成可执行文件或算例。
 - [6.0.16 共享阶跃索引修正](PHYSICS_VALIDATION_6.0.16.md)：使用已验证并存入
   `nz_vac(1)` 的全局网格索引；6.0.15 未生成可执行文件或算例。
+- [6.0.17 注入背景密度参数化](PHYSICS_VALIDATION_6.0.17.md)：把 PIC 初始密度、
+  连续注入 CDF 和 FDFD 上游解析靶共用的保护背景加入 `injectionConfig`，缺省值
+  保持 `1.0d17 m^-3`，允许新算例显式降低而不破坏旧 NML。

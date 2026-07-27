@@ -81,6 +81,7 @@ python src\check_mirror_outcome_work.py
 python src\check_b0_scaling_mode.py
 python src\check_postprocess_ilin.py
 python src\check_postprocess_deposition.py
+python src\check_plot_particle_distribution.py
 .\check_zeta_runtime.bat
 python src\check_nml_case_isolation.py D:\Data\nml\6.0.16@1.nml
 python src\check_release_provenance.py D:\Data\6.0.16@1
@@ -94,6 +95,17 @@ python src\check_physics_validation.py --require-all
 
 ```powershell
 python src\summarize_case_history.py D:\Data\6.0.2@4 --tail 20
+```
+
+粒子空间分布可由持久的纯 Python 后处理脚本生成，无需 MATLAB 或
+Matplotlib。默认使用适合二三十万粒子的对数计数密度；`scatter` 模式复现
+`plotTypeP.m` 的散点表达。脚本自动选择最新 `ion_rz_N.dat`，并从算例的
+`1input.nml` 读取天线范围与直管、斜扩或突扩壁面：
+
+```powershell
+python src\plot_particle_distribution.py D:\Data\6.0.16@3
+python src\plot_particle_distribution.py D:\Data\6.0.16@3 --snapshot 5 --style scatter
+.\plot_particles.bat 6.0.16@3 --snapshot latest
 ```
 
 摘要同时报告严格在线 `CV/S` 门槛和较宽松的实际稳态证据；后者只帮助判断，

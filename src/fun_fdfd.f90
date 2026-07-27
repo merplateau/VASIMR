@@ -347,7 +347,8 @@ subroutine find_Dielectric_tensor
                     vl = vl_in_FDFD
                 elseif(iswitch_v_closure_type==2)then
                     vl_pic = vl_closure_prev(ir,iz)
-                    if(statistic_ready==1 .and. n_depo(ir,iz)>=1.0d-10) vl_pic = nu_depo(ir,iz,6)
+                    if(statistic_ready==1 .and. n_eff_depo(ir,iz)>=closure_min_effective_particles &
+                        .and. n_depo(ir,iz)>=1.0d-10) vl_pic = nu_depo(ir,iz,6)
                     vl_closure_prev(ir,iz) = (1.0d0-alpha_v)*vl_closure_prev(ir,iz) + alpha_v*vl_pic
                     vl = vl_closure_prev(ir,iz)
                 endif
@@ -378,7 +379,8 @@ subroutine find_Dielectric_tensor
             elseif (iswitch_T_closure_type == 2) then
                 tpp(1,1) = TminLim
                 tpp(2,1) = TminLim
-                if (statistic_ready==1 .and. n_depo(ir,iz)>=1.0d-10) then
+                if (statistic_ready==1 .and. n_eff_depo(ir,iz)>=closure_min_effective_particles &
+                    .and. n_depo(ir,iz)>=1.0d-10) then
                     if (t_depo(ir,iz,1)>=TminLim) tpp(1,1) = t_depo(ir,iz,1)
                     if (t_depo(ir,iz,2)>=TminLim) tpp(2,1) = t_depo(ir,iz,2)
                 endif

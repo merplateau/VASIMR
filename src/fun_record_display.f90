@@ -20,11 +20,11 @@ subroutine display_main
 
         ek_i_display=0.0d0
         do ip=1,n_active
-            ek_i_display=ek_i_display+mass_q_i_05*sum(v(ip,1:3)**2) !eV
+            ek_i_display=ek_i_display+particle_weight_ratio(ip)*mass_q_i_05*sum(v(ip,1:3)**2) !eV
         enddo
         ek_e_display=mass_q_e_05*sum(v_e(1:n_active,1:3)**2) !eV
         if(n_active>0)then
-            ek_i_display=ek_i_display/real(n_active,8)
+            ek_i_display=ek_i_display/max(sum(particle_weight_ratio(1:n_active)),tiny(1.0d0))
             ek_e_display=ek_e_display/real(n_active,8)
         else
             ek_i_display=0.0d0
@@ -308,14 +308,15 @@ subroutine record_loading_history(event_type)
 
     Ek_i_total=0.0d0
     do ip_rec=1,n_active
-        Ek_i_total=Ek_i_total+mass_q_i_05*sum(v(ip_rec,1:3)**2)
+        Ek_i_total=Ek_i_total+particle_weight_ratio(ip_rec)*mass_q_i_05*sum(v(ip_rec,1:3)**2)
     enddo
     Ek_e_total=mass_q_e_05*sum(v_e(1:n_active,1:3)**2)
     Ek_total_current_joules=Ek_i_total*n_macro*qe_abs
     ! Keep total kinetic energy in the history file for inventory and energy
     ! accounting, but use energy per active particle for stability so open-system
     ! particle accumulation is not mistaken for a thermal-energy drift.
-    Ek_per_active_particle_joules=Ek_total_current_joules/max(real(n_active,8),1.0d0)
+    Ek_per_active_particle_joules=Ek_total_current_joules/ &
+        max(n_macro*sum(particle_weight_ratio(1:n_active)),n_macro)
 
     absorbed_loading=0.0d0
     deposited_loading=0.0d0
@@ -1229,7 +1230,7 @@ subroutine record_profile_ion_rz
     character*256 fullpath
     integer*4 :: ip_rec
 
-323 format(7(e12.5,' '))
+323 format(8(e12.5,' '))
 123 format('ion_rz_',i0,'.dat')
 
     write (fname,123)ifig
@@ -1242,7 +1243,8 @@ subroutine record_profile_ion_rz
             & v(ip_rec,2), &
             & v(ip_rec,3), &
             & t-life_and_ek(ip_rec,1), &
-            & life_and_ek(ip_rec,2)
+            & life_and_ek(ip_rec,2), &
+            & particle_weight_ratio(ip_rec)
     enddo
     close(23)
 end subroutine record_profile_ion_rz
@@ -1334,6 +1336,9 @@ subroutine record_profile_dielectric_stat
     ! Effective smoothed macro-particle occupancy used to decide whether the
     ! dynamic drift/temperature closure is statistically populated.
     write (27,300)n_depo
+    ! Time-average of the instantaneous Kish effective CIC population.  This
+    ! deliberately does not count repeated RF-phase observations as independent.
+    write (27,300)n_eff_depo
     close(27)
 end subroutine record_profile_dielectric_stat
 
@@ -1396,10 +1401,10 @@ subroutine find_Ek_1D(density_x,ek_x) !,x_p,v_innz,np_max,z,
         s1=dx_tp1/dz;
         s2=1.-s1;
 
-        ek_x(ix1,1:3)=ek_x(ix1,1:3)+s2*mass_q_i_05*v(ip,1:3)**2
-        ek_x(ix2,1:3)=ek_x(ix2,1:3)+s1*mass_q_i_05*v(ip,1:3)**2
-        density_x(ix1)=density_x(ix1)+s2
-        density_x(ix2)=density_x(ix2)+s1
+        ek_x(ix1,1:3)=ek_x(ix1,1:3)+particle_weight_ratio(ip)*s2*mass_q_i_05*v(ip,1:3)**2
+        ek_x(ix2,1:3)=ek_x(ix2,1:3)+particle_weight_ratio(ip)*s1*mass_q_i_05*v(ip,1:3)**2
+        density_x(ix1)=density_x(ix1)+particle_weight_ratio(ip)*s2
+        density_x(ix2)=density_x(ix2)+particle_weight_ratio(ip)*s1
     enddo
     do ix1=1,3
         ek_x(:,ix1)=ek_x(:,ix1)/density_x
@@ -1441,10 +1446,10 @@ subroutine find_Ek_1D_new(density_x,ek_x,acc_number,trigger) !,x_p,v_innz,np_max
         s1=dx_tp1/dz;
         s2=1.-s1;
 
-        ek_x_inter(ix1,1:3)=ek_x_inter(ix1,1:3)+s2*mass_q_i_05*v(ip,1:3)**2
-        ek_x_inter(ix2,1:3)=ek_x_inter(ix2,1:3)+s1*mass_q_i_05*v(ip,1:3)**2
-        density_x_inter(ix1)=density_x_inter(ix1)+s2
-        density_x_inter(ix2)=density_x_inter(ix2)+s1
+        ek_x_inter(ix1,1:3)=ek_x_inter(ix1,1:3)+particle_weight_ratio(ip)*s2*mass_q_i_05*v(ip,1:3)**2
+        ek_x_inter(ix2,1:3)=ek_x_inter(ix2,1:3)+particle_weight_ratio(ip)*s1*mass_q_i_05*v(ip,1:3)**2
+        density_x_inter(ix1)=density_x_inter(ix1)+particle_weight_ratio(ip)*s2
+        density_x_inter(ix2)=density_x_inter(ix2)+particle_weight_ratio(ip)*s1
     enddo
     do ix1=1,3
         ek_x_inter(:,ix1)=ek_x_inter(:,ix1)/density_x_inter
@@ -1517,14 +1522,14 @@ subroutine accumulate_Ek_total_1D(particle_count_x,ek_total_x)
         ekxy=mass_q_i_05*(v(ip,1)**2+v(ip,2)**2)
         ekt=ekxy+ekz
 
-        particle_count_x(ix1,dir_idx)=particle_count_x(ix1,dir_idx)+s2
-        particle_count_x(ix2,dir_idx)=particle_count_x(ix2,dir_idx)+s1
-        ek_total_x(ix1,dir_idx,1)=ek_total_x(ix1,dir_idx,1)+s2*ekz
-        ek_total_x(ix2,dir_idx,1)=ek_total_x(ix2,dir_idx,1)+s1*ekz
-        ek_total_x(ix1,dir_idx,2)=ek_total_x(ix1,dir_idx,2)+s2*ekxy
-        ek_total_x(ix2,dir_idx,2)=ek_total_x(ix2,dir_idx,2)+s1*ekxy
-        ek_total_x(ix1,dir_idx,3)=ek_total_x(ix1,dir_idx,3)+s2*ekt
-        ek_total_x(ix2,dir_idx,3)=ek_total_x(ix2,dir_idx,3)+s1*ekt
+        particle_count_x(ix1,dir_idx)=particle_count_x(ix1,dir_idx)+particle_weight_ratio(ip)*s2
+        particle_count_x(ix2,dir_idx)=particle_count_x(ix2,dir_idx)+particle_weight_ratio(ip)*s1
+        ek_total_x(ix1,dir_idx,1)=ek_total_x(ix1,dir_idx,1)+particle_weight_ratio(ip)*s2*ekz
+        ek_total_x(ix2,dir_idx,1)=ek_total_x(ix2,dir_idx,1)+particle_weight_ratio(ip)*s1*ekz
+        ek_total_x(ix1,dir_idx,2)=ek_total_x(ix1,dir_idx,2)+particle_weight_ratio(ip)*s2*ekxy
+        ek_total_x(ix2,dir_idx,2)=ek_total_x(ix2,dir_idx,2)+particle_weight_ratio(ip)*s1*ekxy
+        ek_total_x(ix1,dir_idx,3)=ek_total_x(ix1,dir_idx,3)+particle_weight_ratio(ip)*s2*ekt
+        ek_total_x(ix2,dir_idx,3)=ek_total_x(ix2,dir_idx,3)+particle_weight_ratio(ip)*s1*ekt
     enddo
 end subroutine accumulate_Ek_total_1D
 

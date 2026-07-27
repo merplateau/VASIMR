@@ -49,6 +49,7 @@ subroutine initialize
         & vz0, &
         & vl_in_FDFD, &
         & alpha_v, &
+        & closure_min_effective_particles, &
         & density_floor_fraction, &
         & n_pic, &
         & z_inject_cener, &
@@ -76,7 +77,10 @@ subroutine initialize
         & Cr_guess, &
         & Cz_guess, &
         & width_ne_r, &
-        & z_inject_plane
+        & z_inject_plane, &
+        & radial_weighting_mode, &
+        & radial_weighting_alpha, &
+        & radial_weighting_radius
     
     namelist /dev/ &
         & dev_Only4CalMag, &
@@ -129,6 +133,7 @@ subroutine initialize
     iswitch_v_closure_type=1
     iswitch_T_closure_type=0
     alpha_v=1.0d0
+    closure_min_effective_particles=0.0d0
     density_floor_fraction=1.0d-4
     Ti_inj_perp=0.1d0
     Ti_inj_para=1.0d0
@@ -136,6 +141,9 @@ subroutine initialize
     width_ne_r=0.005d0
     inlet_background_density=1.0d17
     z_inject_plane=huge(1.0d0)
+    radial_weighting_mode=0
+    radial_weighting_alpha=1.0d0
+    radial_weighting_radius=0.0d0
     ! Omitted fields in an old NML must reproduce the historical field lock.
     b0_scaling_mode=1
     b0_static_scale_factor=1.0d0
@@ -165,6 +173,10 @@ subroutine initialize
     if(power_window_periods<1)then
         write(*,*) 'FATAL ERROR: power_window_periods must be at least 1.'
         error stop 27
+    endif
+    if(closure_min_effective_particles<0.0d0)then
+        write(*,*) 'FATAL ERROR: closure_min_effective_particles must be non-negative.'
+        error stop 96
     endif
     if(.not.(convergeGateCV>0.0d0) .or. .not.(convergeGateS>0.0d0) .or. &
         convergeGateTrf<0)then
@@ -888,6 +900,12 @@ subroutine record_physical_configuration(z_requested)
     endif
     write(iu,'(a,es26.17e3)') 'macro_particle_weight=',n_macro
     write(iu,'(a,es26.17e3)') 'initial_macro_particle_target=',ntar_set
+    write(iu,'(a,i0)') 'radial_weighting_mode=',radial_weighting_mode
+    write(iu,'(a,es26.17e3)') 'radial_weighting_alpha=',radial_weighting_alpha
+    write(iu,'(a,es26.17e3)') 'radial_weighting_radius_m=',radial_weighting_radius
+    write(iu,'(a,es26.17e3)') 'radial_weighting_initial_multiplier=',radial_weighting_initial_multiplier
+    write(iu,'(a,es26.17e3)') 'radial_weighting_source_multiplier=',radial_weighting_source_multiplier
+    write(iu,'(a,es26.17e3)') 'closure_min_effective_particles=',closure_min_effective_particles
     write(iu,'(a,i0)') 'macro_particle_capacity=',np_max
     write(iu,'(a,es26.17e3)') 'injection_T_parallel_eV=',Ti_inj_para
     write(iu,'(a,es26.17e3)') 'injection_T_perpendicular_eV=',Ti_inj_perp
@@ -1489,7 +1507,7 @@ subroutine power_ini
 
     Ek_i_initial = 0.
     do ip=1,n_active
-        Ek_i_initial = Ek_i_initial + mass_q_i_05*sum(v(ip,1:3)**2)
+        Ek_i_initial = Ek_i_initial + particle_weight_ratio(ip)*mass_q_i_05*sum(v(ip,1:3)**2)
     enddo
     Ek_e_initial = mass_q_e_05 * sum(v_e(1:n_active,1:3)**2)
 
@@ -1593,6 +1611,19 @@ subroutine configure_variable_particles
         write(*,*) 'FATAL ERROR: width_ne_r must be positive.'
         stop 19
     endif
+    if(radial_weighting_mode<0 .or. radial_weighting_mode>1)then
+        write(*,*) 'FATAL ERROR: radial_weighting_mode must be 0 or 1.'
+        error stop 92
+    endif
+    if(radial_weighting_mode==1 .and. &
+        (radial_weighting_alpha<=0.0d0 .or. radial_weighting_alpha>1.0d0))then
+        write(*,*) 'FATAL ERROR: radial_weighting_alpha must be in (0,1].'
+        error stop 93
+    endif
+    if(radial_weighting_mode==1 .and. iswitch_mcc/=0)then
+        write(*,*) 'FATAL ERROR: variable particle weights are not yet supported by the legacy MCC operator.'
+        error stop 95
+    endif
     if (vz0 <= 0.0d0) then
         write(*,*) 'FATAL ERROR: vz0 must be positive for inlet injection.'
         stop 14
@@ -1637,7 +1668,12 @@ subroutine configure_variable_particles
         stop 16
     endif
 
-    n_active = nint(ntar_set)
+    call configure_radial_importance_cdf(nr,pdf_ne_r,r,pdf_ne_r_sample, &
+        radial_weighting_initial_multiplier)
+    call configure_radial_importance_cdf(nrp_source,pdf_ne_source_r,r_particle_inj, &
+        pdf_ne_source_r_sample,radial_weighting_source_multiplier)
+
+    n_active = nint(ntar_set*radial_weighting_initial_multiplier)
     if(iswitch_wall_expansion==2)then
         ! The step-domain initial fill represents the mask-integrated analytic
         ! density.  Inlet flux remains independently tied to nrp_source below.
@@ -1656,11 +1692,14 @@ subroutine configure_variable_particles
     endif
     n_macro = Mig
     if(iswitch_wall_expansion==2)then
-        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro
+        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro &
+            *radial_weighting_source_multiplier
     elseif(CrCzType==1)then
-        deltaN_real=ntar_set*inlet_flux_speed*dt/(pic_axial_length*Cz)
+        deltaN_real=ntar_set*inlet_flux_speed*dt/(pic_axial_length*Cz) &
+            *radial_weighting_source_multiplier
     else
-        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro
+        deltaN_real=n0_set*source_effective_area*inlet_flux_speed*dt/n_macro &
+            *radial_weighting_source_multiplier
     endif
     injection_particle_carry=0.0d0
     deltaN=0
@@ -1678,6 +1717,56 @@ subroutine configure_variable_particles
     n_capacity = max(np_max, n_active + ceiling(deltaN_real))
 end subroutine configure_variable_particles
 
+
+subroutine configure_radial_importance_cdf(n,cdf_physical,r_nodes,cdf_sample,multiplier)
+    use the_whole_varibles
+    implicit none
+    integer, intent(in) :: n
+    real*8, intent(in) :: cdf_physical(n),r_nodes(n)
+    real*8, intent(out) :: cdf_sample(n),multiplier
+    integer :: i_node
+    real*8 :: probability_increment,r_mid,weight_ratio
+    real*8 :: hara_radial_weight_ratio
+
+    cdf_sample=0.0d0
+    multiplier=1.0d0
+    if(radial_weighting_mode==0 .or. radial_weighting_alpha>=1.0d0)then
+        cdf_sample=cdf_physical
+        return
+    endif
+
+    multiplier=0.0d0
+    do i_node=2,n
+        probability_increment=max(cdf_physical(i_node)-cdf_physical(i_node-1),0.0d0)
+        r_mid=0.5d0*(r_nodes(i_node)+r_nodes(i_node-1))
+        weight_ratio=hara_radial_weight_ratio(r_mid)
+        multiplier=multiplier+probability_increment/weight_ratio
+        cdf_sample(i_node)=multiplier
+    enddo
+    if(multiplier<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: Hara radial importance CDF has zero measure.'
+        error stop 94
+    endif
+    cdf_sample=cdf_sample/multiplier
+end subroutine configure_radial_importance_cdf
+
+
+real*8 function hara_radial_weight_ratio(r_query)
+    use the_whole_varibles
+    implicit none
+    real*8, intent(in) :: r_query
+    real*8 :: radius_used
+
+    if(radial_weighting_mode==0)then
+        hara_radial_weight_ratio=1.0d0
+        return
+    endif
+    radius_used=radial_weighting_radius
+    if(radius_used<=0.0d0)radius_used=max(r(nr),tiny(1.0d0))
+    hara_radial_weight_ratio=radial_weighting_alpha+(1.0d0-radial_weighting_alpha) &
+        *min(max(r_query,0.0d0)/radius_used,1.0d0)
+end function hara_radial_weight_ratio
+
 subroutine allocate_particle_arrays
     use the_whole_varibles
     implicit none
@@ -1691,6 +1780,7 @@ subroutine allocate_particle_arrays
     allocate(v_e(1:n_capacity,1:3))
     allocate(t_np(1:n_capacity))
     allocate(x_to_grid(1:n_capacity,1:2))
+    allocate(particle_weight_ratio(1:n_capacity))
     allocate(particle_id(1:n_capacity))
     allocate(particle_origin(1:n_capacity),mirror_passed(1:n_capacity),mirror_predicted_pass(1:n_capacity))
     allocate(mirror_turn_state(1:n_capacity))
@@ -1702,6 +1792,7 @@ subroutine allocate_particle_arrays
     v_e=0.0d0
     t_np=0.0d0
     x_to_grid=0.0d0
+    particle_weight_ratio=1.0d0
     ir1_iz1_grid=0
     particle_id=0
     particle_origin=0

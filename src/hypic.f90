@@ -78,6 +78,7 @@ module the_whole_varibles
     real*8 :: fdfd_ion_min_zeta(1:3)=0.0d0
     real*8 :: fdfd_ion_min_t_parallel=0.0d0, fdfd_ion_min_t_perp=0.0d0
     real*8 :: fdfd_ion_min_v_parallel=0.0d0, fdfd_ion_min_n_depo=0.0d0
+    real*8 :: closure_min_effective_particles=0.0d0
     real*8 :: fdfd_ion_min_density=0.0d0, fdfd_ion_min_b=0.0d0
     integer*4 :: fdfd_ion_min_ir=0, fdfd_ion_min_iz=0
     integer(kind=8) :: fdfd_duplicate_coo_count_max=0_8
@@ -212,6 +213,7 @@ module the_whole_varibles
     real*8 :: density_floor_added_integral=0.0d0, density_particle_relative_error=0.0d0
     real*8 :: max_abs_Er_near_axis=0.0d0, max_abs_Er_plasma=0.0d0, max_abs_Ez_plasma=0.0d0
     integer(kind=8) :: density_expected_particle_count=0_8
+    real*8 :: density_expected_particle_weight=0.0d0
     integer(kind=8) :: diag_injected_cum=0_8, diag_predicted_pass_cum=0_8
     integer(kind=8) :: diag_peak_pass_cum=0_8, diag_source_return_cum=0_8
     integer(kind=8) :: diag_downstream_exit_cum=0_8, diag_wall_upstream_cum=0_8
@@ -262,11 +264,15 @@ module the_whole_varibles
     real*8, allocatable :: t_np(:)
     !real*8:: x_to_grid(1:np_max,1:2)
     real*8, allocatable :: x_to_grid(:,:)
+    ! Statistical weight relative to the legacy global macro weight n_macro.
+    ! A value of one exactly reproduces the historical equal-weight model.
+    real*8, allocatable :: particle_weight_ratio(:)
 
     real*8:: rec_t(nrec_t)=0.,rec_p(nrec_p)=0.,vz0,state_power_on_off=0.
     real*8:: Ek_loss_ave(1:4)=0,power_loss_ave(1:4)=0,Ek_loss_tol(1:4)=0.,num_loss(1:4)=1e-2
     real*8 :: Ek_inject_tol=0.0d0
     real*8, allocatable :: pdf_ne_r(:),pdf_ne_source_r(:),pdf_ne_z(:),pdf_ne_source_z(:),r_particle_inj(:)
+    real*8, allocatable :: pdf_ne_r_sample(:),pdf_ne_source_r_sample(:)
     Real*8:: t_rec_evolution,t_rec_trajectory,rz_ant_region(1:4),t_rec_profiles
     real*8, allocatable :: density_2D(:,:),Es_2D(:,:,:),Ek_ion_2D(:,:),Ek_ion_2D_r(:,:)
     real*8, allocatable :: te_2D(:,:),te_mhd(:,:),u_mhd(:,:,:),Q_ie(:,:),u_pic(:,:,:)
@@ -345,6 +351,13 @@ module the_whole_varibles
     ! default when old NML files omit the new injectionConfig field.
     real*8 :: inlet_background_density=1.0d17
     real*8 :: ntar_set
+    ! Hara et al. PSST 2023 radial variable-weight importance sampling.
+    ! w/W0=(1-alpha)r/R+alpha.  Mode 0 is the legacy equal-weight path.
+    integer*4 :: radial_weighting_mode=0
+    real*8 :: radial_weighting_alpha=1.0d0
+    real*8 :: radial_weighting_radius=0.0d0
+    real*8 :: radial_weighting_initial_multiplier=1.0d0
+    real*8 :: radial_weighting_source_multiplier=1.0d0
 
     integer*4 :: n_active
     integer*4 :: n_capacity
@@ -379,7 +392,7 @@ module the_whole_varibles
 
     integer*4 :: iswitch_vacum_dielectric_type
     
-    real*8,allocatable :: nu_depo(:,:,:), u2_depo(:,:,:), t_depo(:,:,:), n_depo(:,:), vl_closure_prev(:,:)
+    real*8,allocatable :: nu_depo(:,:,:), u2_depo(:,:,:), t_depo(:,:,:), n_depo(:,:), n_eff_depo(:,:), vl_closure_prev(:,:)
     real*8,allocatable :: nu_depo_in_FDFD(:,:,:), t_in_dielectric(:,:,:)
     integer*4 :: statistic_trigger=0, statistic_acc_number=0, statistic_ready=0
 

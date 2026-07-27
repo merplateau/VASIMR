@@ -153,7 +153,7 @@ def choose_snapshot(case_dir: Path, requested: str) -> tuple[int, Path]:
     return number, snapshots[number]
 
 
-def particle_rows(path: Path) -> Iterator[tuple[float, float]]:
+def particle_rows(path: Path) -> Iterator[tuple[float, float, float]]:
     size = path.stat().st_size
     if size > MAX_INPUT_BYTES:
         raise ValueError(f"{path}: {size} bytes exceeds safety limit")
@@ -162,19 +162,20 @@ def particle_rows(path: Path) -> Iterator[tuple[float, float]]:
             fields = line.split()
             if not fields:
                 continue
-            if len(fields) != 7:
+            if len(fields) not in (7, 8):
                 raise ValueError(
-                    f"{path.name}:{line_number}: expected 7 columns, got {len(fields)}"
+                    f"{path.name}:{line_number}: expected 7 or 8 columns, got {len(fields)}"
                 )
             try:
                 radius = parse_number(fields[0])
                 axial = parse_number(fields[1])
+                weight = parse_number(fields[7]) if len(fields) == 8 else 1.0
             except ValueError as error:
                 raise ValueError(
                     f"{path.name}:{line_number}: invalid particle position"
                 ) from error
-            if math.isfinite(radius) and math.isfinite(axial):
-                yield radius, axial
+            if math.isfinite(radius) and math.isfinite(axial) and math.isfinite(weight) and weight > 0:
+                yield radius, axial, weight
 
 
 def accumulate(
@@ -183,14 +184,14 @@ def accumulate(
     bins_r: int,
     bins_z: int,
     max_points: int,
-) -> tuple[list[int], list[tuple[float, float]], int, int]:
-    histogram = [0] * (bins_r * bins_z)
+) -> tuple[list[float], list[tuple[float, float]], int, int]:
+    histogram = [0.0] * (bins_r * bins_z)
     sample: list[tuple[float, float]] = []
     rng = random.Random(601603)
     valid = 0
     in_domain = 0
     z_span = geometry.z_max - geometry.z_min
-    for radius, axial in particle_rows(path):
+    for radius, axial, weight in particle_rows(path):
         valid += 1
         if not (
             0.0 <= radius <= geometry.r_max
@@ -203,7 +204,7 @@ def accumulate(
             int((axial - geometry.z_min) / z_span * bins_z),
         )
         ir = min(bins_r - 1, int(radius / geometry.r_max * bins_r))
-        histogram[ir * bins_z + iz] += 1
+        histogram[ir * bins_z + iz] += weight
 
         if len(sample) < max_points:
             sample.append((radius, axial))

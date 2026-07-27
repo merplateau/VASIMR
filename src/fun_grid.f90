@@ -351,6 +351,7 @@ subroutine grid_ini
     allocate(ptotal_m(m_start:m_end),max_eth(m_start:m_end))
     allocate(antenna_source_norm_m(1:4,m_start:m_end))
     allocate(pdf_ne_r(1:nr),pdf_ne_source_r(1:nrp),pdf_ne_z(1:nz),pdf_ne_source_z(1:nz))
+    allocate(pdf_ne_r_sample(1:nr),pdf_ne_source_r_sample(1:nrp))
     allocate(density_2D(1:nr,1:nz),Es_2D(1:nr,1:nz,1:2),Ek_ion_2D(1:nr,1:nz),te_2D(1:nr,1:nz),Ek_ion_2D_r(1:nr,1:nz))
     allocate(te_mhd(1:nr,1:nz),u_mhd(0:nr,0:nz,1:2),Q_ie(1:nr,1:nz),u_pic(1:nr,1:nz,1:2))
     s_drz=dr*dz
@@ -374,13 +375,15 @@ subroutine grid_ini
     ni_in_FDFD=0.0D0
     ! change
 
-    allocate (nu_depo(1:nr,1:nz,1:7), u2_depo(1:nr,1:nz,1:2), t_depo(1:nr,1:nz,1:2), n_depo(1:nr,1:nz))
+    allocate (nu_depo(1:nr,1:nz,1:7), u2_depo(1:nr,1:nz,1:2), t_depo(1:nr,1:nz,1:2), &
+        n_depo(1:nr,1:nz), n_eff_depo(1:nr,1:nz))
     allocate (nu_depo_in_FDFD(1:nr,1:nz,1:7), t_in_dielectric(1:nr,1:nz,1:4))
     allocate (vl_closure_prev(1:nr,1:nz))
     nu_depo=0.0d0
     u2_depo=0.0d0
     t_depo=0.0d0
     n_depo=0.0d0
+    n_eff_depo=0.0d0
     nu_depo_in_FDFD=0.0d0
     t_in_dielectric=0.0d0
     vl_closure_prev=vz0

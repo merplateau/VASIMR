@@ -182,6 +182,8 @@ def check_source_guards() -> None:
         "ir2=nrp_max",
         "if(.not.plasma_active_mask(ir_sm,iz_sm))then",
         "subroutine find_masked_boltzmann_Es",
+        "if(iz_mask<nz)has_z_plus=plasma_active_mask(ir_mask,iz_mask+1)",
+        "elseif(has_z_minus)then",
         "call normalize_active_cic(ir1,iz1,s3,s2,s1,s4,valid_particle)",
     )
     for token in required_particles:

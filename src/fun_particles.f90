@@ -1180,35 +1180,42 @@ subroutine find_masked_boltzmann_Es(log_n_eff)
     implicit none
     real*8, intent(in) :: log_n_eff(1:nr,1:nz)
     integer :: ir_mask,iz_mask
+    logical :: has_r_minus,has_r_plus,has_z_minus,has_z_plus
 
     Es_2D=0.0d0
     do iz_mask=iz_inject_plane,nz
         do ir_mask=1,nr_wall(iz_mask)
             if(.not.plasma_active_mask(ir_mask,iz_mask))cycle
+            has_r_minus=.false.
+            has_r_plus=.false.
+            has_z_minus=.false.
+            has_z_plus=.false.
+            if(ir_mask>1)has_r_minus=plasma_active_mask(ir_mask-1,iz_mask)
+            if(ir_mask<nr)has_r_plus=plasma_active_mask(ir_mask+1,iz_mask)
+            if(iz_mask>1)has_z_minus=plasma_active_mask(ir_mask,iz_mask-1)
+            if(iz_mask<nz)has_z_plus=plasma_active_mask(ir_mask,iz_mask+1)
             if(ir_mask==1)then
                 Es_2D(ir_mask,iz_mask,1)=0.0d0
-            elseif(ir_mask<nr .and. plasma_active_mask(ir_mask+1,iz_mask) .and. &
-                plasma_active_mask(ir_mask-1,iz_mask))then
+            elseif(has_r_plus .and. has_r_minus)then
                 Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask+1,iz_mask)-log_n_eff(ir_mask-1,iz_mask))/(2.0d0*dr)
-            elseif(plasma_active_mask(ir_mask-1,iz_mask))then
+            elseif(has_r_minus)then
                 Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask,iz_mask)-log_n_eff(ir_mask-1,iz_mask))/dr
-            elseif(ir_mask<nr .and. plasma_active_mask(ir_mask+1,iz_mask))then
+            elseif(has_r_plus)then
                 Es_2D(ir_mask,iz_mask,1)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask+1,iz_mask)-log_n_eff(ir_mask,iz_mask))/dr
             endif
 
             if(iz_mask==iz_inject_plane)then
                 Es_2D(ir_mask,iz_mask,2)=0.0d0
-            elseif(iz_mask<nz .and. plasma_active_mask(ir_mask,iz_mask+1) .and. &
-                plasma_active_mask(ir_mask,iz_mask-1))then
+            elseif(has_z_plus .and. has_z_minus)then
                 Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask,iz_mask+1)-log_n_eff(ir_mask,iz_mask-1))/(2.0d0*dz)
-            elseif(iz_mask<nz .and. plasma_active_mask(ir_mask,iz_mask+1))then
+            elseif(has_z_plus)then
                 Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask,iz_mask+1)-log_n_eff(ir_mask,iz_mask))/dz
-            elseif(plasma_active_mask(ir_mask,iz_mask-1))then
+            elseif(has_z_minus)then
                 Es_2D(ir_mask,iz_mask,2)=-te_2D(ir_mask,iz_mask) &
                     *(log_n_eff(ir_mask,iz_mask)-log_n_eff(ir_mask,iz_mask-1))/dz
             endif

@@ -213,9 +213,9 @@ def check_matrix_region_coverage_and_source_guards() -> None:
         "node_weight=plasma_node_rz_weight(ir,iz)",
         "local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)",
         "call repair_coupled_step_interface_regions(FindRegion)",
-        "region_map(nrp_source+1:nrp_max,iz_expansion-1)=2",
-        "region_map(nrp_source:nrp_max-1,iz_expansion)=1",
-        "region_map(nrp_max,iz_expansion)=9",
+        "region_map(nrp_source+1:nrp_max,nz_vac(1)-1)=2",
+        "region_map(nrp_source:nrp_max-1,nz_vac(1))=1",
+        "region_map(nrp_max,nz_vac(1))=9",
     )
     for token in required:
         require(token in source, f"missing step FDFD source guard: {token}")

@@ -1119,12 +1119,12 @@ subroutine repair_coupled_step_interface_regions(region_map)
     ! Restore ordinary vacuum rows immediately upstream and ordinary plasma
     ! rows on the first expanded plane.  Keep the two radial interfaces as
     ! Region 9, exactly as in each uniform cylindrical section.
-    region_map(nrp_source,iz_expansion-1)=9
+    region_map(nrp_source,nz_vac(1)-1)=9
     if(nrp_max>nrp_source)then
-        region_map(nrp_source+1:nrp_max,iz_expansion-1)=2
-        region_map(nrp_source:nrp_max-1,iz_expansion)=1
+        region_map(nrp_source+1:nrp_max,nz_vac(1)-1)=2
+        region_map(nrp_source:nrp_max-1,nz_vac(1))=1
     endif
-    region_map(nrp_max,iz_expansion)=9
+    region_map(nrp_max,nz_vac(1))=9
 end subroutine repair_coupled_step_interface_regions
 
 subroutine set(l1,sml1,Als,A1)

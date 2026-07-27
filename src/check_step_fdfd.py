@@ -217,8 +217,12 @@ def check_matrix_region_coverage_and_source_guards() -> None:
         require(token in source, f"missing step FDFD source guard: {token}")
     require("plasma_node_rz_weight=plasma_node_volume" in module, "missing shared power weight")
     require(
-        "coupled step geometry is not released for coupled production" in grid,
-        "RF production gate was removed without a runtime matrix solve",
+        "coupled step geometry is not released for coupled production" not in grid,
+        "obsolete mode-2 RF production gate is still present",
+    )
+    require(
+        "MCC is not released for coupled step geometry" in grid,
+        "mode-2 MCC safety gate is missing",
     )
 
 

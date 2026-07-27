@@ -205,11 +205,10 @@ subroutine grid_ini
             write(*,*) 'Set iswitch_electrostatic_field=0, iswitch_rf_solver=0, iswitch_mcc=0.'
             error stop 45
         endif
-        if(iswitch_wall_expansion==2 .and. &
-            (iswitch_electrostatic_field/=0 .or. iswitch_rf_solver/=0 .or. iswitch_mcc/=0))then
-            write(*,*) 'FATAL ERROR: coupled step geometry is not released for coupled production.'
-            write(*,*) 'Density/Es/FDFD dielectric and power integration do not yet consume its 2-D mask.'
-            write(*,*) 'For geometry-only validation set Es, RF, and MCC off.'
+        if(iswitch_wall_expansion==2 .and. iswitch_mcc/=0)then
+            write(*,*) 'FATAL ERROR: MCC is not released for coupled step geometry.'
+            write(*,*) 'The current MCC pairing model is not local to the 2-D plasma mask.'
+            write(*,*) 'Set iswitch_mcc=0 for the coupled step geometry.'
             error stop 52
         endif
     endif

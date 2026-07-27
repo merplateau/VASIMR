@@ -118,9 +118,9 @@ def build_step_geometry(
     )
     if maximum_index >= nr - 1:
         raise ValueError("one radial vacuum node is required outside the wall")
-    if electrostatic or rf_solver or mcc:
+    if mcc:
         raise ValueError(
-            "coupled step geometry remains gated until all field closures use its mask"
+            "MCC remains gated until collision pairing is local to the 2-D mask"
         )
 
     wall_indices = tuple(
@@ -280,7 +280,15 @@ def check_negative_namelists() -> None:
         else:
             raise AssertionError(f"invalid NML was accepted: {new}")
 
-    for switches in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+    for switches in ((1, 0, 0), (0, 1, 0), (1, 1, 0)):
+        geometry_from_namelist(
+            VALID_NML,
+            es=switches[0],
+            rf=switches[1],
+            mcc=switches[2],
+        )
+
+    for switches in ((0, 0, 1), (1, 1, 1)):
         try:
             geometry_from_namelist(
                 VALID_NML,
@@ -291,7 +299,7 @@ def check_negative_namelists() -> None:
         except ValueError:
             pass
         else:
-            raise AssertionError(f"unreleased coupled configuration accepted: {switches}")
+            raise AssertionError(f"unreleased MCC configuration accepted: {switches}")
 
 
 def check_source_guards() -> None:
@@ -313,8 +321,8 @@ def check_source_guards() -> None:
         "r_vac(2)=wall_expansion_max_radius",
         "nr_wall(iz_expansion:nz)=nrp_max",
         "plasma_active_mask(1:nr_wall(iz),iz)=.true.",
-        "coupled step geometry is not released for coupled production",
-        "Density/Es/FDFD dielectric and power integration do not yet consume its 2-D mask.",
+        "MCC is not released for coupled step geometry",
+        "The current MCC pairing model is not local to the 2-D plasma mask.",
     )
     for token in required_grid:
         require(token in grid, f"missing grid geometry guard: {token}")
@@ -335,7 +343,7 @@ def main() -> None:
     check_negative_namelists()
     check_source_guards()
     print(
-        "PASS gated coupled-step geometry, particle boundary, "
+        "PASS released Es/RF coupled-step geometry, particle boundary, "
         "mask and negative-NML regressions"
     )
 

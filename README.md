@@ -18,23 +18,23 @@ NML SHA256 -> case 名 -> EXE SHA256 -> build manifest
 2. 确认工作树干净，创建 annotated tag，例如：
 
    ```powershell
-   git tag -a v6.0.11 -m "VASIMR 6.0.11"
+   git tag -a v6.0.12 -m "VASIMR 6.0.12"
    ```
 
 3. 从这个 exact tag 编译一次正式版本：
 
    ```powershell
-   .\compile1.bat 6.0.11
+   .\compile1.bat 6.0.12
    ```
 
-4. 创建全新的 `D:\Data\nml\6.0.11@1.nml`。`outputDir`、
+4. 创建全新的 `D:\Data\nml\6.0.12@1.nml`。`outputDir`、
    `replayFieldDir`、`replayTrajectoryDir` 必须都以路径分隔符结尾，并指向
-   全新的同名目录 `D:\Data\6.0.11@1\`。
+   全新的同名目录 `D:\Data\6.0.12@1\`。
 5. 运行：
 
    ```powershell
-   .\run1.bat 6.0.11@1 --preflight-only
-   .\run1.bat 6.0.11@1
+   .\run1.bat 6.0.12@1 --preflight-only
+   .\run1.bat 6.0.12@1
    ```
 
 `compile1.bat` 会拒绝脏工作树、缺少或不匹配的 annotated tag，以及覆盖
@@ -82,8 +82,8 @@ python src\check_b0_scaling_mode.py
 python src\check_postprocess_ilin.py
 python src\check_postprocess_deposition.py
 .\check_zeta_runtime.bat
-python src\check_nml_case_isolation.py D:\Data\nml\6.0.11@1.nml
-python src\check_release_provenance.py D:\Data\6.0.11@1
+python src\check_nml_case_isolation.py D:\Data\nml\6.0.12@1.nml
+python src\check_release_provenance.py D:\Data\6.0.12@1
 python src\check_physics_validation.py --require-all
 ```
 
@@ -134,3 +134,5 @@ python src\summarize_case_history.py D:\Data\6.0.2@4 --tail 20
 - [6.0.11 Device Guard 构建落盘修复](PHYSICS_VALIDATION_6.0.11.md)：保留
   Windows 为可信编译器输出附加的系统信任属性，同时维持不可覆盖、tag/commit/hash
   一致的发布约束。
+- [6.0.12 耦合直角突扩发布](PHYSICS_VALIDATION_6.0.12.md)：解除 Es/RF 的二维
+  mask 门禁，用磁镜后注入基线做突扩几何单变量对照；MCC 仍保持显式门禁。

@@ -195,8 +195,12 @@ def check_source_guards() -> None:
     for token in required_initialization:
         require(token in initialization, f"missing analytic/source guard: {token}")
     require(
-        "coupled step geometry is not released for coupled production" in grid,
-        "mode-2 production gate was removed before FDFD closure",
+        "coupled step geometry is not released for coupled production" not in grid,
+        "obsolete mode-2 Es/RF production gate is still present",
+    )
+    require(
+        "MCC is not released for coupled step geometry" in grid,
+        "mode-2 MCC safety gate is missing",
     )
 
 

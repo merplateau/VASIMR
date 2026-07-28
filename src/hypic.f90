@@ -151,7 +151,7 @@ module the_whole_varibles
     integer*4 :: iswitch_electrostatic_field=1, iswitch_cancel_Es_before_peak=0
     integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
-    integer*4 :: matching_loading_resolution=10, initial_Irf_type=1
+    integer*4 :: matching_loading_resolution=10, fdfd_update_periods=10, initial_Irf_type=1
     real*8 :: match_loading_tau=20.0d0, initial_loading_guess=0.0d0
     real*8 :: irf_mean,n_mean=1
     real*8 :: rp,rp_source,rp_max,zp,d2r,d2z

@@ -36,6 +36,7 @@ subroutine initialize
         & i_switch_power_mode, &
         & power, &
         & matching_loading_resolution, &
+        & fdfd_update_periods, &
         & match_loading_tau, &
         & initial_Irf_type, &
         & initial_loading_guess, &
@@ -146,6 +147,7 @@ subroutine initialize
     power=1.0d3
     resistance=1.0d0
     matching_loading_resolution=10
+    fdfd_update_periods=10
     match_loading_tau=20.0d0
     initial_Irf_type=1
     initial_loading_guess=0.0d0
@@ -210,6 +212,10 @@ subroutine initialize
     if(matching_loading_resolution<1)then
         write(*,*) 'FATAL ERROR: matching_loading_resolution must be at least 1 RF period.'
         error stop 107
+    endif
+    if(fdfd_update_periods<1)then
+        write(*,*) 'FATAL ERROR: fdfd_update_periods must be at least 1 RF period.'
+        error stop 112
     endif
     if(.not.ieee_is_finite(match_loading_tau) .or. match_loading_tau<=0.0d0)then
         write(*,*) 'FATAL ERROR: match_loading_tau must be finite and positive in RF periods.'
@@ -472,7 +478,7 @@ subroutine initialize
     t_power_end=td*1.1d0
     dt_trf=1.0d-2 ! when zero, choose dt from tau_ion_predicted below
     tau_ion_predicted=1.0d-2 ! s; used to choose dt only when dt_trf=0
-    dt_run_fdfd=10.0d0*trf
+    dt_run_fdfd=real(fdfd_update_periods,8)*trf
     t_rec_evolution=1.0d0*trf
     t_rec_trajectory=trf/200.0d0
 
@@ -944,6 +950,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'antenna_target_total_power_W=',power
     write(iu,'(a,es26.17e3)') 'external_circuit_resistance_ohm=',resistance
     write(iu,'(a,i0)') 'matching_loading_resolution_periods=',matching_loading_resolution
+    write(iu,'(a,i0)') 'fdfd_update_periods=',fdfd_update_periods
     write(iu,'(a,es26.17e3)') 'match_loading_tau_periods=',match_loading_tau
     write(iu,'(a,i0)') 'initial_Irf_type=',initial_Irf_type
     write(iu,'(a,es26.17e3)') 'initial_loading_guess_ohm=',initial_loading_guess

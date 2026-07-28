@@ -298,53 +298,54 @@ end subroutine calculate_antenna_source_norm
 
 subroutine find_irf_now
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    real*8 p_loss, i_t0,max_d_irf,i_pre,i_min,i_max,t_transport,t_stop_change_Irf,ratio_dIrf
+    real*8 :: i_t0,i_pre,i_min,i_max,t_transport,ratio_dIrf,current_delta
+    real*8 :: field_current_sq
 
-    !constant total power mode
-    !! I(t0)^2*R+P_loss(t0)=P_total -> t0 means last time
-    !! I(t1)^2*R+P_loss(t1)=P_total -> t1 means this time
-    !!P_loss(t1)=P_loss(t0)*I(t1)**2/I(t0)**2
-    !!I(t1)=sqrt(P_total/(resistance+P_loss(t0)/I(t0)**2))
+    ! PIC RF work is the ion load seen during the completed power window.
+    ! Convert it to an equivalent resistance for the next-current estimate:
+    !   P_target = 0.5 I_peak^2 (R_circuit + R_ion),
+    !   R_ion = 2 max(P_RF,0) / I_field_peak^2.
+    ! Negative finite-sample RF work remains in the physics diagnostics but is
+    ! not allowed to turn this passive source controller into positive gain.
     t_transport=2.0d-4 !s
-    t_stop_change_Irf=5.0d-4 !s
-    ratio_dIrf=real(power_window_steps,8)*dt/t_transport
-    i_min=0.1 ;!A
-    i_max=5000 ;!A
-    if(t<t_power_on)then
+    ratio_dIrf=min(max(real(power_window_steps,8)*dt/t_transport,0.0d0),1.0d0)
+    i_min=0.1d0
+    i_max=5000.0d0
+
+    if(i_switch_power_mode==0)then
+        i_now=irf_set
+    elseif(t<t_power_on)then
         i_now=i_min
     else
-        i_t0=i_now
-        p_loss=sum(power_loss_ave(1:4))
-        i_pre=sqrt(2.0d0*power/(resistance+2.0d0*p_loss/i_t0**2))
-
-        !if(p_loss<power )then !chane Irf when xxx.i_pre>i_t0 .and. .and. t<t_stop_change_Irf
-        !max_d_irf=ratio_dIrf*i_pre
-        max_d_irf=ratio_dIrf*(i_pre-i_t0)
-        if(max_d_irf>20.)max_d_irf=20.
-
-        i_now=i_pre
-        if((i_now-i_t0)>max_d_irf)i_now=i_t0+max_d_irf
-        if(i_now<i_min)i_now=i_min
-        if(i_now>i_max)i_now=i_max
-        !endif
-        
-        !When t<td*1/4, adjust the antenna current by power.
-        !Then, find irf_mean by averaging irf during td/4*<t<td*1/2
-        !Using recursive relationship to find irf_mean: I_n=[(n-1)*I_(n-1)+I_n]/n
-        !Last, set a constant irf=irf_mean when t>td*1/2;
-        if(t<=td/4.0d0)then
-            irf_mean=i_now
-        elseif(t>td/4.0d0 .and. t<td/2.0d0)then
-            n_mean=n_mean+1;
-            irf_mean=((n_mean-1)*irf_mean+i_now)/n_mean
-        else !t>td*2/3 
-            i_now=irf_mean
+        i_t0=max(i_now,i_min)
+        field_current_sq=fdfd_current_peak*fdfd_current_peak
+        power_control_measured_rf_power=particle_rf_power
+        if(.not.ieee_is_finite(power_control_measured_rf_power))then
+            write(*,*) 'FATAL ERROR: nonfinite PIC RF power in fixed-power controller.'
+            error stop 106
         endif
-    endif
+        power_control_effective_rf_power=max(particle_rf_power,0.0d0)
+        power_control_load_resistance=0.0d0
+        if(field_current_sq>1.0d-20)then
+            power_control_load_resistance=2.0d0*power_control_effective_rf_power/field_current_sq
+        endif
+        if(.not.ieee_is_finite(power_control_load_resistance))then
+            write(*,*) 'FATAL ERROR: nonfinite RF load resistance in fixed-power controller.'
+            error stop 105
+        endif
 
-    !constant current mode
-    if(i_switch_power_mode==0 ) i_now=irf_set
+        i_pre=sqrt(2.0d0*power/(resistance+power_control_load_resistance))
+        power_control_requested_current=min(max(i_pre,i_min),i_max)
+        current_delta=ratio_dIrf*(power_control_requested_current-i_t0)
+        current_delta=min(max(current_delta,-20.0d0),20.0d0)
+        i_now=min(max(i_t0+current_delta,i_min),i_max)
+        power_control_estimated_total_power=0.5d0*i_now*i_now* &
+            (resistance+power_control_load_resistance)
+        power_control_update_count=power_control_update_count+1_8
+        call record_power_control_history
+    endif
 
     !find tau_E by set irf=0
     if(t>t_power_end)then
@@ -354,6 +355,31 @@ subroutine find_irf_now
 
     power_Joule=0.5D0*i_now**2*resistance;  ! W  (峰值电流，时均欧姆功率带 0.5)
 end subroutine find_irf_now
+
+subroutine record_power_control_history
+    use the_whole_varibles
+    implicit none
+    integer :: ios_power
+
+    if(iswitch_log/=1 .or. i_switch_power_mode/=1)return
+    if(power_control_update_count==1_8)then
+        open(unit=51,file=trim(outputDir)//trim('1power_control_history.dat'), &
+            status='replace',action='write',iostat=ios_power)
+        if(ios_power/=0)return
+        write(51,'(a)') '# Fixed-total-power feedback uses nonnegative PIC ion RF power as a passive load.'
+        write(51,'(a)') '# t_s periods it target_W measured_P_RF_W effective_P_RF_W ' // &
+            'R_load_ohm requested_Ipeak_A applied_Ipeak_A circuit_Joule_W estimated_total_W field_Ipeak_A'
+    else
+        open(unit=51,file=trim(outputDir)//trim('1power_control_history.dat'), &
+            status='unknown',position='append',action='write',iostat=ios_power)
+        if(ios_power/=0)return
+    endif
+    write(51,'(2(es24.16e3,1x),i0,1x,9(es24.16e3,1x))') &
+        t,t/trf,it,power,power_control_measured_rf_power,power_control_effective_rf_power, &
+        power_control_load_resistance,power_control_requested_current,i_now, &
+        0.5d0*i_now*i_now*resistance,power_control_estimated_total_power,fdfd_current_peak
+    close(51)
+end subroutine record_power_control_history
 
 subroutine update_and_calculate
     use the_whole_varibles

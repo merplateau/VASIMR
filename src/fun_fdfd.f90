@@ -197,7 +197,7 @@ subroutine find_Dielectric_tensor
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer*8::n_err,n_sec
-    real*8::ikap,vl,vl_pic,fcr,err_kap
+    real*8::ikap,vl,vl_pic,fcr,err_kap,raw_ion_anisotropy,effective_ion_temperature
     real*8::tpp(1:2,1:2)! parallel or perp; i or e ; eV
     real*8::ti_ll,ti_perp,te_ll,te_perp
     complex*16::err_now,kap1,kap2,kapt,scat
@@ -270,6 +270,9 @@ subroutine find_Dielectric_tensor
     fdfd_ion_min_density=0.0d0
     fdfd_ion_min_b=0.0d0
 
+
+    fdfd_refined_temperature_node_count=0_8
+    fdfd_max_raw_ion_anisotropy=0.0d0
 
     do ir=1,nr
         do iz=1,nz
@@ -385,6 +388,29 @@ subroutine find_Dielectric_tensor
                     if (t_depo(ir,iz,2)>=TminLim) tpp(2,1) = t_depo(ir,iz,2)
                 endif
             end if
+
+            ! This optional refinement acts only on the temporary ion
+            ! temperatures passed into the dielectric tensor.  It does not
+            ! overwrite the accumulated PIC moments in t_depo.
+            raw_ion_anisotropy=tpp(2,1)/max(tpp(1,1),tiny(1.0d0))
+            fdfd_max_raw_ion_anisotropy=max(fdfd_max_raw_ion_anisotropy,raw_ion_anisotropy)
+            select case(refine_T_before_diel_type)
+            case(1)
+                if(tpp(2,1)/=tpp(1,1))fdfd_refined_temperature_node_count= &
+                    fdfd_refined_temperature_node_count+1_8
+                tpp(2,1)=tpp(1,1)
+            case(2)
+                if(raw_ion_anisotropy>anisotropy_limit)then
+                    tpp(2,1)=tpp(1,1)*anisotropy_limit
+                    fdfd_refined_temperature_node_count=fdfd_refined_temperature_node_count+1_8
+                endif
+            case(3)
+                effective_ion_temperature=(tpp(1,1)+2.0d0*tpp(2,1))/3.0d0
+                if(tpp(2,1)/=tpp(1,1))fdfd_refined_temperature_node_count= &
+                    fdfd_refined_temperature_node_count+1_8
+                tpp(1,1)=effective_ion_temperature
+                tpp(2,1)=effective_ion_temperature
+            end select
 
             t_in_dielectric(ir,iz,1) = tpp(1,1)
             t_in_dielectric(ir,iz,2) = tpp(2,1)

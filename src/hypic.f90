@@ -112,6 +112,8 @@ module the_whole_varibles
     ! response, while the kinetic-electron model 4 remains collisionless.
     integer :: iswitch_fdfd_electron_collisions = 0
     integer :: iswitch_v_closure_type
+    integer*4 :: refine_T_before_diel_type=0
+    real*8 :: anisotropy_limit=9.0d0
     integer :: k_closure_type = 1
     real*8 :: bz_max,ti_ini,te_ini,pn,B0_correction_factor,B_resonance,t_power_on,nn,max_density_set,ni_ave_ratio
     real*8 :: b0_static_scale_factor=1.0d0,b0_auto_scale_factor=1.0d0
@@ -121,6 +123,12 @@ module the_whole_varibles
     integer*4 :: b0_resonance_root_count=0,b0_resonance_active_root_count=0
     integer*4 :: b0_resonant_interval_count=0
     real*8 :: power,i_now,power_Joule,resistance,irf_set,irf2_set,t_power_end,Te_set,k_constant=20.0d0
+    real*8 :: power_control_measured_rf_power=0.0d0
+    real*8 :: power_control_effective_rf_power=0.0d0
+    real*8 :: power_control_load_resistance=0.0d0
+    real*8 :: power_control_requested_current=0.0d0
+    real*8 :: power_control_estimated_total_power=0.0d0
+    integer(kind=8) :: power_control_update_count=0_8
     real*8 :: width_ne_r,width_ne_z,z_inject_cener ,r_inject_cener,width_ne_source_r,width_ne_source_z
     real*8 :: z_inject_plane=huge(1.0d0)
     ! One-based grid node that represents the PIC inlet.  The physical PIC
@@ -394,6 +402,8 @@ module the_whole_varibles
     
     real*8,allocatable :: nu_depo(:,:,:), u2_depo(:,:,:), t_depo(:,:,:), n_depo(:,:), n_eff_depo(:,:), vl_closure_prev(:,:)
     real*8,allocatable :: nu_depo_in_FDFD(:,:,:), t_in_dielectric(:,:,:)
+    integer(kind=8) :: fdfd_refined_temperature_node_count=0_8
+    real*8 :: fdfd_max_raw_ion_anisotropy=0.0d0
     integer*4 :: statistic_trigger=0, statistic_acc_number=0, statistic_ready=0
 
     real*8 :: Ti_inj_perp, Ti_inj_para

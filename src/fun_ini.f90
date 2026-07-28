@@ -19,6 +19,8 @@ subroutine initialize
         & iswitch_fdfd_electron_collisions, &
         & iswitch_v_closure_type, &
         & iswitch_T_closure_type, &
+        & refine_T_before_diel_type, &
+        & anisotropy_limit, &
         & k_closure_type, &
         & k_constant, &
         & till_uni, &
@@ -31,6 +33,8 @@ subroutine initialize
         & iswitch_analytic_profile, &
         & iswitch_mcc, &
         & iswitch_antenna_type, &
+        & i_switch_power_mode, &
+        & power, &
         & irf_set, &
         & resistance, &
         & i_switch_B0, &
@@ -132,6 +136,11 @@ subroutine initialize
     ! default value, can be changed by namelist
     iswitch_v_closure_type=1
     iswitch_T_closure_type=0
+    refine_T_before_diel_type=0
+    anisotropy_limit=9.0d0
+    i_switch_power_mode=0
+    power=1.0d3
+    resistance=1.0d0
     alpha_v=1.0d0
     closure_min_effective_particles=0.0d0
     density_floor_fraction=1.0d-4
@@ -177,6 +186,26 @@ subroutine initialize
     if(closure_min_effective_particles<0.0d0)then
         write(*,*) 'FATAL ERROR: closure_min_effective_particles must be non-negative.'
         error stop 96
+    endif
+    if(i_switch_power_mode<0 .or. i_switch_power_mode>1)then
+        write(*,*) 'FATAL ERROR: i_switch_power_mode must be 0 (fixed current) or 1 (fixed total power).'
+        error stop 100
+    endif
+    if(.not.ieee_is_finite(resistance) .or. resistance<=0.0d0)then
+        write(*,*) 'FATAL ERROR: external circuit resistance must be finite and positive.'
+        error stop 101
+    endif
+    if(i_switch_power_mode==1 .and. (.not.ieee_is_finite(power) .or. power<=0.0d0))then
+        write(*,*) 'FATAL ERROR: fixed total power must be finite and positive.'
+        error stop 102
+    endif
+    if(refine_T_before_diel_type<0 .or. refine_T_before_diel_type>3)then
+        write(*,*) 'FATAL ERROR: refine_T_before_diel_type must be 0, 1, 2, or 3.'
+        error stop 103
+    endif
+    if(.not.ieee_is_finite(anisotropy_limit) .or. anisotropy_limit<1.0d0)then
+        write(*,*) 'FATAL ERROR: anisotropy_limit must be finite and at least 1.'
+        error stop 104
     endif
     if(.not.(convergeGateCV>0.0d0) .or. .not.(convergeGateS>0.0d0) .or. &
         convergeGateTrf<0)then
@@ -368,15 +397,13 @@ subroutine initialize
     !                    =11, dual-strip right helical
     !iswitch_antenna_type=1 !@namelist
 
-    !important: this version only tests i_switch_power_mode=0. !!!
-
-    i_switch_power_mode=0;
-    !1:set constant total power; 0: set constant current Irf
+    ! i_switch_power_mode=1: feedback-control the peak antenna current so that
+    ! circuit Joule power plus measured PIC ion RF power approaches power.
+    ! i_switch_power_mode=0: hold the peak antenna current at irf_set.
 
     !irf_set=500; !@namelist
     !A    use when i_switch_power_mode=0;
 
-    power=1e3;             !W    use when i_switch_power_mode=1;
     !resistance=1 !@namelist
     !ohm, antenna resistance,   use when i_switch_power_mode=1;
 
@@ -537,9 +564,9 @@ subroutine initialize
     if(i_switch_power_mode==0)then
         i_now=irf_set
     else
-        ! irf_set is a peak sinusoidal current: <I(t)^2> = I_peak^2/2.
-        irf_set=sqrt(2.0d0*power/resistance);
-        i_now=irf_set;
+        ! Start from the passive no-plasma-load solution.  The controller uses
+        ! peak sinusoidal current, so <I(t)^2> = I_peak^2/2.
+        i_now=sqrt(2.0d0*power/resistance)
     endif
 
     power_Joule=0.5D0*i_now**2*resistance;  ! W  (峰值电流，时均欧姆功率带 0.5)
@@ -871,7 +898,12 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
     write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
     write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
+    write(iu,'(a,i0)') 'antenna_power_control_mode=',i_switch_power_mode
+    write(iu,'(a,es26.17e3)') 'antenna_target_total_power_W=',power
     write(iu,'(a,es26.17e3)') 'external_circuit_resistance_ohm=',resistance
+    write(iu,'(a)') 'antenna_power_feedback=PIC_ion_RF_power_window'
+    write(iu,'(a,i0)') 'refine_T_before_diel_type=',refine_T_before_diel_type
+    write(iu,'(a,es26.17e3)') 'anisotropy_limit=',anisotropy_limit
     write(iu,'(a)') 'loading_definition=2P_over_requested_peak_current_squared'
     write(iu,'(a)') 'antenna_source_norm_history=1antenna_source_history.dat'
     write(iu,'(a)') 'antenna_source_norm_definition=2pi_integral_abs_Jm_squared_r_dr_dz_at_unit_peak_current'

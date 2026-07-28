@@ -587,7 +587,8 @@ subroutine record_dielectric_health_history
         if(ios_diag/=0)return
         write(49,'(a)') '# Local tensor health is evaluated before field rotation; powers are after antenna-current scaling.'
         write(49,'(a)') '# Negative species power is retained, never clipped.  zeta columns are n=-1,0,+1 ion harmonics.'
-        write(49,'(a)') '# t_s periods it maxwellcount min_ir min_iz min_r_m min_z_m ' // &
+        write(49,'(a)') '# t_s periods it maxwellcount min_ir min_iz refine_T_type refined_node_count ' // &
+            'max_raw_Tperp_over_Tparallel anisotropy_limit min_r_m min_z_m ' // &
             'min_ion_Hsigma_eigenvalue_Spm zeta_minus zeta_zero zeta_plus ' // &
             'Tion_parallel_eV Tion_perp_eV v_parallel_mps n_depo_cell_particles ' // &
             'density_m-3 B_T Pion_positive_W Pion_negative_W Pelectron_positive_W ' // &
@@ -598,8 +599,10 @@ subroutine record_dielectric_health_history
         if(ios_diag/=0)return
     endif
 
-    write(49,'(2(es24.16e3,1x),4(i0,1x),18(es24.16e3,1x))') &
+    write(49,'(2(es24.16e3,1x),6(i0,1x),20(es24.16e3,1x))') &
         t,t/trf,it,maxwellcount,fdfd_ion_min_ir,fdfd_ion_min_iz, &
+        refine_T_before_diel_type,fdfd_refined_temperature_node_count, &
+        fdfd_max_raw_ion_anisotropy,anisotropy_limit, &
         fdfd_ion_min_r,fdfd_ion_min_z,fdfd_ion_min_dissipative_eigenvalue, &
         fdfd_ion_min_zeta(1),fdfd_ion_min_zeta(2),fdfd_ion_min_zeta(3), &
         fdfd_ion_min_t_parallel,fdfd_ion_min_t_perp,fdfd_ion_min_v_parallel, &

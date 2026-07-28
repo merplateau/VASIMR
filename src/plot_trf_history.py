@@ -2,9 +2,10 @@
 """Plot coupled VASIMR histories against RF periods and estimate phase lags.
 
 The solver writes diagnostics at different cadences.  This script keeps the
-native samples for plotting, but performs phase analysis on a common 10-trf
-grid.  W/LOS is averaged over the preceding controller interval, avoiding
-false sub-period precision from interpolation.
+native samples for plotting, infers the controller/FDFD cadence from the
+loading history, and performs phase analysis on that common grid.  W/LOS is
+averaged over the preceding controller interval, avoiding false sub-period
+precision from interpolation.
 
 Example
 -------
@@ -223,7 +224,12 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     pabs = loading["P_ABS_mohm"][particle]
     pdep_x = loading_periods[fdfd]
     pdep = loading["P_DEP_mohm"][fdfd]
-    pdep_x = np.rint(pdep_x / 10.0) * 10.0
+    cadence_candidates = np.diff(pabs_x)
+    cadence_candidates = cadence_candidates[cadence_candidates > 1.0e-6]
+    cadence = float(np.median(cadence_candidates))
+    if not np.isfinite(cadence) or cadence <= 0.0:
+        raise ValueError("Cannot infer positive controller/FDFD cadence")
+    pdep_x = np.rint(pdep_x / cadence) * cadence
 
     perf_x = perf["periods"]
     wall = perf["wall_to_injected_percent"]
@@ -232,10 +238,10 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     transmission = 100.0 * perf["window_transmission"]
 
     end = min(np.max(pabs_x), np.max(pdep_x), np.max(perf_x), np.max(power["periods"]))
-    start = max(tail_start, 10.0 * np.ceil(np.min(pabs_x) / 10.0))
-    grid = np.arange(start, 10.0 * np.floor(end / 10.0) + 0.1, 10.0)
+    start = max(tail_start, cadence * np.ceil(np.min(pabs_x) / cadence))
+    grid = np.arange(start, cadence * np.floor(end / cadence) + 0.1, cadence)
     aligned = {
-        "W_LOS_10trf_mean_percent": preceding_mean(perf_x, wall, grid, 10.0),
+        "W_LOS_window_mean_percent": preceding_mean(perf_x, wall, grid, cadence),
         "W_LOS_1trf_at_refresh_percent": nearest(perf_x, wall, grid, 0.6),
         "P_ABS_mohm": nearest(pabs_x, pabs, grid, 0.1),
         "P_DEP_mohm": nearest(pdep_x, pdep, grid, 0.1),
@@ -243,36 +249,36 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
         "IRF_A": nearest(power["periods"], power["applied_Ipeak_A"], grid, 0.1),
         "PIC_RF_kW": nearest(power["periods"], power["measured_P_RF_W"] / 1000.0, grid, 0.1),
         "RAW_ANISOTROPY": nearest(
-            np.rint(dielectric["periods"] / 10.0) * 10.0,
+            np.rint(dielectric["periods"] / cadence) * cadence,
             dielectric["max_raw_Tperp_over_Tparallel"],
             grid,
             0.1,
         ),
         "REFINED_NODES": nearest(
-            np.rint(dielectric["periods"] / 10.0) * 10.0,
+            np.rint(dielectric["periods"] / cadence) * cadence,
             dielectric["refined_node_count"],
             grid,
             0.1,
         ),
     }
     phase_drivers = {
-        "P_ABS_mohm": "W_LOS_10trf_mean_percent",
+        "P_ABS_mohm": "W_LOS_window_mean_percent",
         "P_DEP_mohm": "W_LOS_1trf_at_refresh_percent",
         "N_ACT": "W_LOS_1trf_at_refresh_percent",
-        "IRF_A": "W_LOS_10trf_mean_percent",
-        "PIC_RF_kW": "W_LOS_10trf_mean_percent",
+        "IRF_A": "W_LOS_window_mean_percent",
+        "PIC_RF_kW": "W_LOS_window_mean_percent",
         "RAW_ANISOTROPY": "W_LOS_1trf_at_refresh_percent",
         "REFINED_NODES": "W_LOS_1trf_at_refresh_percent",
     }
     phase = {}
     for name, driver_name in phase_drivers.items():
-        phase[name] = phase_result(aligned[driver_name], aligned[name], 10.0, 5)
+        phase[name] = phase_result(aligned[driver_name], aligned[name], cadence, 5)
         phase[name]["driver"] = driver_name
     summary = {
         "case": case_dir.name,
         "analysis_tail_start_trf": start,
         "analysis_tail_end_trf": float(grid[-1]),
-        "cadence_trf": 10.0,
+        "cadence_trf": cadence,
         "lag_sign_convention": "positive lag means W/LOS leads the response",
         "phase": phase,
     }
@@ -381,9 +387,9 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
                     COLORS[0],
                 ),
                 (
-                    "W/LOS 10-trf mean",
+                    f"W/LOS {cadence:g}-trf mean",
                     grid,
-                    detrend(aligned["W_LOS_10trf_mean_percent"]),
+                    detrend(aligned["W_LOS_window_mean_percent"]),
                     COLORS[4],
                 ),
                 (
@@ -413,13 +419,13 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     for index, name in enumerate(correlation_names):
         driver = aligned[phase_drivers[name]]
         lags, corr = lag_correlation(detrend(driver), detrend(aligned[name]), 5)
-        correlation_series.append((name, lags * 10.0, corr, COLORS[index]))
+        correlation_series.append((name, lags * cadence, corr, COLORS[index]))
     panels.append(
         (
             "Lag correlation; positive lag means W/LOS leads",
             "Pearson correlation",
             correlation_series,
-            (-50.0, 50.0),
+            (-5.0 * cadence, 5.0 * cadence),
         )
     )
     for box, panel in zip(boxes, panels):

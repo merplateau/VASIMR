@@ -148,7 +148,7 @@ subroutine display_main
                 deposited_loading=2.0d0*sum(ptotal_species_applied)/(fdfd_current_peak**2)*1.0d3
 
             if (.not. first_log_display) then
-                write(*,'(a)',advance='no') esc//'[19A'
+                write(*,'(a)',advance='no') esc//'[21A'
             endif
 
             ! 所有行固定宽度，每行恰好 72 列(=分隔线宽)，单位占最后5列(首列空格)
@@ -172,6 +172,10 @@ subroutine display_main
             write(*, "(a,' ISP/G, ISP/P',38x,f7.1,', ',f7.1,' s   ')") &
                 esc//'[2K', ISP_global, ISP_plume
             write(*, "(a,' N/ACT',53x,i8,' -   ')") esc//'[2K', n_active
+            write(*, "(a,' IRF/N, IRF/T',38x,f7.1,', ',f7.1,' A   ')") &
+                esc//'[2K', fdfd_current_peak, power_control_requested_current
+            write(*, "(a,' W/LOS, R/LOS',38x,f7.2,', ',f7.2,' %   ')") &
+                esc//'[2K', wall_loss_percent, pre_expansion_wall_fraction_percent
             write(*, "(a,' CV,    S',46x,i3,'%, ',f6.2,' %   ')") &
                 esc//'[2K', nint(loading_cv_percent), loading_s_percent
             write(*, "(a)") esc//'[2K'
@@ -770,7 +774,8 @@ subroutine initialize_performance_history
     write(45,'(a)') '# Numerical losses are counted but excluded from physical momentum and energy fluxes.'
     write(45,'(a)') '# Window transmission can show transit-delay excursions; aggregate counts over a stable tail for comparison.'
     write(45,'(a)') '# t_s periods it n_active interval_dt_s injected_count source_return_count ' // &
-        'downstream_count wall_count baffle_count numerical_count mdot_in_kgps mdot_downstream_kgps ' // &
+        'downstream_count wall_count wall_before_expansion_count baffle_count numerical_count ' // &
+        'wall_to_injected_percent wall_before_expansion_fraction_percent mdot_in_kgps mdot_downstream_kgps ' // &
         'window_transmission injection_momentum_flux_N source_return_momentum_flux_N ' // &
         'downstream_momentum_flux_N wall_momentum_flux_N baffle_momentum_flux_N ' // &
         'thrust_transmitted_increment_N thrust_downstream_plume_N isp_global_s isp_plume_s ' // &
@@ -815,9 +820,11 @@ subroutine record_performance_history(perf_dt,mdot_in,mdot_out)
     open(unit=45,file=trim(outputDir)//trim('1performance_history.dat'), &
         status='unknown',position='append',action='write',iostat=ierror_log)
     if(ierror_log/=0)return
-    write(45,'(2(es24.16e3,1x),2(i0,1x),30(es24.16e3,1x))') &
+    write(45,'(2(es24.16e3,1x),2(i0,1x),33(es24.16e3,1x))') &
         t,t/trf,it,n_active,perf_dt,perf_inject_count,perf_source_return_count, &
-        perf_exit_count,perf_wall_count,perf_baffle_count,perf_numerical_count, &
+        perf_exit_count,perf_wall_count,perf_wall_before_expansion_count, &
+        perf_baffle_count,perf_numerical_count,wall_loss_percent, &
+        pre_expansion_wall_fraction_percent, &
         mdot_in,mdot_out,count_transmission, &
         momentum_scale*perf_inject_momentum_z, &
         momentum_scale*perf_source_return_momentum_z, &

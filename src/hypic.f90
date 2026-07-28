@@ -151,6 +151,8 @@ module the_whole_varibles
     integer*4 :: iswitch_electrostatic_field=1, iswitch_cancel_Es_before_peak=0
     integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
+    integer*4 :: matching_loading_resolution=10, initial_Irf_type=1
+    real*8 :: match_loading_tau=20.0d0, initial_loading_guess=0.0d0
     real*8 :: irf_mean,n_mean=1
     real*8 :: rp,rp_source,rp_max,zp,d2r,d2z
     real*8 :: dr,dz,rs,rd,rl,zs,zd,zl,ra,za,r1,drz,dr22,dz22,dr_2,dz_2
@@ -206,7 +208,9 @@ module the_whole_varibles
     real*8 :: perf_source_gain_z=0.0d0
     real*8 :: perf_exit_count=0.0d0, perf_inject_count=0.0d0, perf_t0=0.0d0
     real*8 :: perf_source_return_count=0.0d0, perf_wall_count=0.0d0
+    real*8 :: perf_wall_before_expansion_count=0.0d0
     real*8 :: perf_baffle_count=0.0d0, perf_numerical_count=0.0d0
+    real*8 :: wall_loss_percent=0.0d0, pre_expansion_wall_fraction_percent=0.0d0
     real*8 :: perf_inject_energy_eV=0.0d0, perf_source_return_energy_eV=0.0d0
     real*8 :: perf_exit_energy_eV=0.0d0, perf_wall_energy_eV=0.0d0
     real*8 :: perf_baffle_energy_eV=0.0d0
@@ -483,6 +487,7 @@ Program hypic
     use the_whole_varibles
     implicit none
     integer :: argc
+    logical :: fdfd_refresh_due
 
     argc = command_argument_count()
     if (argc < 1) then
@@ -522,8 +527,17 @@ Program hypic
         it=it+1
         t=real(it,8)*dt
 
-        if(iswitch_rf_solver==1 .and. mod(it,fdfd_interval_steps)==0 .and. &
-            it>rf_power_on_step .and. it<=rf_power_end_step)then
+        if(i_switch_power_mode==1)then
+            ! Apply the command computed at the end of a loading window on the
+            ! immediately following particle step.  This removes one complete
+            ! controller-window delay without changing fixed-current timing.
+            fdfd_refresh_due=mod(it-1,fdfd_interval_steps)==0 .and. &
+                it-1>rf_power_on_step .and. it-1<=rf_power_end_step
+        else
+            fdfd_refresh_due=mod(it,fdfd_interval_steps)==0 .and. &
+                it>rf_power_on_step .and. it<=rf_power_end_step
+        endif
+        if(iswitch_rf_solver==1 .and. fdfd_refresh_due)then
             call prepareStatisticForFDFD
             call set_ne_Te
             call maxwell_FDFD

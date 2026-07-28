@@ -1788,6 +1788,10 @@ subroutine register_particle_loss(iloss,loss_detail)
                 perf_wall_count=perf_wall_count+particle_weight_ratio(ip)
                 perf_wall_energy_eV=perf_wall_energy_eV+particle_weight_ratio(ip)*kinetic_energy_eV
             endif
+            if((iswitch_wall_expansion==1 .or. iswitch_wall_expansion==2) .and. &
+                x(ip,3)<wall_expansion_z)then
+                perf_wall_before_expansion_count=perf_wall_before_expansion_count+particle_weight_ratio(ip)
+            endif
         case(4)
             perf_numerical_count=perf_numerical_count+particle_weight_ratio(ip)
         end select
@@ -1852,6 +1856,12 @@ subroutine update_performance_period
         ISP_plume=0.0d0
     endif
 
+    wall_loss_percent=0.0d0
+    pre_expansion_wall_fraction_percent=0.0d0
+    if(perf_inject_count>0.0d0)wall_loss_percent=100.0d0*perf_wall_count/perf_inject_count
+    if(perf_wall_count>0.0d0)pre_expansion_wall_fraction_percent= &
+        100.0d0*perf_wall_before_expansion_count/perf_wall_count
+
     call record_performance_history(perf_dt,mdot_in,mdot_out)
 
     perf_exit_momentum_z=0.0d0
@@ -1864,6 +1874,7 @@ subroutine update_performance_period
     perf_inject_count=0.0d0
     perf_source_return_count=0.0d0
     perf_wall_count=0.0d0
+    perf_wall_before_expansion_count=0.0d0
     perf_baffle_count=0.0d0
     perf_numerical_count=0.0d0
     perf_inject_energy_eV=0.0d0

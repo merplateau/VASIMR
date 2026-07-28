@@ -35,6 +35,10 @@ subroutine initialize
         & iswitch_antenna_type, &
         & i_switch_power_mode, &
         & power, &
+        & matching_loading_resolution, &
+        & match_loading_tau, &
+        & initial_Irf_type, &
+        & initial_loading_guess, &
         & irf_set, &
         & resistance, &
         & i_switch_B0, &
@@ -141,6 +145,10 @@ subroutine initialize
     i_switch_power_mode=0
     power=1.0d3
     resistance=1.0d0
+    matching_loading_resolution=10
+    match_loading_tau=20.0d0
+    initial_Irf_type=1
+    initial_loading_guess=0.0d0
     alpha_v=1.0d0
     closure_min_effective_particles=0.0d0
     density_floor_fraction=1.0d-4
@@ -198,6 +206,27 @@ subroutine initialize
     if(i_switch_power_mode==1 .and. (.not.ieee_is_finite(power) .or. power<=0.0d0))then
         write(*,*) 'FATAL ERROR: fixed total power must be finite and positive.'
         error stop 102
+    endif
+    if(matching_loading_resolution<1)then
+        write(*,*) 'FATAL ERROR: matching_loading_resolution must be at least 1 RF period.'
+        error stop 107
+    endif
+    if(.not.ieee_is_finite(match_loading_tau) .or. match_loading_tau<=0.0d0)then
+        write(*,*) 'FATAL ERROR: match_loading_tau must be finite and positive in RF periods.'
+        error stop 108
+    endif
+    if(initial_Irf_type<0 .or. initial_Irf_type>2)then
+        write(*,*) 'FATAL ERROR: initial_Irf_type must be 0, 1, or 2.'
+        error stop 109
+    endif
+    if(.not.ieee_is_finite(initial_loading_guess) .or. initial_loading_guess<0.0d0)then
+        write(*,*) 'FATAL ERROR: initial_loading_guess must be finite and non-negative.'
+        error stop 110
+    endif
+    if(i_switch_power_mode==1 .and. initial_Irf_type==0 .and. &
+        (.not.ieee_is_finite(irf_set) .or. irf_set<=0.0d0))then
+        write(*,*) 'FATAL ERROR: initial_Irf_type=0 requires a finite positive irf_set.'
+        error stop 111
     endif
     if(refine_T_before_diel_type<0 .or. refine_T_before_diel_type>3)then
         write(*,*) 'FATAL ERROR: refine_T_before_diel_type must be 0, 1, 2, or 3.'
@@ -564,10 +593,19 @@ subroutine initialize
     if(i_switch_power_mode==0)then
         i_now=irf_set
     else
-        ! Start from the passive no-plasma-load solution.  The controller uses
-        ! peak sinusoidal current, so <I(t)^2> = I_peak^2/2.
-        i_now=sqrt(2.0d0*power/resistance)
+        ! The controller uses peak sinusoidal current:
+        ! <I(t)^2> = I_peak^2/2.
+        select case(initial_Irf_type)
+        case(0)
+            i_now=irf_set
+        case(1)
+            ! Initial plasma loading is estimated equal to circuit resistance.
+            i_now=sqrt(power/resistance)
+        case(2)
+            i_now=sqrt(2.0d0*power/(resistance+initial_loading_guess))
+        end select
     endif
+    power_control_requested_current=i_now
 
     power_Joule=0.5D0*i_now**2*resistance;  ! W  (峰值电流，时均欧姆功率带 0.5)
     nn=max_density_set*0.01;
@@ -612,7 +650,11 @@ subroutine initialize
     schedule_steps_8=int(diagnostic_interval_periods,8)*int(steps_per_rf_period,8)
     if(schedule_steps_8>int(huge(diagnostic_interval_steps),8))error stop 34
     diagnostic_interval_steps=int(schedule_steps_8,4)
-    schedule_steps_8=int(power_window_periods,8)*int(steps_per_rf_period,8)
+    if(i_switch_power_mode==1)then
+        schedule_steps_8=int(matching_loading_resolution,8)*int(steps_per_rf_period,8)
+    else
+        schedule_steps_8=int(power_window_periods,8)*int(steps_per_rf_period,8)
+    endif
     if(schedule_steps_8>int(huge(power_window_steps),8))error stop 35
     power_window_steps=int(schedule_steps_8,4)
 
@@ -901,6 +943,10 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'antenna_power_control_mode=',i_switch_power_mode
     write(iu,'(a,es26.17e3)') 'antenna_target_total_power_W=',power
     write(iu,'(a,es26.17e3)') 'external_circuit_resistance_ohm=',resistance
+    write(iu,'(a,i0)') 'matching_loading_resolution_periods=',matching_loading_resolution
+    write(iu,'(a,es26.17e3)') 'match_loading_tau_periods=',match_loading_tau
+    write(iu,'(a,i0)') 'initial_Irf_type=',initial_Irf_type
+    write(iu,'(a,es26.17e3)') 'initial_loading_guess_ohm=',initial_loading_guess
     write(iu,'(a)') 'antenna_power_feedback=PIC_ion_RF_power_window'
     write(iu,'(a,i0)') 'refine_T_before_diel_type=',refine_T_before_diel_type
     write(iu,'(a,es26.17e3)') 'anisotropy_limit=',anisotropy_limit
@@ -1575,6 +1621,7 @@ subroutine power_ini
     perf_inject_count = 0.0d0
     perf_source_return_count = 0.0d0
     perf_wall_count = 0.0d0
+    perf_wall_before_expansion_count = 0.0d0
     perf_baffle_count = 0.0d0
     perf_numerical_count = 0.0d0
     perf_inject_energy_eV = 0.0d0
@@ -1582,6 +1629,8 @@ subroutine power_ini
     perf_exit_energy_eV = 0.0d0
     perf_wall_energy_eV = 0.0d0
     perf_baffle_energy_eV = 0.0d0
+    wall_loss_percent = 0.0d0
+    pre_expansion_wall_fraction_percent = 0.0d0
     perf_t0 = t
     loading_stability_data(:,1:20)=0.0d0
     loading_cv_history(1:20)=0.0d0

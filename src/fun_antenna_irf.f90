@@ -300,7 +300,7 @@ subroutine find_irf_now
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    real*8 :: i_t0,i_pre,i_min,i_max,t_transport,ratio_dIrf,current_delta
+    real*8 :: i_t0,i_pre,i_min,i_max,ratio_dIrf,current_delta
     real*8 :: field_current_sq
 
     ! PIC RF work is the ion load seen during the completed power window.
@@ -309,15 +309,17 @@ subroutine find_irf_now
     !   R_ion = 2 max(P_RF,0) / I_field_peak^2.
     ! Negative finite-sample RF work remains in the physics diagnostics but is
     ! not allowed to turn this passive source controller into positive gain.
-    t_transport=2.0d-4 !s
-    ratio_dIrf=min(max(real(power_window_steps,8)*dt/t_transport,0.0d0),1.0d0)
+    ratio_dIrf=min(max(real(matching_loading_resolution,8)/match_loading_tau,0.0d0),1.0d0)
     i_min=0.1d0
     i_max=5000.0d0
 
     if(i_switch_power_mode==0)then
         i_now=irf_set
-    elseif(t<t_power_on)then
-        i_now=i_min
+    elseif(it<=rf_power_on_step)then
+        ! Do not interpret the RF-off power window as a zero-load plasma
+        ! measurement.  Hold the selected startup current until one complete
+        ! powered sampling window is available.
+        power_control_requested_current=i_now
     else
         i_t0=max(i_now,i_min)
         field_current_sq=fdfd_current_peak*fdfd_current_peak
@@ -339,7 +341,6 @@ subroutine find_irf_now
         i_pre=sqrt(2.0d0*power/(resistance+power_control_load_resistance))
         power_control_requested_current=min(max(i_pre,i_min),i_max)
         current_delta=ratio_dIrf*(power_control_requested_current-i_t0)
-        current_delta=min(max(current_delta,-20.0d0),20.0d0)
         i_now=min(max(i_t0+current_delta,i_min),i_max)
         power_control_estimated_total_power=0.5d0*i_now*i_now* &
             (resistance+power_control_load_resistance)

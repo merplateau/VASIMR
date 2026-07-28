@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -142,6 +143,18 @@ def read_loading(path: Path) -> dict[str, np.ndarray]:
     return {name: raw[:, index] for index, name in enumerate(names)}
 
 
+def read_nml_scalar(path: Path, name: str, default: float) -> float:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(
+        rf"(?im)^\s*{re.escape(name)}\s*=\s*"
+        r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[de][-+]?\d+)?)",
+        text,
+    )
+    if match is None:
+        return default
+    return float(match.group(1).replace("d", "e").replace("D", "E"))
+
+
 def nearest(x: np.ndarray, y: np.ndarray, targets: np.ndarray, tolerance: float) -> np.ndarray:
     result = np.full(targets.shape, np.nan)
     for index, target in enumerate(targets):
@@ -213,7 +226,6 @@ def phase_result(
 def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) -> None:
     loading = read_loading(case_dir / "1loading_history.dat")
     perf = read_named(case_dir / "1performance_history.dat", "t_s")
-    power = read_named(case_dir / "1power_control_history.dat", "t_s")
     dielectric = read_named(case_dir / "1dielectric_health_history.dat", "t_s")
     online = read_named(case_dir / "1online_diagnostics.dat", "t_s")
 
@@ -231,6 +243,32 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
         raise ValueError("Cannot infer positive controller/FDFD cadence")
     pdep_x = np.rint(pdep_x / cadence) * cadence
 
+    power_path = case_dir / "1power_control_history.dat"
+    fixed_current = not power_path.is_file()
+    if fixed_current:
+        input_path = case_dir / "1input.nml"
+        current = read_nml_scalar(input_path, "irf_set", 0.0)
+        circuit_resistance = read_nml_scalar(input_path, "resistance", 0.0)
+        target_power = read_nml_scalar(input_path, "power", 0.0)
+        pic_power = 0.5 * current**2 * pabs / 1000.0
+        circuit_power = np.full_like(pabs_x, 0.5 * current**2 * circuit_resistance)
+        power = {
+            "periods": pabs_x,
+            "target_W": np.full_like(pabs_x, target_power),
+            "measured_P_RF_W": pic_power,
+            "effective_P_RF_W": pic_power,
+            "R_load_ohm": pabs / 1000.0,
+            "requested_Ipeak_A": np.full_like(pabs_x, current),
+            "applied_Ipeak_A": np.full_like(pabs_x, current),
+            "circuit_Joule_W": circuit_power,
+            "estimated_total_W": pic_power + circuit_power,
+            "field_Ipeak_A": np.full_like(pabs_x, current),
+        }
+        total_power_label = "PIC RF + circuit"
+    else:
+        power = read_named(power_path, "t_s")
+        total_power_label = "Controller total"
+
     perf_x = perf["periods"]
     wall = perf["wall_to_injected_percent"]
     prewall = perf["wall_before_expansion_fraction_percent"]
@@ -240,6 +278,12 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     end = min(np.max(pabs_x), np.max(pdep_x), np.max(perf_x), np.max(power["periods"]))
     start = max(tail_start, cadence * np.ceil(np.min(pabs_x) / cadence))
     grid = np.arange(start, cadence * np.floor(end / cadence) + 0.1, cadence)
+    if grid.size < 8:
+        start = max(
+            cadence * np.ceil(np.min(pabs_x) / cadence),
+            cadence * np.floor(end / cadence) - 19.0 * cadence,
+        )
+        grid = np.arange(start, cadence * np.floor(end / cadence) + 0.1, cadence)
     aligned = {
         "W_LOS_window_mean_percent": preceding_mean(perf_x, wall, grid, cadence),
         "W_LOS_1trf_at_refresh_percent": nearest(perf_x, wall, grid, 0.6),
@@ -324,7 +368,7 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
                 ("FDFD ion", dielectric["periods"], dielectric["Pion_total_W"] / 1000.0, COLORS[1]),
                 ("FDFD electron", dielectric["periods"], dielectric["Pelectron_total_W"] / 1000.0, COLORS[2]),
                 ("Circuit Joule", power["periods"], power["circuit_Joule_W"] / 1000.0, COLORS[3]),
-                ("Controller total", power["periods"], power["estimated_total_W"] / 1000.0, COLORS[4]),
+                (total_power_label, power["periods"], power["estimated_total_W"] / 1000.0, COLORS[4]),
             ],
             full_x,
         ),

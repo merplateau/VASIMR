@@ -53,8 +53,26 @@ def draw_panel(
     x0, y0, x1, y1 = box
     left, right, top, bottom = 78, 24, 42, 58
     px0, py0, px1, py1 = x0 + left, y0 + top, x1 - right, y1 - bottom
-    finite_x = np.concatenate([x[np.isfinite(x)] for _, x, _, _ in series])
-    finite_y = np.concatenate([y[np.isfinite(y)] for _, _, y, _ in series])
+    finite_x_parts = [x[np.isfinite(x)] for _, x, _, _ in series if np.any(np.isfinite(x))]
+    finite_y_parts = [y[np.isfinite(y)] for _, _, y, _ in series if np.any(np.isfinite(y))]
+    if not finite_x_parts or not finite_y_parts:
+        draw.text(
+            ((x0 + x1) // 2, y0 + 8),
+            title,
+            font=font(18, True),
+            fill=(25, 25, 25),
+            anchor="ma",
+        )
+        draw.text(
+            ((x0 + x1) // 2, (y0 + y1) // 2),
+            "Not enough finite samples yet",
+            font=font(14),
+            fill=(80, 80, 80),
+            anchor="mm",
+        )
+        return
+    finite_x = np.concatenate(finite_x_parts)
+    finite_y = np.concatenate(finite_y_parts)
     xmin, xmax = x_limits or (float(np.min(finite_x)), float(np.max(finite_x)))
     ymin, ymax = float(np.min(finite_y)), float(np.max(finite_y))
     if xmax <= xmin:
@@ -228,10 +246,14 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     perf = read_named(case_dir / "1performance_history.dat", "t_s")
     dielectric = read_named(case_dir / "1dielectric_health_history.dat", "t_s")
     online = read_named(case_dir / "1online_diagnostics.dat", "t_s")
+    input_path = case_dir / "1input.nml"
+    frequency_hz = read_nml_scalar(input_path, "frequency", 2.0e6)
+    if not np.isfinite(frequency_hz) or frequency_hz <= 0.0:
+        raise ValueError(f"Invalid RF frequency in {input_path}: {frequency_hz}")
 
     particle = loading["event_type"] == 1
     fdfd = loading["event_type"] == 2
-    loading_periods = loading["t_s"] / 5.0e-7
+    loading_periods = loading["t_s"] * frequency_hz
     pabs_x = loading_periods[particle]
     pabs = loading["P_ABS_mohm"][particle]
     pdep_x = loading_periods[fdfd]
@@ -246,7 +268,6 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
     power_path = case_dir / "1power_control_history.dat"
     fixed_current = not power_path.is_file()
     if fixed_current:
-        input_path = case_dir / "1input.nml"
         current = read_nml_scalar(input_path, "irf_set", 0.0)
         circuit_resistance = read_nml_scalar(input_path, "resistance", 0.0)
         target_power = read_nml_scalar(input_path, "power", 0.0)

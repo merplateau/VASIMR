@@ -7,7 +7,7 @@
 
 !run.bat
 !run1.bat
-!monitor1.bat
+!simulive.bat
 !compile.bat
 !compile1.bat
 !check_zeta_runtime.bat

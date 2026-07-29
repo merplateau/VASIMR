@@ -1,0 +1,691 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SimuLive</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #090d15;
+      --surface: #111827;
+      --surface-2: #172033;
+      --border: #29354c;
+      --text: #edf2ff;
+      --muted: #91a0b8;
+      --grid: #243046;
+      --blue: #5aa9ff;
+      --orange: #ffad5a;
+      --green: #55d6a0;
+      --red: #ff6b7a;
+      --violet: #b58cff;
+      --cyan: #58d7e8;
+      --yellow: #f1d35b;
+      --pink: #ff8fc8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background:
+        radial-gradient(circle at 20% -10%, rgba(54, 99, 164, 0.20), transparent 32rem),
+        var(--background);
+      color: var(--text);
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 1680px; margin: 0 auto; padding: 22px; }
+    header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      margin-bottom: 14px;
+    }
+    h1 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: 0.02em; }
+    .subtitle { margin-top: 4px; color: var(--muted); font-size: 13px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    label {
+      display: grid;
+      gap: 5px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    select, button {
+      min-height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+    }
+    select { min-width: 142px; padding: 0 32px 0 10px; }
+    button { cursor: pointer; padding: 0 14px; }
+    button:hover { border-color: var(--blue); }
+    button:focus-visible, select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    [hidden] { display: none !important; }
+    .status-line {
+      min-height: 28px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--muted);
+    }
+    .status-dot.updating { background: var(--green); box-shadow: 0 0 10px rgba(85,214,160,.7); }
+    .status-dot.error { background: var(--red); }
+    .error-box {
+      display: none;
+      margin: 6px 0 12px;
+      color: #ffabb3;
+      font-size: 13px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(110px, 1fr));
+      gap: 8px;
+      margin: 8px 0 12px;
+    }
+    .metric {
+      min-height: 72px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(17,24,39,.86);
+      padding: 11px 12px;
+    }
+    .metric-label { color: var(--muted); font-size: 11px; }
+    .metric-value { margin-top: 8px; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .chart, .frame-chart {
+      min-width: 0;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: rgba(17,24,39,.84);
+      padding: 10px;
+    }
+    .chart-head {
+      min-height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 4px 4px;
+    }
+    .chart-title { font-size: 13px; font-weight: 600; }
+    .chart-unit { color: var(--muted); font-size: 11px; }
+    canvas { display: block; width: 100%; height: 230px; }
+    .frame-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 10px;
+      margin: 8px 0 12px;
+    }
+    .frame-toolbar .spacer { flex: 1; }
+    #frame-canvas { height: min(68vh, 720px); min-height: 430px; }
+    .frame-note {
+      color: var(--muted);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 1180px) {
+      .metrics { grid-template-columns: repeat(4, minmax(120px, 1fr)); }
+    }
+    @media (max-width: 780px) {
+      main { padding: 14px; }
+      header { align-items: stretch; flex-direction: column; }
+      .controls { justify-content: flex-start; }
+      label, select { width: 100%; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .charts { grid-template-columns: 1fr; }
+      canvas { height: 210px; }
+      #frame-canvas { min-height: 360px; height: 58vh; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>SimuLive</h1>
+        <div class="subtitle">VASIMR 实时收敛与 Frame 诊断</div>
+      </div>
+      <div class="controls">
+        <label>算例<select id="case-select" aria-label="选择算例"></select></label>
+        <label>页面
+          <select id="view-select" aria-label="选择页面">
+            <option value="convergence">实时收敛</option>
+            <option value="frame">Frame 图形</option>
+          </select>
+        </label>
+        <button id="refresh-button" type="button">立即刷新</button>
+      </div>
+    </header>
+
+    <div class="status-line">
+      <span id="status-dot" class="status-dot"></span>
+      <span id="status-text">正在连接…</span>
+    </div>
+    <div id="error-box" class="error-box"></div>
+
+    <section id="convergence-view">
+      <section class="metrics" aria-label="当前数值">
+        <div class="metric"><div class="metric-label">P/ABS · P/DEP</div><div id="metric-loading" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">PIC · FDFD 功率</div><div id="metric-power" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">T/ICR · T/ALL</div><div id="metric-thrust" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">ISP/G · ISP/P</div><div id="metric-isp" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">Active 粒子</div><div id="metric-active" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">壁损 · 通过率</div><div id="metric-transport" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">各向异性</div><div id="metric-anisotropy" class="metric-value">—</div></div>
+        <div class="metric"><div class="metric-label">CV · S</div><div id="metric-convergence" class="metric-value">—</div></div>
+      </section>
+      <section class="charts" aria-label="收敛曲线">
+        <article class="chart"><div class="chart-head"><span class="chart-title">Loading</span><span class="chart-unit">mΩ</span></div><canvas id="chart-loading"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Power</span><span class="chart-unit">kW</span></div><canvas id="chart-power"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Total kinetic energy</span><span class="chart-unit">J</span></div><canvas id="chart-total-energy"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Momentum</span><span class="chart-unit">mN</span></div><canvas id="chart-thrust"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Specific impulse</span><span class="chart-unit">s</span></div><canvas id="chart-isp"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Wall loss & transmission</span><span class="chart-unit">%</span></div><canvas id="chart-transport"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Particle inventory</span><span class="chart-unit">million active</span></div><canvas id="chart-active"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Dielectric closure</span><span class="chart-unit">raw T⊥/T∥</span></div><canvas id="chart-anisotropy"></canvas></article>
+        <article class="chart"><div class="chart-head"><span class="chart-title">Convergence</span><span class="chart-unit">%</span></div><canvas id="chart-convergence"></canvas></article>
+      </section>
+    </section>
+
+    <section id="frame-view" hidden>
+      <div class="frame-toolbar">
+        <label>Frame<select id="frame-select" aria-label="选择 Frame"></select></label>
+        <label>图形<select id="plot-select" aria-label="选择图形"></select></label>
+        <label id="field-label" hidden>变量<select id="field-select" aria-label="选择变量"></select></label>
+        <span class="spacer"></span>
+        <button id="save-button" type="button">保存 PNG</button>
+      </div>
+      <article class="frame-chart">
+        <div class="chart-head">
+          <span id="frame-title" class="chart-title">Frame</span>
+          <span id="frame-note" class="frame-note"></span>
+        </div>
+        <canvas id="frame-canvas"></canvas>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    const refreshMs = 5000;
+    const colors = ["--blue", "--orange", "--green", "--red", "--violet", "--cyan", "--yellow", "--pink"];
+    const plotLabels = {
+      particles: "粒子空间分布 · Type P",
+      density_profiles: "离子密度一维分布 · Type N",
+      density_map: "离子密度二维分布 · Type N",
+      electron_temperature_map: "电子温度二维分布 · plotPlasma",
+      energy_deposition: "一维能量与沉积 · Type A",
+      deposition_axial: "轴向沉积分布 · Type D",
+      deposition_map: "沉积功率二维分布 · Type D",
+      deposition_species: "分物种沉积 · Type D2",
+      deposition_modes: "分模态沉积 · Type D2",
+      rf_left_map: "左旋 RF 场 |E−1| · Type E1",
+      rf_spectrum: "RF 场轴向谱 · Type E2",
+      rf_theta_spectrum: "Eθ 轴向谱 · Type E2",
+      dielectric: "介电统计量 · Type S",
+      rf_components: "RF 场分量 · plotPlasma",
+      electrostatic: "PIC / 静电场诊断 · plotPlasma",
+      magnetic_axis: "轴向磁场 · Type Br1",
+      magnetic_lines: "磁力线 · Type Br2"
+    };
+    const state = {
+      convergence: null,
+      frameData: null,
+      frames: [],
+      timer: null
+    };
+    const caseSelect = document.getElementById("case-select");
+    const viewSelect = document.getElementById("view-select");
+    const frameSelect = document.getElementById("frame-select");
+    const plotSelect = document.getElementById("plot-select");
+    const fieldSelect = document.getElementById("field-select");
+    const fieldLabel = document.getElementById("field-label");
+    const statusDot = document.getElementById("status-dot");
+    const statusText = document.getElementById("status-text");
+    const errorBox = document.getElementById("error-box");
+    const frameCanvas = document.getElementById("frame-canvas");
+
+    const convergenceDefinitions = [
+      ["chart-loading", [["P/ABS", "pabs", "--blue"], ["P/DEP", "pdep", "--orange"]]],
+      ["chart-power", [["PIC ion", "pic_power", "--blue"], ["FDFD total", "fdfd_power", "--orange"]]],
+      ["chart-total-energy", [["Total kinetic energy", "kinetic_energy", "--violet"]]],
+      ["chart-thrust", [["T/ICR", "thrust_icr", "--blue"], ["T/ALL", "thrust_all", "--green"]]],
+      ["chart-isp", [["ISP/G", "isp_global", "--blue"], ["ISP/P", "isp_plume", "--violet"]]],
+      ["chart-transport", [["W/LOS", "wall_loss", "--red"], ["Transmission", "transmission", "--green"]]],
+      ["chart-active", [["N/ACT", "active", "--blue"]]],
+      ["chart-anisotropy", [["Raw anisotropy", "anisotropy", "--orange"]]],
+      ["chart-convergence", [["CV", "cv", "--blue"], ["S", "s", "--red"]]]
+    ];
+
+    function css(name) {
+      return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    }
+    function fmt(value, digits = 1) {
+      if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+      if (Math.abs(value) >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
+      if (Math.abs(value) >= 1e4 || (Math.abs(value) > 0 && Math.abs(value) < 1e-2)) return value.toExponential(2);
+      return Number(value).toFixed(digits);
+    }
+    function setMetric(id, text) { document.getElementById(id).textContent = text; }
+    function showError(message) {
+      errorBox.textContent = message;
+      errorBox.style.display = "block";
+      statusDot.className = "status-dot error";
+      statusText.textContent = "读取失败";
+    }
+    function clearError() { errorBox.style.display = "none"; }
+    function canvasContext(canvas, minimumHeight = 190) {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = Math.max(1, window.devicePixelRatio || 1);
+      const width = Math.max(320, rect.width);
+      const height = Math.max(minimumHeight, rect.height);
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.font = "12px system-ui";
+      ctx.textBaseline = "middle";
+      return {ctx, width, height};
+    }
+    function validPairs(x, y) {
+      const result = [];
+      const count = Math.min(x?.length || 0, y?.length || 0);
+      for (let i = 0; i < count; i++) {
+        if (Number.isFinite(x[i]) && Number.isFinite(y[i])) result.push([x[i], y[i]]);
+      }
+      return result;
+    }
+    function paddedRange(values, includeZero = false) {
+      const finite = values.filter(Number.isFinite);
+      if (!finite.length) return [0, 1];
+      let lo = Math.min(...finite);
+      let hi = Math.max(...finite);
+      if (includeZero && lo >= 0) lo = 0;
+      if (lo === hi) {
+        const pad = Math.max(Math.abs(lo), 1) * 0.08;
+        return [lo - pad, hi + pad];
+      }
+      const pad = 0.06 * (hi - lo);
+      return [lo - pad, hi + pad];
+    }
+    function drawAxes(ctx, box, xr, yr, xLabel, yLabel, rightRange = null, rightLabel = "") {
+      const {left, right, top, bottom} = box;
+      ctx.strokeStyle = css("--grid");
+      ctx.fillStyle = css("--muted");
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const f = i / 4;
+        const x = left + f * (right - left);
+        const y = bottom - f * (bottom - top);
+        ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke();
+        ctx.textAlign = "center"; ctx.fillText(fmt(xr[0] + f * (xr[1] - xr[0]), 3), x, bottom + 18);
+        ctx.textAlign = "right"; ctx.fillText(fmt(yr[0] + f * (yr[1] - yr[0]), 3), left - 8, y);
+        if (rightRange) {
+          ctx.textAlign = "left";
+          ctx.fillText(fmt(rightRange[0] + f * (rightRange[1] - rightRange[0]), 3), right + 8, y);
+        }
+      }
+      ctx.fillStyle = css("--muted");
+      ctx.textAlign = "center";
+      ctx.fillText(xLabel || "", (left + right) / 2, bottom + 38);
+      ctx.save();
+      ctx.translate(15, (top + bottom) / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(yLabel || "", 0, 0);
+      ctx.restore();
+      if (rightRange && rightLabel) {
+        ctx.save();
+        ctx.translate(right + 61, (top + bottom) / 2);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(rightLabel, 0, 0);
+        ctx.restore();
+      }
+    }
+    function drawLinePlot(canvas, plot, compact = false) {
+      const {ctx, width, height} = canvasContext(canvas, compact ? 190 : 420);
+      const prepared = (plot.series || []).map((item, index) => ({
+        ...item,
+        color: css(colors[index % colors.length]),
+        points: validPairs(item.x, item.y)
+      })).filter(item => item.points.length);
+      if (!prepared.length) return drawEmpty(ctx, width, height);
+      const left = 76;
+      const hasRight = prepared.some(item => item.axis === "right");
+      const right = width - (hasRight ? 86 : 24);
+      const top = 42;
+      const bottom = height - 54;
+      const allX = prepared.flatMap(item => item.points.map(point => point[0]));
+      const leftY = prepared.filter(item => item.axis !== "right").flatMap(item => item.points.map(point => point[1]));
+      const rightY = prepared.filter(item => item.axis === "right").flatMap(item => item.points.map(point => point[1]));
+      const xr = paddedRange(allX);
+      const yr = paddedRange(leftY);
+      const rr = rightY.length ? paddedRange(rightY) : null;
+      drawAxes(ctx, {left, right, top, bottom}, xr, yr, plot.x_label, plot.y_label, rr, plot.right_label);
+      const sx = x => left + (x - xr[0]) / (xr[1] - xr[0]) * (right - left);
+      prepared.forEach((item, index) => {
+        const range = item.axis === "right" && rr ? rr : yr;
+        const sy = y => bottom - (y - range[0]) / (range[1] - range[0]) * (bottom - top);
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = compact ? 2 : 1.8;
+        ctx.beginPath();
+        item.points.forEach(([x, y], pointIndex) => {
+          if (pointIndex === 0) ctx.moveTo(sx(x), sy(y));
+          else ctx.lineTo(sx(x), sy(y));
+        });
+        ctx.stroke();
+        if (plot.show_legend !== false) {
+          const column = index % Math.max(1, Math.floor((width - left) / 150));
+          const row = Math.floor(index / Math.max(1, Math.floor((width - left) / 150)));
+          const lx = left + column * 150;
+          const ly = 13 + row * 16;
+          ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 20, ly); ctx.stroke();
+          ctx.fillStyle = css("--text");
+          ctx.textAlign = "left";
+          ctx.fillText(item.name, lx + 26, ly);
+        }
+      });
+    }
+    function drawConvergence(canvas, definitions) {
+      const plot = {
+        kind: "lines",
+        x_label: "trf",
+        y_label: "",
+        series: definitions.map(([name, key, color]) => ({
+          name, color, ...(state.convergence?.charts?.[key] || {x: [], y: []})
+        }))
+      };
+      const {ctx, width, height} = canvasContext(canvas, 190);
+      const prepared = plot.series.map((item, index) => ({
+        ...item,
+        color: css(item.color || colors[index % colors.length]),
+        points: validPairs(item.x, item.y)
+      })).filter(item => item.points.length);
+      if (!prepared.length) return drawEmpty(ctx, width, height);
+      const left = 60, right = width - 18, top = 30, bottom = height - 38;
+      const all = prepared.flatMap(item => item.points);
+      const xr = paddedRange(all.map(point => point[0]));
+      const yr = paddedRange(all.map(point => point[1]), true);
+      drawAxes(ctx, {left, right, top, bottom}, xr, yr, "trf", "");
+      const sx = x => left + (x - xr[0]) / (xr[1] - xr[0]) * (right - left);
+      const sy = y => bottom - (y - yr[0]) / (yr[1] - yr[0]) * (bottom - top);
+      prepared.forEach((item, index) => {
+        ctx.strokeStyle = item.color; ctx.lineWidth = 2; ctx.beginPath();
+        item.points.forEach(([x, y], pointIndex) => pointIndex ? ctx.lineTo(sx(x), sy(y)) : ctx.moveTo(sx(x), sy(y)));
+        ctx.stroke();
+        const lx = left + index * 135;
+        ctx.beginPath(); ctx.moveTo(lx, 13); ctx.lineTo(lx + 20, 13); ctx.stroke();
+        ctx.fillStyle = css("--text"); ctx.textAlign = "left"; ctx.fillText(item.name, lx + 26, 13);
+      });
+    }
+    function drawEmpty(ctx, width, height) {
+      ctx.fillStyle = css("--muted");
+      ctx.textAlign = "center";
+      ctx.fillText("等待有效数据", width / 2, height / 2);
+    }
+    function turbo(value) {
+      const t = Math.max(0, Math.min(1, value));
+      const stops = [
+        [0.00, [37, 42, 126]], [0.20, [30, 144, 255]], [0.40, [47, 215, 146]],
+        [0.60, [220, 226, 50]], [0.80, [255, 126, 31]], [1.00, [122, 4, 3]]
+      ];
+      for (let i = 1; i < stops.length; i++) {
+        if (t <= stops[i][0]) {
+          const [p0, c0] = stops[i - 1], [p1, c1] = stops[i];
+          const f = (t - p0) / (p1 - p0);
+          return c0.map((v, j) => Math.round(v + f * (c1[j] - v)));
+        }
+      }
+      return stops.at(-1)[1];
+    }
+    function drawHeatmap(canvas, plot) {
+      const {ctx, width, height} = canvasContext(canvas, 420);
+      const x = (plot.x || []).filter(Number.isFinite);
+      const y = (plot.y || []).filter(Number.isFinite);
+      if (!x.length || !y.length || !plot.values?.length) return drawEmpty(ctx, width, height);
+      const left = 76, right = width - 92, top = 24, bottom = height - 54;
+      const xr = [Math.min(...x), Math.max(...x)];
+      const yr = [Math.min(...y), Math.max(...y)];
+      drawAxes(ctx, {left, right, top, bottom}, xr, yr, plot.x_label, plot.y_label);
+      const lo = plot.range?.[0] ?? 0;
+      const hi = plot.range?.[1] ?? 1;
+      const rows = plot.values.length;
+      const cols = Math.max(1, ...plot.values.map(row => row.length));
+      const cellW = (right - left) / cols;
+      const cellH = (bottom - top) / rows;
+      plot.values.forEach((row, iy) => row.forEach((value, ix) => {
+        if (!Number.isFinite(value)) return;
+        const rgb = turbo((value - lo) / Math.max(hi - lo, Number.EPSILON));
+        ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+        ctx.fillRect(left + ix * cellW, bottom - (iy + 1) * cellH, cellW + 0.5, cellH + 0.5);
+      }));
+      const barX = right + 24, barW = 14;
+      const gradient = ctx.createLinearGradient(0, bottom, 0, top);
+      for (let i = 0; i <= 10; i++) {
+        const rgb = turbo(i / 10);
+        gradient.addColorStop(i / 10, `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`);
+      }
+      ctx.fillStyle = gradient; ctx.fillRect(barX, top, barW, bottom - top);
+      ctx.fillStyle = css("--muted"); ctx.textAlign = "left";
+      ctx.fillText(fmt(hi, 3), barX + 20, top);
+      ctx.fillText(fmt(lo, 3), barX + 20, bottom);
+      ctx.save(); ctx.translate(width - 15, (top + bottom) / 2); ctx.rotate(Math.PI / 2);
+      ctx.textAlign = "center"; ctx.fillText(plot.value_label || "", 0, 0); ctx.restore();
+    }
+    function drawScatter(canvas, plot) {
+      const {ctx, width, height} = canvasContext(canvas, 420);
+      const points = validPairs(plot.x, plot.y);
+      if (!points.length) return drawEmpty(ctx, width, height);
+      const left = 76, right = width - 24, top = 24, bottom = height - 54;
+      const xr = plot.x_range || paddedRange(points.map(point => point[0]));
+      const yr = plot.y_range || paddedRange(points.map(point => point[1]));
+      drawAxes(ctx, {left, right, top, bottom}, xr, yr, plot.x_label, plot.y_label);
+      const sx = x => left + (x - xr[0]) / (xr[1] - xr[0]) * (right - left);
+      const sy = y => bottom - (y - yr[0]) / (yr[1] - yr[0]) * (bottom - top);
+      ctx.fillStyle = "rgba(90,169,255,.20)";
+      points.forEach(([x, y]) => ctx.fillRect(sx(x), sy(y), 1.25, 1.25));
+    }
+    function drawFrame() {
+      if (!state.frameData) return;
+      let plot = state.frameData.plots?.[plotSelect.value];
+      if (!plot) return;
+      fieldLabel.hidden = plot.kind !== "heatmap_set";
+      if (plot.kind === "heatmap_set") {
+        const old = fieldSelect.value;
+        fieldSelect.replaceChildren();
+        plot.fields.forEach(field => {
+          const option = document.createElement("option");
+          option.value = field.name;
+          option.textContent = field.label;
+          fieldSelect.appendChild(option);
+        });
+        if ([...fieldSelect.options].some(option => option.value === old)) fieldSelect.value = old;
+        plot = plot.fields.find(field => field.name === fieldSelect.value) || plot.fields[0];
+      }
+      document.getElementById("frame-title").textContent = plotLabels[plotSelect.value] || plotSelect.value;
+      document.getElementById("frame-note").textContent =
+        plot.kind === "scatter" ? `显示 ${fmt(plot.count_shown, 0)} 个粒子` :
+        `${state.frameData.case} · Frame ${state.frameData.frame}`;
+      if (plot.kind === "lines") drawLinePlot(frameCanvas, plot);
+      else if (plot.kind === "heatmap") drawHeatmap(frameCanvas, plot);
+      else if (plot.kind === "scatter") drawScatter(frameCanvas, plot);
+    }
+    function updateMetrics(summary) {
+      setMetric("metric-loading", `${fmt(summary.pabs_mohm, 2)} · ${fmt(summary.pdep_mohm, 2)} mΩ`);
+      setMetric("metric-power", `${fmt(summary.pic_power_kw, 2)} · ${fmt(summary.fdfd_power_kw, 2)} kW`);
+      setMetric("metric-thrust", `${fmt(summary.thrust_icr_mn, 1)} · ${fmt(summary.thrust_all_mn, 1)} mN`);
+      setMetric("metric-isp", `${fmt(summary.isp_global_s, 0)} · ${fmt(summary.isp_plume_s, 0)} s`);
+      setMetric("metric-active", fmt(summary.active, 0));
+      setMetric("metric-transport", `${fmt(summary.wall_loss_percent, 2)} · ${fmt(summary.transmission_percent, 2)} %`);
+      setMetric("metric-anisotropy", fmt(summary.anisotropy, 2));
+      setMetric("metric-convergence", `${fmt(summary.cv_percent, 1)} · ${fmt(summary.s_percent, 1)} %`);
+    }
+    function updateStatus(data) {
+      statusDot.className = `status-dot ${data.status === "updating" ? "updating" : ""}`;
+      const modified = data.modified ? new Date(data.modified * 1000).toLocaleTimeString() : "—";
+      statusText.textContent = `${data.case} · ${data.status} · ${fmt(data.summary.period, 1)} trf · ${fmt(data.current_a, 0)} A · 更新 ${modified}`;
+    }
+    async function loadCases() {
+      const response = await fetch("/api/cases", {cache: "no-store"});
+      if (!response.ok) throw new Error(`cases HTTP ${response.status}`);
+      const payload = await response.json();
+      const old = caseSelect.value;
+      caseSelect.replaceChildren();
+      (payload.cases || []).forEach(item => {
+        const option = document.createElement("option");
+        option.value = item.case;
+        option.textContent = `${item.case}${item.status === "updating" ? " · running" : ""}`;
+        caseSelect.appendChild(option);
+      });
+      const saved = localStorage.getItem("simulive-case");
+      const available = [...caseSelect.options].map(option => option.value);
+      if (available.includes(old)) caseSelect.value = old;
+      else if (saved && available.includes(saved)) caseSelect.value = saved;
+      else if (available.length) caseSelect.value = available[0];
+    }
+    async function loadFrames(preserve = true) {
+      const response = await fetch(`/api/frames?case=${encodeURIComponent(caseSelect.value)}`, {cache: "no-store"});
+      if (!response.ok) throw new Error(`frames HTTP ${response.status}`);
+      const payload = await response.json();
+      const old = preserve ? frameSelect.value : "";
+      state.frames = payload.frames || [];
+      frameSelect.replaceChildren();
+      state.frames.forEach(item => {
+        const option = document.createElement("option");
+        option.value = item.frame;
+        option.textContent = `Frame ${item.frame}`;
+        frameSelect.appendChild(option);
+      });
+      if ([...frameSelect.options].some(option => option.value === old)) frameSelect.value = old;
+      else if (frameSelect.options.length) frameSelect.selectedIndex = frameSelect.options.length - 1;
+    }
+    async function refreshConvergence() {
+      if (!caseSelect.value) throw new Error("没有找到可读取的算例");
+      const response = await fetch(`/api/case?name=${encodeURIComponent(caseSelect.value)}`, {cache: "no-store"});
+      if (!response.ok) throw new Error(`case HTTP ${response.status}`);
+      const payload = await response.json();
+      if (payload.error) throw new Error(payload.error);
+      state.convergence = payload;
+      clearError();
+      updateStatus(payload);
+      updateMetrics(payload.summary);
+      convergenceDefinitions.forEach(([id, definitions]) => drawConvergence(document.getElementById(id), definitions));
+    }
+    async function loadFrameData() {
+      if (!frameSelect.value) {
+        state.frameData = null;
+        plotSelect.replaceChildren();
+        throw new Error("该算例没有可用 Frame");
+      }
+      statusText.textContent = `${caseSelect.value} · 正在读取 Frame ${frameSelect.value}…`;
+      const response = await fetch(
+        `/api/frame?case=${encodeURIComponent(caseSelect.value)}&frame=${encodeURIComponent(frameSelect.value)}`,
+        {cache: "no-store"}
+      );
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(detail.error || `frame HTTP ${response.status}`);
+      }
+      const payload = await response.json();
+      const old = plotSelect.value;
+      state.frameData = payload;
+      plotSelect.replaceChildren();
+      Object.keys(payload.plots || {}).forEach(key => {
+        const option = document.createElement("option");
+        option.value = key;
+        option.textContent = plotLabels[key] || key;
+        plotSelect.appendChild(option);
+      });
+      if ([...plotSelect.options].some(option => option.value === old)) plotSelect.value = old;
+      clearError();
+      statusDot.className = "status-dot";
+      statusText.textContent = `${payload.case} · Frame ${payload.frame} · ${payload.grid.nr}×${payload.grid.nz} 网格`;
+      drawFrame();
+    }
+    async function switchView() {
+      const frameMode = viewSelect.value === "frame";
+      document.getElementById("convergence-view").hidden = frameMode;
+      document.getElementById("frame-view").hidden = !frameMode;
+      localStorage.setItem("simulive-view", viewSelect.value);
+      if (frameMode) {
+        await loadFrames();
+        await loadFrameData();
+      } else {
+        await refreshConvergence();
+      }
+    }
+    async function guarded(action) {
+      try { await action(); } catch (error) { showError(String(error)); }
+    }
+
+    caseSelect.addEventListener("change", () => guarded(async () => {
+      localStorage.setItem("simulive-case", caseSelect.value);
+      state.frameData = null;
+      if (viewSelect.value === "frame") {
+        await loadFrames(false);
+        await loadFrameData();
+      } else await refreshConvergence();
+    }));
+    viewSelect.addEventListener("change", () => guarded(switchView));
+    frameSelect.addEventListener("change", () => guarded(loadFrameData));
+    plotSelect.addEventListener("change", drawFrame);
+    fieldSelect.addEventListener("change", drawFrame);
+    document.getElementById("refresh-button").addEventListener("click", () => guarded(async () => {
+      await loadCases();
+      if (viewSelect.value === "frame") {
+        await loadFrames();
+        await loadFrameData();
+      } else await refreshConvergence();
+    }));
+    document.getElementById("save-button").addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.download = `${caseSelect.value}-frame-${frameSelect.value}-${plotSelect.value}.png`;
+      link.href = frameCanvas.toDataURL("image/png");
+      link.click();
+    });
+    window.addEventListener("resize", () => {
+      window.clearTimeout(window.__simuliveResize);
+      window.__simuliveResize = window.setTimeout(() => {
+        if (viewSelect.value === "frame") drawFrame();
+        else convergenceDefinitions.forEach(([id, definitions]) => drawConvergence(document.getElementById(id), definitions));
+      }, 120);
+    });
+
+    (async () => {
+      await guarded(async () => {
+        await loadCases();
+        const savedView = localStorage.getItem("simulive-view");
+        if (savedView === "frame") viewSelect.value = savedView;
+        await switchView();
+      });
+      state.timer = window.setInterval(() => {
+        if (viewSelect.value === "convergence") guarded(refreshConvergence);
+      }, refreshMs);
+      window.setInterval(() => guarded(loadCases), 30000);
+    })();
+  </script>
+</body>
+</html>

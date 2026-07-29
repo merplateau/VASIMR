@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import math
 import re
 from datetime import datetime
+from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+from simulive_frames import build_frame_payload, discover_frames
 
 
 CASE_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)@(\d+)$")
@@ -19,6 +23,37 @@ NML_NUMBER_PATTERN = (
     r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[dDeE][-+]?\d+)?"
 )
 MAX_POINTS = 900
+
+
+def frame_signature(case_dir: Path, frame: int) -> tuple[tuple[str, int, int], ...]:
+    paths = list(case_dir.glob(f"*_{frame}.dat"))
+    paths.extend(
+        path
+        for path in (
+            case_dir / "1parameter.dat",
+            case_dir / "1profile_schema.dat",
+            case_dir / "1physical_configuration.dat",
+            case_dir / "1b0_axis_profile.dat",
+        )
+        if path.is_file()
+    )
+    signature = []
+    for path in sorted(paths):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        signature.append((path.name, stat.st_size, stat.st_mtime_ns))
+    return tuple(signature)
+
+
+@lru_cache(maxsize=8)
+def cached_frame_payload(
+    case_path: str,
+    frame: int,
+    _signature: tuple[tuple[str, int, int], ...],
+) -> dict[str, object]:
+    return build_frame_payload(Path(case_path), frame)
 
 
 def finite(value: float | None) -> float | None:
@@ -88,6 +123,8 @@ def read_loading(path: Path, frequency_hz: float) -> dict[str, list[float]]:
     particle_resistance: list[float] = []
     fdfd_periods: list[float] = []
     fdfd_resistance: list[float] = []
+    energy_periods: list[float] = []
+    kinetic_energy: list[float] = []
     for line in lines:
         fields = line.split()
         if len(fields) != 6:
@@ -97,8 +134,11 @@ def read_loading(path: Path, frequency_hz: float) -> dict[str, list[float]]:
             period = float(fields[1].replace("D", "E")) * frequency_hz
             p_abs = float(fields[3].replace("D", "E"))
             p_dep = float(fields[4].replace("D", "E"))
+            energy = float(fields[5].replace("D", "E"))
         except ValueError:
             continue
+        energy_periods.append(period)
+        kinetic_energy.append(energy)
         if event == 1:
             particle_periods.append(period)
             particle_resistance.append(p_abs)
@@ -110,6 +150,8 @@ def read_loading(path: Path, frequency_hz: float) -> dict[str, list[float]]:
         "pabs": particle_resistance,
         "pdep_x": fdfd_periods,
         "pdep": fdfd_resistance,
+        "energy_x": energy_periods,
+        "energy": kinetic_energy,
     }
 
 
@@ -197,6 +239,7 @@ def summarize_case(case_dir: Path) -> dict[str, object]:
 
     pabs = loading.get("pabs", [])
     pdep = loading.get("pdep", [])
+    kinetic_energy = loading.get("energy", [])
     pic_power = [0.5 * current_a * current_a * value * 1.0e-6 for value in pabs]
     fdfd_power = [0.5 * current_a * current_a * value * 1.0e-6 for value in pdep]
     latest_pabs = finite(pabs[-1]) if pabs else None
@@ -216,6 +259,9 @@ def summarize_case(case_dir: Path) -> dict[str, object]:
             "pdep_mohm": latest_pdep,
             "pic_power_kw": finite(pic_power[-1]) if pic_power else None,
             "fdfd_power_kw": finite(fdfd_power[-1]) if fdfd_power else None,
+            "kinetic_energy_j": (
+                finite(kinetic_energy[-1]) if kinetic_energy else None
+            ),
             "thrust_icr_mn": latest(
                 performance, "thrust_transmitted_increment_N", 1000.0
             ),
@@ -242,6 +288,10 @@ def summarize_case(case_dir: Path) -> dict[str, object]:
             "pdep": {"x": loading.get("pdep_x", []), "y": pdep},
             "pic_power": {"x": loading.get("pabs_x", []), "y": pic_power},
             "fdfd_power": {"x": loading.get("pdep_x", []), "y": fdfd_power},
+            "kinetic_energy": {
+                "x": loading.get("energy_x", []),
+                "y": kinetic_energy,
+            },
             "thrust_icr": series(
                 performance, "periods", "thrust_transmitted_increment_N", 1000.0
             ),
@@ -296,9 +346,12 @@ class MonitorHandler(BaseHTTPRequestHandler):
         payload: bytes,
         content_type: str,
         status: HTTPStatus = HTTPStatus.OK,
+        content_encoding: str | None = None,
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if content_encoding:
+            self.send_header("Content-Encoding", content_encoding)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -315,7 +368,17 @@ class MonitorHandler(BaseHTTPRequestHandler):
             separators=(",", ":"),
             allow_nan=False,
         ).encode("utf-8")
-        self.send_bytes(payload, "application/json; charset=utf-8", status)
+        accepts_gzip = "gzip" in self.headers.get("Accept-Encoding", "").lower()
+        if accepts_gzip and len(payload) >= 64 * 1024:
+            payload = gzip.compress(payload, compresslevel=5)
+            self.send_bytes(
+                payload,
+                "application/json; charset=utf-8",
+                status,
+                content_encoding="gzip",
+            )
+        else:
+            self.send_bytes(payload, "application/json; charset=utf-8", status)
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -355,6 +418,60 @@ class MonitorHandler(BaseHTTPRequestHandler):
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                 )
             return
+        if parsed.path == "/api/frames":
+            requested = parse_qs(parsed.query).get("case", [""])[0]
+            if CASE_PATTERN.fullmatch(requested) is None:
+                self.send_json(
+                    {"error": "invalid case name"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            case_dir = self.server.data_root / requested
+            if not case_dir.is_dir():
+                self.send_json({"error": "case not found"}, HTTPStatus.NOT_FOUND)
+                return
+            self.send_json(
+                {
+                    "case": requested,
+                    "frames": discover_frames(case_dir),
+                }
+            )
+            return
+        if parsed.path == "/api/frame":
+            query = parse_qs(parsed.query)
+            requested = query.get("case", [""])[0]
+            frame_text = query.get("frame", [""])[0]
+            if CASE_PATTERN.fullmatch(requested) is None:
+                self.send_json(
+                    {"error": "invalid case name"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            try:
+                frame = int(frame_text)
+            except ValueError:
+                self.send_json(
+                    {"error": "invalid frame"},
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return
+            case_dir = self.server.data_root / requested
+            if not case_dir.is_dir():
+                self.send_json({"error": "case not found"}, HTTPStatus.NOT_FOUND)
+                return
+            try:
+                signature = frame_signature(case_dir, frame)
+                self.send_json(
+                    cached_frame_payload(str(case_dir), frame, signature)
+                )
+            except FileNotFoundError as exc:
+                self.send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+            except Exception as exc:
+                self.send_json(
+                    {"error": f"{type(exc).__name__}: {exc}"},
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                )
+            return
         self.send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
 
@@ -364,7 +481,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    page_path = Path(__file__).with_name("live_convergence_monitor.html")
+    page_path = Path(__file__).with_name("simulive.html")
     page = page_path.read_bytes()
     server = MonitorServer(
         (args.host, args.port),
@@ -373,7 +490,7 @@ def main() -> None:
         page,
     )
     print(
-        f"VASIMR monitor: http://{args.host}:{args.port}/ "
+        f"SimuLive: http://{args.host}:{args.port}/ "
         f"(data: {args.data_root.resolve()})",
         flush=True,
     )

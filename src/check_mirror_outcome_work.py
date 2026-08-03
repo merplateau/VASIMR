@@ -30,7 +30,8 @@ LEGACY_COLUMNS = (
     "species_tensor_relative_error R_RF_ohm R_FDFD_medium_ohm R_FDFD_plasma_ohm "
     "R_FDFD_plasma_spatial_ohm FDFD_relative_residual "
     "FDFD_axis_regularity_relative_error loading_stability_samples "
-    "loading_cv_percent loading_s_percent simulation_converged energy_closure_W "
+    "loading_cv_percent loading_s_percent loading_cv3_percent loading_s3_percent "
+    "simulation_converged energy_closure_W "
     "max_PIC_density_upstream max_FDFD_density_upstream max_abs_Es_upstream_Vpm "
     "max_abs_Ez_source_Vpm"
 ).split()
@@ -140,7 +141,7 @@ def check_fortran_lifecycle() -> None:
             "mirror_pre_diag_work=mirror_work_tmp",
         ),
         "fun_record_display.f90": (
-            "57(es24.16e3,1x)",
+            "59(es24.16e3,1x)",
             "outcome_work_mean=0.0d0",
         ),
     }
@@ -149,11 +150,11 @@ def check_fortran_lifecycle() -> None:
             require(snippet in sources[name], f"{name} lacks lifecycle guard: {snippet}")
 
     columns = online_header_columns(sources["fun_record_display.f90"])
-    require(len(LEGACY_COLUMNS) == 76, "test fixture does not contain 76 legacy columns")
-    require(columns[:76] == LEGACY_COLUMNS, "the legacy 76-column prefix changed")
-    require(columns[76:] == NEW_COLUMNS, "the nine outcome-work columns changed")
-    require(len(columns) == 85, f"online history has {len(columns)} columns, expected 85")
-    print("PASS 85-column schema with unchanged 76-column prefix and full lifecycle guards")
+    require(len(LEGACY_COLUMNS) == 78, "test fixture does not contain 78 base columns")
+    require(columns[:78] == LEGACY_COLUMNS, "the 78-column base schema changed")
+    require(columns[78:] == NEW_COLUMNS, "the nine outcome-work columns changed")
+    require(len(columns) == 87, f"online history has {len(columns)} columns, expected 87")
+    print("PASS 87-column schema with CV3/S3 and full lifecycle guards")
 
 
 def main() -> int:

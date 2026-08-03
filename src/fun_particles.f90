@@ -1888,28 +1888,41 @@ end subroutine update_performance_period
 subroutine play_trajectory
     USE the_whole_varibles
     implicit none
-    integer*4 :: n_inject_steps,max_steps,i_step,ip_new_start,ip_new_end,n_inject_step
+    integer*4 :: n_inject_steps,max_steps,i_step,ip_new_start,ip_new_end,n_inject_step,id_play
     integer*4 :: n_lost_step,n_lost_total,n_injected_total
     integer*4 :: ierror_play
     real*8 :: t_save,t_play0,t_play_max,rtp,costh,sinth,vr,vph,br,bz,bb,vl,vpr
     real*8 :: state_power_save,replay_injection_carry
     real*8 :: B_play(1:3),Erf_play(1:3),Es_play(1:3),E_total(1:3)
     real*8 :: v_cross_b(1:3),force_lorentz(1:3),force_total(1:3)
-    real*8 :: dW_Erf,dW_Es
+    real*8 :: dW_Erf,dW_Es,dW_numeric,replay_injection_rate
+    real*8,allocatable :: cumulative_work(:,:),interval_work(:,:)
     character*256 :: fullpath
 
-300 format(i8,1x,i10,28(1x,e14.7))
+300 format(i8,1x,i10,34(1x,e14.7))
 
     n_inject_steps=max(1,nint(trf/dt))
     t_play_max=1.2d0*pic_axial_length/max(abs(vz0),1.0d-30)
     max_steps=max(n_inject_steps,ceiling(t_play_max/dt))
-    call ensure_particle_capacity(max(ceiling(deltaN_real)*n_inject_steps,1))
+    call ensure_particle_capacity(replay_max_particles)
+    allocate(cumulative_work(1:replay_max_particles,1:3))
+    allocate(interval_work(1:replay_max_particles,1:3))
+    cumulative_work=0.0d0
+    interval_work=0.0d0
+    replay_injection_rate=real(replay_max_particles,8)/real(n_inject_steps,8)
 
     call make_replay_path(replayTrajectoryDir,'1play_trajectory.dat',fullpath)
     open(unit=46,file=fullpath,status='replace',iostat=ierror_play)
-    if(ierror_play/=0)return
+    if(ierror_play/=0)then
+        write(*,*)'Cannot create replay trajectory file: ',trim(fullpath)
+        error stop 110
+    endif
+    write(46,'(a)') '# Replay uses the production stage-consistent RK4 field interpolation and work quadrature.'
+    write(46,'(a)') '# Work columns are single physical-particle joules; interval work spans replay_record_stride steps.'
     write(46,'(a)') '# step id t x y z vx vy vz vl vpr vph Bx By Bz ' // &
-        'Erfx Erfy Erfz Esx Esy Esz FLx FLy FLz FTx FTy FTz WErf WEs Wtot'
+        'Erfx Erfy Erfz Esx Esy Esz FLx FLy FLz FTx FTy FTz ' // &
+        'WErf_interval WEs_interval Wfield_interval Wnumeric_interval Wtotal_interval ' // &
+        'WErf_cumulative WEs_cumulative Wnumeric_cumulative Wtotal_cumulative'
 
     t_save=t
     state_power_save=state_power_on_off
@@ -1929,9 +1942,14 @@ subroutine play_trajectory
         n_lost_total=n_lost_total+n_lost_step
 
         if(i_step<=n_inject_steps)then
-            replay_injection_carry=replay_injection_carry+deltaN_real
-            n_inject_step=int(replay_injection_carry)
-            replay_injection_carry=replay_injection_carry-real(n_inject_step,8)
+            replay_injection_carry=replay_injection_carry+replay_injection_rate
+            if(i_step==n_inject_steps)then
+                n_inject_step=replay_max_particles-n_injected_total
+                replay_injection_carry=0.0d0
+            else
+                n_inject_step=int(replay_injection_carry)
+                replay_injection_carry=replay_injection_carry-real(n_inject_step,8)
+            endif
             call ensure_particle_capacity(n_active+n_inject_step)
             ip_new_start=n_active+1
             ip_new_end=n_active+n_inject_step
@@ -1952,40 +1970,51 @@ subroutine play_trajectory
         expt2=exp(-i*2*pi*frequency2*t)
 
         do ip=1,n_active
-            call interpolation_play_fields(B_play,Erf_play,Es_play)
-            E_total=Erf_play+Es_play
+            id_play=particle_id(ip)
+            if(mod(i_step-1,replay_record_stride)==0)then
+                call interpolation_E_B_at(x(ip,1:3),t,B_play,E_total,Erf_play,Es_play)
 
-            rtp=sqrt(x(ip,1)**2+x(ip,2)**2)+1.0d-20
-            costh=x(ip,1)/rtp
-            sinth=x(ip,2)/rtp
-            vr=v(ip,1)*costh+v(ip,2)*sinth
-            vph=-v(ip,1)*sinth+v(ip,2)*costh
-            br=B_play(1)*costh+B_play(2)*sinth
-            bz=B_play(3)
-            bb=max(sqrt(br**2+bz**2),1.0d-20)
-            vl=vr*br/bb+v(ip,3)*bz/bb
-            vpr=vr*bz/bb-v(ip,3)*br/bb
+                rtp=sqrt(x(ip,1)**2+x(ip,2)**2)+1.0d-20
+                costh=x(ip,1)/rtp
+                sinth=x(ip,2)/rtp
+                vr=v(ip,1)*costh+v(ip,2)*sinth
+                vph=-v(ip,1)*sinth+v(ip,2)*costh
+                br=B_play(1)*costh+B_play(2)*sinth
+                bz=B_play(3)
+                bb=max(sqrt(br**2+bz**2),1.0d-20)
+                vl=vr*br/bb+v(ip,3)*bz/bb
+                vpr=vr*bz/bb-v(ip,3)*br/bb
 
-            v_cross_b(1)=v(ip,2)*B_play(3)-v(ip,3)*B_play(2)
-            v_cross_b(2)=v(ip,3)*B_play(1)-v(ip,1)*B_play(3)
-            v_cross_b(3)=v(ip,1)*B_play(2)-v(ip,2)*B_play(1)
-            force_lorentz=qi*v_cross_b
-            force_total=qi*(E_total+v_cross_b)
+                v_cross_b(1)=v(ip,2)*B_play(3)-v(ip,3)*B_play(2)
+                v_cross_b(2)=v(ip,3)*B_play(1)-v(ip,1)*B_play(3)
+                v_cross_b(3)=v(ip,1)*B_play(2)-v(ip,2)*B_play(1)
+                force_lorentz=qi*v_cross_b
+                force_total=qi*(E_total+v_cross_b)
 
-            dW_Erf=qi*sum(Erf_play*v(ip,1:3))*dt
-            dW_Es=qi*sum(Es_play*v(ip,1:3))*dt
+                write(46,300)i_step,id_play,t,x(ip,1:3),v(ip,1:3),vl,vpr,vph, &
+                    B_play,Erf_play,Es_play,force_lorentz,force_total, &
+                    interval_work(id_play,1),interval_work(id_play,2), &
+                    sum(interval_work(id_play,1:2)),interval_work(id_play,3), &
+                    sum(interval_work(id_play,1:3)),cumulative_work(id_play,1), &
+                    cumulative_work(id_play,2),cumulative_work(id_play,3), &
+                    sum(cumulative_work(id_play,1:3))
+                interval_work(id_play,:)=0.0d0
+            endif
 
-            write(46,300)i_step,particle_id(ip),t,x(ip,1:3),v(ip,1:3),vl,vpr,vph, &
-                B_play,Erf_play,Es_play,force_lorentz,force_total, &
-                dW_Erf,dW_Es,dW_Erf+dW_Es
-
-            call push_RK4(ip,B_play,E_total)
+            call push_RK4_particle(ip,t,dt,dW_Erf,dW_Es,dW_numeric)
+            interval_work(id_play,1)=interval_work(id_play,1)+dW_Erf
+            interval_work(id_play,2)=interval_work(id_play,2)+dW_Es
+            interval_work(id_play,3)=interval_work(id_play,3)+dW_numeric
+            cumulative_work(id_play,1)=cumulative_work(id_play,1)+dW_Erf
+            cumulative_work(id_play,2)=cumulative_work(id_play,2)+dW_Es
+            cumulative_work(id_play,3)=cumulative_work(id_play,3)+dW_numeric
         enddo
 
         if(i_step>=n_inject_steps .and. n_active<=0)exit
     enddo
 
     close(46)
+    deallocate(cumulative_work,interval_work)
     t=t_save
     state_power_on_off=state_power_save
 end subroutine play_trajectory
@@ -2060,15 +2089,23 @@ subroutine record_replay_fields
     call make_replay_path(replayFieldDir,'replay_field.bin',fullpath)
     open(newunit=unit_replay,file=fullpath,status='replace',access='stream', &
         form='unformatted',iostat=iostat_replay)
-    if(iostat_replay/=0)return
+    if(iostat_replay/=0)then
+        write(*,*)'Cannot create frozen replay field file: ',trim(fullpath)
+        error stop 107
+    endif
 
-    write(unit_replay)nr,nz,m_start,m_end,m_delta,iswitch_RF2
-    write(unit_replay)frequency,frequency2,state_power_on_off
-    write(unit_replay)b0_DC
-    write(unit_replay)Es_2D
-    write(unit_replay)e_output
-    write(unit_replay)Erf6
+    write(unit_replay,iostat=iostat_replay)nr,nz,m_start,m_end,m_delta,iswitch_RF2
+    if(iostat_replay==0)write(unit_replay,iostat=iostat_replay)frequency,frequency2,state_power_on_off
+    if(iostat_replay==0)write(unit_replay,iostat=iostat_replay)b0_DC
+    if(iostat_replay==0)write(unit_replay,iostat=iostat_replay)Es_2D
+    if(iostat_replay==0)write(unit_replay,iostat=iostat_replay)e_output
+    if(iostat_replay==0)write(unit_replay,iostat=iostat_replay)Erf6
     close(unit_replay)
+    if(iostat_replay/=0)then
+        write(*,*)'Failed while writing frozen replay field file: ',trim(fullpath)
+        error stop 108
+    endif
+    write(*,*)'Frozen replay field recorded: ',trim(fullpath)
 end subroutine record_replay_fields
 
 subroutine load_replay_fields
@@ -2096,6 +2133,10 @@ subroutine load_replay_fields
 
     read(unit_replay)frequency_file,frequency2_file,state_power_file
     frequency=frequency_file
+    if(abs(frequency2_file-frequency2)>1.0d-12*max(abs(frequency2),1.0d0))then
+        write(*,*)'Frozen replay secondary frequency mismatch: ',trim(fullpath)
+        error stop 109
+    endif
     state_power_on_off=state_power_file
     iswitch_RF2=iswitch_RF2_file
     read(unit_replay)b0_DC

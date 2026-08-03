@@ -271,6 +271,8 @@ def summarize(
                 "loading_stability_samples",
                 "loading_cv_percent",
                 "loading_s_percent",
+                "loading_cv3_percent",
+                "loading_s3_percent",
                 "simulation_converged",
             )
             if key in last
@@ -282,10 +284,14 @@ def summarize(
             "within_target_now": active_low <= active_now <= active_high,
         }
         strict_samples = last.get("loading_stability_samples", 0.0)
-        strict_cv = last.get("loading_cv_percent", float("inf"))
-        strict_s = last.get("loading_s_percent", float("inf"))
+        strict_cv = last.get(
+            "loading_cv3_percent", last.get("loading_cv_percent", float("inf"))
+        )
+        strict_s = last.get(
+            "loading_s3_percent", last.get("loading_s_percent", float("inf"))
+        )
         result["strict_gate_evidence"] = {
-            "candidate": strict_samples >= 20.0 and strict_cv < 3.0 and strict_s < 3.0,
+            "candidate": strict_samples >= 7.0 and strict_cv < 3.0 and strict_s < 3.0,
             "reported_converged": last.get("simulation_converged", 0.0) >= 0.5,
             "samples": strict_samples,
             "cv_percent": strict_cv,

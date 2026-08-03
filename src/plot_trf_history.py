@@ -438,7 +438,15 @@ def plot(case_dir: Path, output: Path, summary_path: Path, tail_start: float) ->
             [
                 ("CV", online["periods"], online["loading_cv_percent"], COLORS[0]),
                 ("S", online["periods"], online["loading_s_percent"], COLORS[1]),
-            ],
+            ] + (
+                [
+                    ("CV3", online["periods"], online["loading_cv3_percent"], COLORS[2]),
+                    ("S3", online["periods"], online["loading_s3_percent"], COLORS[3]),
+                ]
+                if "loading_cv3_percent" in online
+                and "loading_s3_percent" in online
+                else []
+            ),
             full_x,
         ),
         (

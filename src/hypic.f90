@@ -249,7 +249,9 @@ module the_whole_varibles
     ! because its loading happens to be flat while its inventory still drifts.
     real*8 :: loading_stability_data(1:4,1:20)=0.0d0
     real*8 :: loading_cv_percent=0.0d0, loading_s_percent=0.0d0
+    real*8 :: loading_cv3_percent=0.0d0, loading_s3_percent=0.0d0
     real*8 :: loading_cv_history(1:20)=0.0d0, loading_s_history(1:20)=0.0d0
+    real*8 :: loading_cv3_history(1:20)=0.0d0, loading_s3_history(1:20)=0.0d0
     real*8 :: convergence_start_t=-1.0d0
     real*8 :: convergeGateCV=3.0d0, convergeGateS=3.0d0
     integer*4 :: loading_stability_count=0
@@ -399,6 +401,7 @@ module the_whole_varibles
     integer*4 :: dev_Only4CalE
     integer*4 :: dev_only_replay
     integer*4 :: iswitch_frozen_field
+    integer*4 :: replay_max_particles,replay_record_stride
     character(len=256) :: replayFieldDir
     character(len=256) :: replayTrajectoryDir
 
@@ -500,7 +503,7 @@ Program hypic
 
     call initialize
 
-    if(dev_only_replay==1)then
+    if(dev_only_replay==1 .and. iswitch_frozen_field/=1)then
         if(iswitch_display/=0) write(*,*)'dev_only_replay: loading frozen replay fields.'
         call load_replay_fields
         call play_trajectory
@@ -577,11 +580,17 @@ Program hypic
     ! call resetParameters
     ! call maxwell_FDFD
 
-    if(iswitch_frozen_field==1) call record_replay_fields
+    if(iswitch_frozen_field==1)then
+        call record_replay_fields
+        ! A combined frozen+replay run deliberately reloads the artifact it
+        ! just wrote.  This verifies the serialized field rather than replaying
+        ! an in-memory state that might not match the file on disk.
+        if(dev_only_replay==1 .or. iswitch_play_trajectory==1)call load_replay_fields
+    endif
     close(42)
     close(43)
     call display_main
-    if(iswitch_play_trajectory==1) call play_trajectory
+    if(iswitch_play_trajectory==1 .or. dev_only_replay==1) call play_trajectory
     call record_run_status
     write(*,*) 'code running has finished !!! '
 End Program hypic

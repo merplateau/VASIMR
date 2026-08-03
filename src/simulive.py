@@ -282,6 +282,8 @@ def summarize_case(case_dir: Path) -> dict[str, object]:
             ),
             "cv_percent": latest(online, "loading_cv_percent"),
             "s_percent": latest(online, "loading_s_percent"),
+            "cv3_percent": latest(online, "loading_cv3_percent"),
+            "s3_percent": latest(online, "loading_s3_percent"),
         },
         "charts": {
             "pabs": {"x": loading.get("pabs_x", []), "y": pabs},
@@ -312,6 +314,8 @@ def summarize_case(case_dir: Path) -> dict[str, object]:
             ),
             "cv": series(online, "periods", "loading_cv_percent"),
             "s": series(online, "periods", "loading_s_percent"),
+            "cv3": series(online, "periods", "loading_cv3_percent"),
+            "s3": series(online, "periods", "loading_s3_percent"),
         },
     }
 

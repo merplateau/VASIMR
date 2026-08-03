@@ -178,10 +178,14 @@ subroutine display_main
                 esc//'[2K', wall_loss_percent, pre_expansion_wall_fraction_percent
             write(*, "(a,' CV,    S',46x,i3,'%, ',f6.2,' %   ')") &
                 esc//'[2K', nint(loading_cv_percent), loading_s_percent
+            write(*, "(a,' CV3,  S3',46x,i3,'%, ',f6.2,' %   ')") &
+                esc//'[2K', nint(loading_cv3_percent), loading_s3_percent
             write(*, "(a)") esc//'[2K'
             write(*, "(a,'-HISTORY--------OLD-------------------------------------------------NOW-')") esc//'[2K'
-            call display_history_line(' CV [CONVERGE]',loading_cv_history,loading_stability_count)
-            call display_history_line(' S            ',loading_s_history,loading_stability_count)
+            call display_history_line(' CV [LONG]    ',loading_cv_history,loading_stability_count)
+            call display_history_line(' S  [LONG]    ',loading_s_history,loading_stability_count)
+            call display_history_line(' CV3[CONVERGE]',loading_cv3_history,loading_stability_count)
+            call display_history_line(' S3           ',loading_s3_history,loading_stability_count)
             write(*, "(a)") esc//'[2K'
             write(*, "(a,'-MESSAGE----------------------------------------------------------------')") esc//'[2K'
             if(simulation_converged==1 .and. convergence_prompt_done==0)then
@@ -392,7 +396,7 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     real*8,intent(in) :: absorbed_loading,deposited_loading,ek_total
     real*8 :: values(1:4),mean_x,std_x,cv_x,s_x
     real*8 :: sum_i,sum_i2,sum_x,sum_ix,denom,a_fit,scale_x,mean_floor,variance_x
-    logical :: window_valid
+    logical :: window_valid,short_window_valid
     real*8,parameter :: invalid_stability_percent=99.0d0
     real*8,parameter :: relative_mean_floor=1.0d-12
     ! Loading components are in mOhm; energy is J per active macro-particle;
@@ -416,8 +420,12 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         loading_stability_data(:,1:20)=0.0d0
         loading_cv_history(1:20)=0.0d0
         loading_s_history(1:20)=0.0d0
+        loading_cv3_history(1:20)=0.0d0
+        loading_s3_history(1:20)=0.0d0
         loading_cv_percent=0.0d0
         loading_s_percent=0.0d0
+        loading_cv3_percent=0.0d0
+        loading_s3_percent=0.0d0
         loading_stability_count=0
         convergence_start_t=-1.0d0
         return
@@ -429,6 +437,8 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         loading_stability_data(:,1:19)=loading_stability_data(:,2:20)
         loading_cv_history(1:19)=loading_cv_history(2:20)
         loading_s_history(1:19)=loading_s_history(2:20)
+        loading_cv3_history(1:19)=loading_cv3_history(2:20)
+        loading_s3_history(1:19)=loading_s3_history(2:20)
     endif
     loading_stability_data(:,loading_stability_count)=values
 
@@ -443,6 +453,10 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         endif
         loading_cv_history(n_hist)=loading_cv_percent
         loading_s_history(n_hist)=loading_s_percent
+        loading_cv3_percent=loading_cv_percent
+        loading_s3_percent=loading_s_percent
+        loading_cv3_history(n_hist)=loading_cv3_percent
+        loading_s3_history(n_hist)=loading_s3_percent
         convergence_start_t=-1.0d0
         return
     endif
@@ -504,8 +518,12 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
     if(.not. window_valid)then
         loading_cv_percent=invalid_stability_percent
         loading_s_percent=invalid_stability_percent
+        loading_cv3_percent=invalid_stability_percent
+        loading_s3_percent=invalid_stability_percent
         loading_cv_history(n_hist)=loading_cv_percent
         loading_s_history(n_hist)=loading_s_percent
+        loading_cv3_history(n_hist)=loading_cv3_percent
+        loading_s3_history(n_hist)=loading_s3_percent
         convergence_start_t=-1.0d0
         return
     endif
@@ -516,13 +534,21 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
 
     loading_cv_history(n_hist)=loading_cv_percent
     loading_s_history(n_hist)=loading_s_percent
+    call calculate_loading_stability_tail(loading_stability_data,n_hist, &
+        loading_cv3_percent,loading_s3_percent,short_window_valid)
+    if(.not.short_window_valid)then
+        loading_cv3_percent=invalid_stability_percent
+        loading_s3_percent=invalid_stability_percent
+    endif
+    loading_cv3_history(n_hist)=loading_cv3_percent
+    loading_s3_history(n_hist)=loading_s3_percent
 
     ! RF-loading convergence is undefined for transport-only cases and must not
     ! terminate a mirror test before particles have reached the diagnostic plane.
     if(iswitch_rf_solver==1 .and. state_power_on_off>0.5d0 .and. &
         convergence_prompt_done==0 .and. simulation_converged==0)then
-        if(loading_stability_count==size(loading_stability_data,2) .and. &
-            loading_cv_percent<convergeGateCV .and. loading_s_percent<convergeGateS)then
+        if(loading_stability_count>=7 .and. short_window_valid .and. &
+            loading_cv3_percent<convergeGateCV .and. loading_s3_percent<convergeGateS)then
             if(convergence_start_t<0.0d0)convergence_start_t=t
             if(t-convergence_start_t>=real(convergeGateTrf,8)*trf)then
                 simulation_converged=1
@@ -532,6 +558,79 @@ subroutine update_loading_stability(absorbed_loading,deposited_loading,ek_total)
         endif
     endif
 end subroutine update_loading_stability
+
+
+subroutine calculate_loading_stability_tail(data,n_hist,cv_percent,s_percent,window_valid)
+    USE, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4,intent(in) :: n_hist
+    real*8,intent(in) :: data(1:4,1:20)
+    real*8,intent(out) :: cv_percent,s_percent
+    logical,intent(out) :: window_valid
+    integer*4 :: i_first,n_window,i_comp,i_hist,i_data
+    real*8 :: mean_x,std_x,cv_x,s_x,sum_i,sum_i2,sum_x,sum_ix
+    real*8 :: denom,a_fit,scale_x,mean_floor,variance_x
+    real*8,parameter :: relative_mean_floor=1.0d-12
+    real*8,parameter :: absolute_mean_floor(1:4)= &
+        (/1.0d-12,1.0d-12,1.0d-30,1.0d0/)
+
+    n_window=min(7,n_hist)
+    i_first=n_hist-n_window+1
+    cv_percent=0.0d0
+    s_percent=0.0d0
+    window_valid=n_window>=1
+    if(n_window<1)return
+
+    do i_comp=1,4
+        scale_x=maxval(abs(data(i_comp,i_first:n_hist)))
+        sum_x=sum(data(i_comp,i_first:n_hist))
+        mean_x=sum_x/real(n_window,8)
+        mean_floor=max(absolute_mean_floor(i_comp),relative_mean_floor*scale_x)
+        if(.not.ieee_is_finite(scale_x) .or. .not.ieee_is_finite(sum_x) .or. &
+            .not.ieee_is_finite(mean_x) .or. .not.ieee_is_finite(mean_floor))then
+            error stop 'nonfinite short loading stability mean'
+        endif
+        if(mean_x<=mean_floor)then
+            window_valid=.false.
+            return
+        endif
+        variance_x=sum((data(i_comp,i_first:n_hist)-mean_x)**2)/real(n_window,8)
+        if(.not.ieee_is_finite(variance_x) .or. variance_x<0.0d0)then
+            error stop 'invalid short loading stability variance'
+        endif
+        std_x=sqrt(variance_x)
+        cv_x=std_x/abs(mean_x)
+        cv_percent=max(cv_percent,100.0d0*cv_x)
+    enddo
+    if(n_window<2)return
+
+    sum_i=0.0d0
+    sum_i2=0.0d0
+    do i_hist=1,n_window
+        sum_i=sum_i+real(i_hist,8)
+        sum_i2=sum_i2+real(i_hist*i_hist,8)
+    enddo
+    denom=real(n_window,8)*sum_i2-sum_i*sum_i
+    if(.not.ieee_is_finite(denom) .or. denom<=0.0d0)then
+        error stop 'invalid short loading stability regression denominator'
+    endif
+    do i_comp=1,4
+        sum_x=sum(data(i_comp,i_first:n_hist))
+        mean_x=sum_x/real(n_window,8)
+        sum_ix=0.0d0
+        do i_hist=1,n_window
+            i_data=i_first+i_hist-1
+            sum_ix=sum_ix+real(i_hist,8)*data(i_comp,i_data)
+        enddo
+        a_fit=(real(n_window,8)*sum_ix-sum_i*sum_x)/denom
+        s_x=abs(a_fit)*real(n_window-1,8)/abs(mean_x)
+        if(.not.ieee_is_finite(sum_ix) .or. .not.ieee_is_finite(a_fit) .or. &
+            .not.ieee_is_finite(s_x))then
+            error stop 'nonfinite short loading stability statistic'
+        endif
+        s_percent=max(s_percent,100.0d0*s_x)
+    enddo
+end subroutine calculate_loading_stability_tail
 
 
 subroutine initialize_online_diagnostics
@@ -549,7 +648,7 @@ subroutine initialize_online_diagnostics
     write(48,'(a)') '# Particle powers are the most recent power-window sample; power_sample_age_periods reports its age.'
     write(48,'(a)') '# Outcome work is per injected physical ion in eV; Es_min is the most negative cumulative Es work.'
     write(48,'(a)') '# Loading CV/S are maxima over particle loading, FDFD loading, per-active energy, and active inventory.'
-    write(48,'(a)') '# The rolling window contains at most 20 RF-on power samples; S is fitted end-to-end drift percent.'
+    write(48,'(a)') '# CV/S use 20 samples; CV3/S3 use the latest 7 samples and control automatic convergence.'
     write(48,'(a)') '# t_s periods it n_active active_initial injected predicted_mirror_pass crossed_diag returned_source ' // &
         'exit_downstream wall_upstream wall_downstream baffle numerical numerical_all active_unpassed active_passed ' // &
         'active_unpassed_vzneg turn_before_diag pred_pass_crossed_diag pred_reflect_crossed_diag ' // &
@@ -568,7 +667,8 @@ subroutine initialize_online_diagnostics
         'species_tensor_relative_error R_RF_ohm R_FDFD_medium_ohm R_FDFD_plasma_ohm ' // &
         'R_FDFD_plasma_spatial_ohm FDFD_relative_residual ' // &
         'FDFD_axis_regularity_relative_error loading_stability_samples ' // &
-        'loading_cv_percent loading_s_percent simulation_converged energy_closure_W ' // &
+        'loading_cv_percent loading_s_percent loading_cv3_percent loading_s3_percent ' // &
+        'simulation_converged energy_closure_W ' // &
         'max_PIC_density_upstream max_FDFD_density_upstream ' // &
         'max_abs_Es_upstream_Vpm max_abs_Ez_source_Vpm ' // &
         'crossed_diag_mean_RF_work_eV crossed_diag_mean_Es_net_work_eV crossed_diag_mean_Es_min_work_eV ' // &
@@ -723,7 +823,7 @@ subroutine record_online_diagnostics
     open(unit=48,file=trim(outputDir)//trim('1online_diagnostics.dat'), &
         status='unknown',position='append',action='write',iostat=ios_diag)
     if(ios_diag/=0)return
-    write(48,'(2(es24.16e3,1x),2(i0,1x),24(i0,1x),57(es24.16e3,1x))') &
+    write(48,'(2(es24.16e3,1x),2(i0,1x),24(i0,1x),59(es24.16e3,1x))') &
         t,t/trf,it,n_active,active_initial,diag_injected_cum,diag_predicted_pass_cum,diag_peak_pass_cum, &
         diag_source_return_cum,diag_downstream_exit_cum,diag_wall_upstream_cum,diag_wall_downstream_cum, &
         diag_baffle_loss_cum,diag_numeric_loss_cum,diag_numeric_loss_all_cum, &
@@ -743,7 +843,8 @@ subroutine record_online_diagnostics
         species_power_ratio,fdfd_species_tensor_relative_error,r_rf,r_fdfd_medium,r_fdfd_plasma, &
         r_fdfd_plasma_spatial,fdfd_relative_residual_max,fdfd_axis_regularity_relative_error, &
         real(loading_stability_count,8), &
-        loading_cv_percent,loading_s_percent,real(simulation_converged,8),energy_closure, &
+        loading_cv_percent,loading_s_percent,loading_cv3_percent,loading_s3_percent, &
+        real(simulation_converged,8),energy_closure, &
         max_pic_density_upstream,max_fdfd_density_upstream,max_abs_es_upstream,max_abs_ez_source, &
         outcome_work_mean(mirror_work_rf_index,mirror_outcome_crossed), &
         outcome_work_mean(mirror_work_es_net_index,mirror_outcome_crossed), &

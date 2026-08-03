@@ -74,6 +74,8 @@ subroutine initialize
         & convergeGateTrf, &
         & iswitch_frozen_field, &
         & dev_only_replay, &
+        & replay_max_particles, &
+        & replay_record_stride, &
         & replayFieldDir, &
         & replayTrajectoryDir
 
@@ -99,6 +101,8 @@ subroutine initialize
         & convergeGateTrf, &
         & iswitch_frozen_field, &
         & dev_only_replay, &
+        & replay_max_particles, &
+        & replay_record_stride, &
         & replayFieldDir, &
         & replayTrajectoryDir
 
@@ -116,6 +120,8 @@ subroutine initialize
     dev_Only4CalE=0
     dev_only_replay=0
     iswitch_frozen_field=0
+    replay_max_particles=4096
+    replay_record_stride=5
     iswitch_baffle=0
     iswitch_cancel_Erf_before_peak=0
     iswitch_electrostatic_field=1
@@ -367,6 +373,16 @@ subroutine initialize
 
     if(len_trim(replayFieldDir)==0)replayFieldDir=outputDir
     if(len_trim(replayTrajectoryDir)==0)replayTrajectoryDir=outputDir
+    if((iswitch_frozen_field<0 .or. iswitch_frozen_field>1) .or. &
+        (dev_only_replay<0 .or. dev_only_replay>1) .or. &
+        (iswitch_play_trajectory<0 .or. iswitch_play_trajectory>1))then
+        write(*,*) 'FATAL ERROR: frozen/replay switches must be 0 or 1.'
+        error stop 105
+    endif
+    if(replay_max_particles<1 .or. replay_record_stride<1)then
+        write(*,*) 'FATAL ERROR: replay_max_particles and replay_record_stride must be positive.'
+        error stop 106
+    endif
 
     call load_and_validate_build_provenance
     call mkdir_if_not_exist
@@ -1642,8 +1658,12 @@ subroutine power_ini
     loading_stability_data(:,1:20)=0.0d0
     loading_cv_history(1:20)=0.0d0
     loading_s_history(1:20)=0.0d0
+    loading_cv3_history(1:20)=0.0d0
+    loading_s3_history(1:20)=0.0d0
     loading_cv_percent=0.0d0
     loading_s_percent=0.0d0
+    loading_cv3_percent=0.0d0
+    loading_s3_percent=0.0d0
     loading_stability_count=0
     convergence_start_t=-1.0d0
     simulation_converged=0

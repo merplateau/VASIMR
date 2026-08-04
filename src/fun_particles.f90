@@ -1918,7 +1918,7 @@ subroutine play_trajectory
         error stop 110
     endif
     write(46,'(a)') '# Replay uses the production stage-consistent RK4 field interpolation and work quadrature.'
-    write(46,'(a)') '# Work columns are single physical-particle joules; interval work spans replay_record_stride steps.'
+    write(46,'(a)') '# Work columns are single physical-particle eV; interval work spans replay_record_stride steps.'
     write(46,'(a)') '# step id t x y z vx vy vz vl vpr vph Bx By Bz ' // &
         'Erfx Erfy Erfz Esx Esy Esz FLx FLy FLz FTx FTy FTz ' // &
         'WErf_interval WEs_interval Wfield_interval Wnumeric_interval Wtotal_interval ' // &

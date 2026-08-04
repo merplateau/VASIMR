@@ -138,6 +138,30 @@ try {
         $hash = (Get-FileHash -LiteralPath $resolvedResource -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Output "$($entry.Key)=$hash"
     }
+    $overrideMatches = [regex]::Matches(
+        $cleanText,
+        '(?im)\bdev_fdfd_moment_override\b\s*=\s*([+-]?\d+)'
+    )
+    if ($overrideMatches.Count -gt 1) {
+        throw "Expected at most one dev_fdfd_moment_override assignment; found $($overrideMatches.Count)."
+    }
+    $overrideEnabled = $overrideMatches.Count -eq 1 -and [int]$overrideMatches[0].Groups[1].Value -eq 1
+    if ($overrideEnabled) {
+        $snapshotResources = [ordered]@{
+            HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256 = 'dev_fdfd_density_snapshot'
+            HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256 = 'dev_fdfd_temperature_snapshot'
+            HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256 = 'dev_fdfd_velocity_snapshot'
+        }
+        foreach ($entry in $snapshotResources.GetEnumerator()) {
+            $resourcePath = Get-SingleNmlPathValue -Text $cleanText -Key $entry.Value
+            $resolvedResource = (Resolve-Path -LiteralPath $resourcePath).Path
+            if (-not (Test-Path -LiteralPath $resolvedResource -PathType Leaf)) {
+                throw "$($entry.Value) is not a regular file: $resolvedResource"
+            }
+            $hash = (Get-FileHash -LiteralPath $resolvedResource -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Output "$($entry.Key)=$hash"
+        }
+    }
     Write-Output 'HYPIC_RESOURCE_HASH_PREFLIGHT=PASS'
     exit 0
 }

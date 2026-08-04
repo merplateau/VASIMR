@@ -336,6 +336,9 @@ module the_whole_varibles
     character(len=64)  :: b0_resource_sha256=''
     character(len=64)  :: kap_resource_sha256=''
     character(len=64)  :: plasma_load_resource_sha256=''
+    character(len=64)  :: dev_fdfd_density_snapshot_sha256=''
+    character(len=64)  :: dev_fdfd_temperature_snapshot_sha256=''
+    character(len=64)  :: dev_fdfd_velocity_snapshot_sha256=''
 
     integer*4 :: mTruncation
 
@@ -399,6 +402,10 @@ module the_whole_varibles
     !integer*4 :: recErf
 
     integer*4 :: dev_Only4CalE
+    integer*4 :: dev_fdfd_moment_override
+    character(len=256) :: dev_fdfd_density_snapshot
+    character(len=256) :: dev_fdfd_temperature_snapshot
+    character(len=256) :: dev_fdfd_velocity_snapshot
     integer*4 :: dev_only_replay
     integer*4 :: iswitch_frozen_field
     integer*4 :: replay_max_particles,replay_record_stride

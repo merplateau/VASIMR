@@ -143,6 +143,9 @@ set "HYPIC_RESOURCE_HASH_PREFLIGHT="
 set "HYPIC_B0_RESOURCE_SHA256="
 set "HYPIC_KAP_RESOURCE_SHA256="
 set "HYPIC_PLASMA_LOAD_RESOURCE_SHA256="
+set "HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256="
+set "HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256="
+set "HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256="
 for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%src\get_nml_resource_hashes.ps1" -NmlPath "!NML_PATH!"`) do set "%%A=%%B"
 if /i not "!HYPIC_RESOURCE_HASH_PREFLIGHT!"=="PASS" (
     echo ERROR: external resource hash/shape preflight failed.
@@ -199,6 +202,9 @@ echo [run.bat] nml_sha256=!HYPIC_NML_SHA256!
 echo [run.bat] b0_resource_sha256=!HYPIC_B0_RESOURCE_SHA256!
 echo [run.bat] kap_resource_sha256=!HYPIC_KAP_RESOURCE_SHA256!
 echo [run.bat] plasma_load_resource_sha256=!HYPIC_PLASMA_LOAD_RESOURCE_SHA256!
+if defined HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256 echo [run.bat] dev_fdfd_density_snapshot_sha256=!HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256!
+if defined HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256 echo [run.bat] dev_fdfd_temperature_snapshot_sha256=!HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256!
+if defined HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256 echo [run.bat] dev_fdfd_velocity_snapshot_sha256=!HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256!
 if "!PREFLIGHT_ONLY!"=="1" (
     echo [run.bat] preflight PASS; solver was not started.
     endlocal & exit /b 0

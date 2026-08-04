@@ -156,8 +156,90 @@ end subroutine accumulate_axis_regularity
 subroutine dev_FDFD_pre
     use the_whole_varibles
     implicit none
+    integer :: snapshot_unit,snapshot_status,i_block
+    real*8, allocatable :: snapshot_block(:,:)
 
-    
+    if(dev_fdfd_moment_override==0)return
+    if(dev_fdfd_moment_override/=1)then
+        write(*,*) 'FATAL ERROR: dev_fdfd_moment_override must be 0 or 1.'
+        error stop 91
+    endif
+    if(len_trim(dev_fdfd_density_snapshot)==0 .or. &
+        len_trim(dev_fdfd_temperature_snapshot)==0 .or. &
+        len_trim(dev_fdfd_velocity_snapshot)==0)then
+        write(*,*) 'FATAL ERROR: FDFD moment override requires density, temperature, and velocity snapshots.'
+        error stop 92
+    endif
+
+    allocate(snapshot_block(1:nr,1:nz))
+
+    ! density_Es_2D block 8 is the physical ion density ni.  Reading the
+    ! production snapshot directly avoids inventing a second conversion file.
+    open(newunit=snapshot_unit,file=trim(dev_fdfd_density_snapshot), &
+        status='old',action='read',iostat=snapshot_status)
+    if(snapshot_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open density snapshot: ',trim(dev_fdfd_density_snapshot)
+        error stop 93
+    endif
+    do i_block=1,8
+        read(snapshot_unit,*,iostat=snapshot_status)snapshot_block
+        if(snapshot_status/=0)then
+            write(*,*) 'FATAL ERROR: malformed density snapshot block ',i_block
+            error stop 94
+        endif
+    enddo
+    close(snapshot_unit)
+    ni=snapshot_block
+
+    ! dielectric_stat blocks 8 and 9 are the ion parallel/perpendicular
+    ! temperatures actually supplied to the dielectric calculation.
+    open(newunit=snapshot_unit,file=trim(dev_fdfd_temperature_snapshot), &
+        status='old',action='read',iostat=snapshot_status)
+    if(snapshot_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open temperature snapshot: ',trim(dev_fdfd_temperature_snapshot)
+        error stop 95
+    endif
+    do i_block=1,9
+        read(snapshot_unit,*,iostat=snapshot_status)snapshot_block
+        if(snapshot_status/=0)then
+            write(*,*) 'FATAL ERROR: malformed temperature snapshot block ',i_block
+            error stop 96
+        endif
+        if(i_block==8)t_depo(:,:,1)=snapshot_block
+        if(i_block==9)t_depo(:,:,2)=snapshot_block
+    enddo
+    close(snapshot_unit)
+
+    ! dielectric_stat block 6 is the field-aligned ion drift closure.
+    open(newunit=snapshot_unit,file=trim(dev_fdfd_velocity_snapshot), &
+        status='old',action='read',iostat=snapshot_status)
+    if(snapshot_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open velocity snapshot: ',trim(dev_fdfd_velocity_snapshot)
+        error stop 97
+    endif
+    do i_block=1,6
+        read(snapshot_unit,*,iostat=snapshot_status)snapshot_block
+        if(snapshot_status/=0)then
+            write(*,*) 'FATAL ERROR: malformed velocity snapshot block ',i_block
+            error stop 98
+        endif
+    enddo
+    close(snapshot_unit)
+    nu_depo(:,:,6)=snapshot_block
+    nu_depo_in_FDFD(:,:,6)=snapshot_block
+    vl_closure_prev=snapshot_block
+
+    ! Make the override deterministic: all nodes use the supplied moments,
+    ! independent of the historical macro-particle occupancy gate.
+    n_depo=max(1.0d0,closure_min_effective_particles+1.0d0)
+    n_eff_depo=n_depo
+    statistic_ready=1
+    deallocate(snapshot_block)
+
+    write(*,'(a)') 'FDFD moment counterfactual override loaded.'
+    write(*,'(a,a)') '  density:    ',trim(dev_fdfd_density_snapshot)
+    write(*,'(a,a)') '  temperature:',trim(dev_fdfd_temperature_snapshot)
+    write(*,'(a,a)') '  velocity:   ',trim(dev_fdfd_velocity_snapshot)
 
 end subroutine dev_FDFD_pre
 

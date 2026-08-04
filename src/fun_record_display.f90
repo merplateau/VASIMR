@@ -1481,6 +1481,7 @@ subroutine record_dev_FDFD
     ifig=0
     call record_profile_plasma
     call record_profile_Erf_all_m
+    call record_profile_dielectric_stat
     ! stop
 end subroutine record_dev_FDFD
 

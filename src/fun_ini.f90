@@ -77,7 +77,11 @@ subroutine initialize
         & replay_max_particles, &
         & replay_record_stride, &
         & replayFieldDir, &
-        & replayTrajectoryDir
+        & replayTrajectoryDir, &
+        & dev_fdfd_moment_override, &
+        & dev_fdfd_density_snapshot, &
+        & dev_fdfd_temperature_snapshot, &
+        & dev_fdfd_velocity_snapshot
 
     namelist /injectionConfig/ &
         & n0_set, &
@@ -104,7 +108,11 @@ subroutine initialize
         & replay_max_particles, &
         & replay_record_stride, &
         & replayFieldDir, &
-        & replayTrajectoryDir
+        & replayTrajectoryDir, &
+        & dev_fdfd_moment_override, &
+        & dev_fdfd_density_snapshot, &
+        & dev_fdfd_temperature_snapshot, &
+        & dev_fdfd_velocity_snapshot
 
     namelist /configBaffle/ &
         & iswitch_zBaffle, &
@@ -143,6 +151,10 @@ subroutine initialize
     convergeGateTrf=80
     replayFieldDir=''
     replayTrajectoryDir=''
+    dev_fdfd_moment_override=0
+    dev_fdfd_density_snapshot=''
+    dev_fdfd_temperature_snapshot=''
+    dev_fdfd_velocity_snapshot=''
 
     ! default value, can be changed by namelist
     iswitch_v_closure_type=1
@@ -2087,6 +2099,14 @@ subroutine load_and_validate_build_provenance
     call get_required_environment('HYPIC_B0_RESOURCE_SHA256',b0_resource_sha256,106)
     call get_required_environment('HYPIC_KAP_RESOURCE_SHA256',kap_resource_sha256,107)
     call get_required_environment('HYPIC_PLASMA_LOAD_RESOURCE_SHA256',plasma_load_resource_sha256,108)
+    if(dev_fdfd_moment_override==1)then
+        call get_required_environment('HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256', &
+            dev_fdfd_density_snapshot_sha256,109)
+        call get_required_environment('HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256', &
+            dev_fdfd_temperature_snapshot_sha256,110)
+        call get_required_environment('HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256', &
+            dev_fdfd_velocity_snapshot_sha256,111)
+    endif
 
     if(trim(build_tag)/='v'//trim(build_version))then
         write(*,*) 'FATAL ERROR: build tag/version identity mismatch.'
@@ -2128,7 +2148,11 @@ subroutine load_and_validate_build_provenance
         .not.is_hex_identity(run_nml_sha256,64) .or. &
         .not.is_hex_identity(b0_resource_sha256,64) .or. &
         .not.is_hex_identity(kap_resource_sha256,64) .or. &
-        .not.is_hex_identity(plasma_load_resource_sha256,64))then
+        .not.is_hex_identity(plasma_load_resource_sha256,64) .or. &
+        (dev_fdfd_moment_override==1 .and. &
+            (.not.is_hex_identity(dev_fdfd_density_snapshot_sha256,64) .or. &
+             .not.is_hex_identity(dev_fdfd_temperature_snapshot_sha256,64) .or. &
+             .not.is_hex_identity(dev_fdfd_velocity_snapshot_sha256,64))))then
         write(*,*) 'FATAL ERROR: malformed Git/SHA256 build provenance.'
         error stop 84
     endif
@@ -2268,6 +2292,26 @@ subroutine record_build_provenance
     if(write_status/=0)goto 900
     write(provenance_unit,'(a)',iostat=write_status) 'plasma_load_resource_sha256='//trim(plasma_load_resource_sha256)
     if(write_status/=0)goto 900
+    if(dev_fdfd_moment_override==1)then
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_density_snapshot_path='//trim(dev_fdfd_density_snapshot)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_density_snapshot_sha256='//trim(dev_fdfd_density_snapshot_sha256)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_temperature_snapshot_path='//trim(dev_fdfd_temperature_snapshot)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_temperature_snapshot_sha256='//trim(dev_fdfd_temperature_snapshot_sha256)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_velocity_snapshot_path='//trim(dev_fdfd_velocity_snapshot)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'dev_fdfd_velocity_snapshot_sha256='//trim(dev_fdfd_velocity_snapshot_sha256)
+        if(write_status/=0)goto 900
+    endif
     close(provenance_unit,iostat=close_status)
     if(close_status/=0)then
         write(*,*) 'FATAL ERROR: immutable build provenance file could not be closed.'

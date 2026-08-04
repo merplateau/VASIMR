@@ -31,6 +31,7 @@ def circular_summary(group: pd.DataFrame) -> pd.Series:
     weight = group["amplitude"].to_numpy()
     z = np.exp(1j * delta)
     zw = np.sum(weight * z) / np.sum(weight)
+    phase_vector = np.sum(weight * np.exp(1j * group["phase"].to_numpy())) / np.sum(weight)
     return pd.Series({
         "n_pair": len(group),
         "sum_amplitude": np.sum(weight),
@@ -41,6 +42,8 @@ def circular_summary(group: pd.DataFrame) -> pd.Series:
         "R_T_exchange_weighted": np.abs(zw),
         "mean_delta_exchange_weighted_rad": np.angle(zw),
         "instant_coherence": np.sum(weight * group["cos_phase"]) / np.sum(weight),
+        "absolute_phase_resultant": np.abs(phase_vector),
+        "absolute_phase_mean_rad": np.angle(phase_vector),
         "negative_exchange_weight_fraction": (
             np.sum(weight[group["cos_phase"].to_numpy() < 0]) / np.sum(weight)
         ),

@@ -27,3 +27,33 @@ python src\fit_quanbo_response_bank.py `
 
 Do not use this bank when the runtime detuning or solution-spectrum gates fail.
 Generate a bank for the required parameter box instead of relaxing those gates.
+
+## Uniform-flow trial bank
+
+`argon_560khz_ti1ev_flow20k_bank_v2.dat` is the wider 20-state bank used by
+the constant-flow `U_parallel=1e4` and `2e4 m/s` straight-cylinder trials. Its
+audited box is `-1.35 <= Re(d_eff) <= 1.9`, `nu/omega=0.02`, and
+`0 <= |k_parallel| v_ti/omega <= 0.10`; its peak-relative error is
+`3.8588905805328244e-4` and its relative passivity margin is
+`1.1391295704752325e-4`.
+
+For the uniform-flow closure, configure
+
+```fortran
+&ini
+    iswitch_v_closure_type = 1
+    vl_in_FDFD = 1.0d4
+    iswitch_T_closure_type = 1
+    till_uni = 1.0
+/
+&fdfdConfig
+    solverType = 1
+    quanboPhysicsLevel = 2
+    quanboAssumeZeroParallelFlow = 0
+    quanboFitFile = '...\argon_560khz_ti1ev_flow20k_bank_v2.dat'
+/
+```
+
+The runtime expands the required detuning interval by
+`abs(U_parallel/v_ti)*kappa_max` and refuses to extrapolate. This example is a
+constant-flow Doppler study, not a statistical-flow VASIMR production model.

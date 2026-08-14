@@ -169,9 +169,10 @@ module the_whole_varibles
     ! against the homogeneous Fourier symbol before WKB ordering is enabled.
     character*512 :: quanboFitFile=''
     real*8 :: quanboUniformTolerance=1.0d-6
-    ! Level 2 is a deliberately explicit no-flow approximation.  It must be
-    ! opted into because the historical FDFD/PIC closure normally carries a
-    ! finite parallel drift that breaks the even-in-k response used here.
+    ! Level-2 parallel-flow selector.  A value of one preserves the released
+    ! zero-flow operator exactly.  A value of zero admits the uniform
+    ! iswitch_v_closure_type=1 / vl_in_FDFD closure.  Statistical flow is
+    ! deliberately gated until its variable-coefficient ordering is released.
     integer*4 :: quanboAssumeZeroParallelFlow=0
     ! 0: automatic (Level 1 direct, Level 2 restarted GMRES); 1: direct
     ! PARDISO reference; 2: restarted block-preconditioned GMRES.

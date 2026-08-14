@@ -14,7 +14,7 @@
     quanboPhysicsLevel = 2
     quanboOpenBoundary = 1
     quanboFitFile = 'D:\Data\quanbo_bank.dat'
-    quanboAssumeZeroParallelFlow = 1
+    quanboAssumeZeroParallelFlow = 0
     quanboLinearSolver = 0
     quanboGmresRestart = 40
     quanboGmresMaxIterations = 400
@@ -36,8 +36,11 @@
   `1` 强制直接参考解，`2` 强制迭代解。
 - `quanboOpenBoundary=1`：两端 Maxwell 与辅助场使用当前局域模态 Robin。
   这是中间开放边界，不是完整多波支 PML。
-- Level 2 必须显式给出 `quanboAssumeZeroParallelFlow=1`。现有 VASIMR 流速
-  闭合不为零；这个开关是明确的模型近似声明，不是程序认为流速真的为零。
+- `quanboAssumeZeroParallelFlow=1` 保留已验证的零流矩阵路径；设为 `0` 时，当前
+  Level 2 要求 `iswitch_v_closure_type=1`，并使用全局 `vl_in_FDFD` 作为常数
+  `U_parallel`。统计流速闭合仍然失败关闭。
+- 当前温度也要求 `iswitch_T_closure_type=1`，使用全局 `till_uni` 计算
+  `v_ti=sqrt(2 e T_i_parallel/m_i)`；粒子统计温度尚未接入辅助算子。
 
 Level 0 强制冷介电模型完成一次求解，随后恢复用户的介电选择器。请求未验证
 层级、缺少响应文件、背景或谱超出响应盒时都立即停止，不退回固定
@@ -96,6 +99,22 @@ kappa = |k_parallel| v_ti/omega,
 F(0,d) = -1/d.
 ```
 
+对于全局常数流速，令有符号的
+
+```text
+q = k_parallel v_ti/omega,
+u = U_parallel/v_ti,
+a = d-u q.
+```
+
+漂移 Maxwellian 的响应是 `F_U(q,d)=F_0(|q|,a)`，因此可复用同一个经过审计的
+`H` 图，而不把正负波分别交给会改变吸收符号的原始 J-pole 分支。均匀 Fourier
+空间中
+
+```text
+F_U(q,d) = H(q^2/a^2)/a.
+```
+
 Level 2 利用尺度变量
 
 ```text
@@ -112,6 +131,25 @@ H(y) = D + sum_l R_l/(y-P_l).
 F E_plus = (D/d) E_plus + sum_l d R_l psi_l.
 ```
 
+有限常数流速时作局域算子替换
+
+```text
+K_h = -i/2 (D_+ - D_+^dagger_M),
+A = d - (U_parallel/v_ti) K_h,
+(Kappa_h^2 - P_l A A) psi_l = E_plus,
+F_U E_plus = sum_l R_l A psi_l.
+```
+
+其中 `A A` 的次序由两个离散 `A` 显式复合，不能改写成把变量 `d(R,Z)` 提到
+导数外。`K_h` 提供奇次 `k_parallel` 多普勒项；`Kappa_h^2` 继续使用无棋盘零模
+的正能量形式。原拟合中非零的 `D/A` 直达项在有流路径里用一个
+`P_far=10^6, R_far=-D P_far` 的远极点实现。在当前响应盒中该近似误差低于原
+拟合误差的十分之一；零流路径不使用远极点，因此保持原矩阵逐项不变。
+
+这一常数流模型在均匀介质中与 `d -> d-uq` 的 Fourier 符号一致。在非均匀
+`B`/弯曲场线中，上述顺序是主符号正确的 WKB 推广，尚不是从完整漂移动理学
+严格推导出的所有低阶梯度项。
+
 工作离子的热圆极化响应为
 
 ```text
@@ -121,6 +159,11 @@ chi_plus,warm E_plus = (omega_pi^2/omega^2) F E_plus.
 矩阵中只替换冷张量的同一个离子 `n=+1` 圆极化通道；其它冷离子和电子通道
 保持不变。后处理用同一离散响应计算 `Delta J`，并把它加回逐模电流、三维
 电流和逐物种功率账本，避免“矩阵用了热响应但功率仍是冷响应”。
+
+有流时当前 `deposition` 记录的是实验室系中的总波--离子功率
+`Re(J_i dot E*)/2`，它同时包含不可逆热化和对宏观流的动量功；尚未分解成
+`Q_heat` 与 `U_parallel F_parallel`。因此常数流试算中的局域负值不应立即解释为
+数值增益，后续真实流闭合必须增加独立的 RF 动量与热功率账本。
 
 离线生成器 `src/fit_quanbo_response_bank.py` 只有在以下检查全部通过时才写出
 `status=PASS` 的 V2 文件：
@@ -280,14 +323,14 @@ SCK-FLR。以下项目仍然明确未实现：
 
 - Maxwell、所有辅助场和后续 FLR/MP/MX 共用的复坐标 PML；
 - 场线穿过径向 plasma/vacuum 边缘时的辅助场出射条件；
-- 有平行流时正负传播分支的联合因果拟合和奇次 `k_parallel` 项；
+- 粒子统计/空间变系数 `U_parallel(R,Z)`、`T_i_parallel(R,Z)` 的守恒排序、
+  梯度低阶项和联合响应盒审计；当前只实现全局常数流速和温度；
 - TORIC 离子二次谐波 FLR 的完整垂直二阶算子；
 - 电子平行 Landau `P`、transit-time magnetic pumping 和 MP--ELD 混合项；
 - 严格轴正则的全 SCK-FLR 几何闭合及与无轴环形区域的对照；
 - 表面电流/表面电荷一致的有限长度螺旋天线；
 - 逐波支端口反射、Poynting 闭合、网格/状态数收敛和 301 x 301 性能基准。
 
-在这些项目完成前，不应把 `quanboPhysicsLevel=2` 用作含真实轴向流的定量
-VASIMR 设计结论。安全的下一步是保持所有现有门控，逐项增加统一 PML、流动
-响应和 TORIC 的其余通道，每加入一个通道都同时增加均匀色散、制造解、功率和
-非均匀粗网格回归。
+在这些项目完成前，不应把 `quanboPhysicsLevel=2` 的常数流速试算用作真实
+VASIMR 设计定量结论。安全的下一步是先完成 `U=0,1e4,2e4 m/s` 的均匀色散、
+正负传播与功率回归，再接入统计流速/温度、统一 PML 和 TORIC 其余通道。

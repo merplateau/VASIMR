@@ -252,6 +252,56 @@ def check_level2_parallel_symbol() -> None:
     require(reference > 3.999999999999, "Level-2 parallel operator has a Nyquist null")
 
 
+def check_level2_uniform_flow_symbol() -> None:
+    # A shifted Maxwellian is obtained from the released scaled chart through
+    # a=d-u*q, where q=k_parallel*v_t/omega and u=U_parallel/v_t.  This test
+    # protects the odd-in-q Doppler term while keeping every auxiliary block
+    # second order.
+    pole = complex(1.31, -0.07)
+    residue = complex(0.18, -0.02)
+    direct = complex(-0.085, -0.0015)
+    d_value = complex(0.23, 0.02)
+    flow_ratio = 4.4
+    for q_value in (-0.08, -0.025, 0.0, 0.031, 0.075):
+        doppler = d_value - flow_ratio * q_value
+        denominator = q_value * q_value - pole * doppler * doppler
+        expanded = (
+            (1.0 - pole * flow_ratio * flow_ratio) * q_value * q_value
+            + 2.0 * pole * flow_ratio * d_value * q_value
+            - pole * d_value * d_value
+        )
+        require(
+            abs(denominator - expanded) <= 2.0e-14 * max(1.0, abs(denominator)),
+            "flowed auxiliary denominator lost its odd k_parallel term",
+        )
+        response = doppler * residue / denominator
+        if q_value != 0.0:
+            reverse_doppler = d_value + flow_ratio * q_value
+            reverse = reverse_doppler * residue / (
+                q_value * q_value - pole * reverse_doppler * reverse_doppler
+            )
+            require(
+                abs(response - reverse) > 1.0e-7,
+                "finite U_parallel did not break the +/-k Doppler symmetry",
+            )
+
+    # Runtime represents the flowed direct term D/a by one remote pole.  The
+    # selected pole keeps its worst fitted-box contribution below the response
+    # bank error while avoiding a dense inverse of a first-order operator.
+    remote_pole = 1.0e6
+    for q_value in (-0.1, -0.03, 0.02, 0.1):
+        doppler = d_value - flow_ratio * q_value
+        exact_direct = direct / doppler
+        remote_direct = doppler * (-direct * remote_pole) / (
+            q_value * q_value - remote_pole * doppler * doppler
+        )
+        require(
+            abs(remote_direct - exact_direct)
+            <= 5.0e-5 * max(1.0, abs(exact_direct)),
+            "remote-pole realization of the flowed direct term is inaccurate",
+        )
+
+
 def check_level2_runtime_contract() -> None:
     variables = (ROOT / "hypic.f90").read_text(encoding="utf-8")
     fdfd = (ROOT / "fun_fdfd.f90").read_text(encoding="utf-8")
@@ -267,6 +317,10 @@ def check_level2_runtime_contract() -> None:
         "quanboGmresTolerance",
         "quanbo_audit_level2_parallel_spectrum",
         "quanbo_out_of_band_energy_bound_max",
+        "quanbo_level2_signed_k_stencil",
+        "quanbo_level2_doppler_stencil",
+        "Q_l=Kappa_h^2-P_l*(d-u*K_h)^2",
+        "finite-flow Level 2 currently requires uniform velocity closure 1",
     ):
         require(token in quanbo, f"Level-2 runtime contract is missing {token}")
     require(
@@ -297,11 +351,13 @@ def main() -> int:
     check_even_physical_branch_contract()
     check_two_sided_robin_signs()
     check_level2_parallel_symbol()
+    check_level2_uniform_flow_symbol()
     check_level2_runtime_contract()
     print(
         "PASS QuanBO-CYL selector compatibility, validated-level gates, "
         "Level-1/2 monolithic blocks, J=8 moments, quadratic-pair algebra, "
         "bidirectional-causality gates, checkerboard-free Level-2 symbol, "
+        "uniform-flow odd-k Doppler symbol, "
         "block-GMRES, and fitted-band spectral gate"
     )
     return 0

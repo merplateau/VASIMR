@@ -140,9 +140,10 @@ end subroutine maxwell_quanbo_cyl_level1
 subroutine maxwell_quanbo_cyl_level2
     use the_whole_varibles
     implicit none
-    integer*4 :: base_unknowns
+    integer*4 :: base_unknowns,response_state_count
     real*8 :: axis_regularity_numerator,axis_regularity_denominator
     complex*16, allocatable :: quanbo_rhs(:),quanbo_solution(:)
+    integer*4, external :: quanbo_level2_response_state_count
 
     call find_func_cputime_1_of_2
     if(iswitch_RF2==1 .and. mod(maxwellcount,2)==1)then
@@ -158,16 +159,23 @@ subroutine maxwell_quanbo_cyl_level2
     call set_0
     call quanbo_read_fit_bank_file
     call quanbo_validate_level2_background
+    response_state_count=quanbo_level2_response_state_count()
 
     if(maxwellcount==0)then
-        write(*,'(a,i0,a)') 'QuanBO-CYL: Level 2 nonuniform n=+1 response with ', &
-            quanbo_fit_state_count,' shared second-order auxiliary states.'
+        write(*,'(a,i0,a,i0,a)') 'QuanBO-CYL: Level 2 nonuniform n=+1 response with ', &
+            quanbo_fit_state_count,' fitted states and ',response_state_count, &
+            ' assembled second-order response states.'
         write(*,'(a,3es12.4)') 'QuanBO-CYL: Delta_min,Delta_max,nu/omega = ', &
             quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
             quanbo_fit_collision_fraction
         write(*,'(a,es12.4)') 'QuanBO-CYL: fitted kappa maximum = ', &
             quanbo_fit_kappa_max
-        write(*,'(a)') 'QuanBO-CYL: Level 2 uses an explicit U_parallel=0 approximation.'
+        if(quanboAssumeZeroParallelFlow==1)then
+            write(*,'(a)') 'QuanBO-CYL: Level 2 uses the exact legacy U_parallel=0 path.'
+        else
+            write(*,'(a,es12.4,a,es12.4)') 'QuanBO-CYL: uniform U_parallel=', &
+                vl_in_FDFD,' m/s, uniform Ti_parallel=',till_uni
+        endif
     endif
 
     base_unknowns=3*nr*nz
@@ -474,7 +482,11 @@ contains
 
         node_count=nr*nz
         base_unknowns=3*node_count
-        block_count=1+quanbo_fit_state_count
+        if(mod(A_csr.n-base_unknowns,node_count)/=0)then
+            write(*,*) 'FATAL ERROR: QuanBO-CYL auxiliary layout is not node-block aligned.'
+            error stop 152
+        endif
+        block_count=1+(A_csr.n-base_unknowns)/node_count
         allocate(preconditioner_blocks(block_count))
         do block_index=1,block_count
             if(block_index==1)then
@@ -1100,8 +1112,8 @@ subroutine quanbo_read_fit_bank_file
     endif
     quanbo_fit_schema=2
     read(fit_unit,*,iostat=fit_status)quanbo_fit_state_count
-    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>16)then
-        write(*,*) 'FATAL ERROR: Level-2 response-bank state count must be in [1,16].'
+    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>24)then
+        write(*,*) 'FATAL ERROR: Level-2 response-bank state count must be in [1,24].'
         error stop 138
     endif
     read(fit_unit,*,iostat=fit_status)quanbo_fit_detuning_min, &
@@ -1204,20 +1216,29 @@ subroutine quanbo_validate_level2_background
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8 :: b_min,b_max,detuning_min_actual,detuning_max_actual
+    real*8 :: thermal_speed,flow_speed,flow_ratio,doppler_span,remote_pole_error
+    real*8, external :: quanbo_level2_parallel_flow
 
     if(iswitch_T_closure_type/=1)then
         write(*,*) 'FATAL ERROR: QuanBO-CYL Level 2 currently requires uniform Ti (closure 1).'
         error stop 144
     endif
-    if(quanboAssumeZeroParallelFlow/=1)then
-        write(*,*) 'FATAL ERROR: Level 2 requires explicit quanboAssumeZeroParallelFlow=1.'
-        write(*,*) 'The even-in-k bank cannot represent the existing finite-flow closure.'
-        error stop 145
-    endif
     if(.not.ieee_is_finite(till_uni) .or. till_uni<=0.0d0)then
         write(*,*) 'FATAL ERROR: Level-2 uniform Ti_parallel must be finite and positive.'
         error stop 146
     endif
+    if(quanboAssumeZeroParallelFlow/=1 .and. iswitch_v_closure_type/=1)then
+        write(*,*) 'FATAL ERROR: finite-flow Level 2 currently requires uniform velocity closure 1.'
+        write(*,*) 'Statistical U_parallel is reserved for the variable-coefficient release.'
+        error stop 145
+    endif
+    flow_speed=quanbo_level2_parallel_flow()
+    if(.not.ieee_is_finite(flow_speed))then
+        write(*,*) 'FATAL ERROR: Level-2 uniform U_parallel must be finite.'
+        error stop 145
+    endif
+    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    flow_ratio=flow_speed/thermal_speed
     if(.not.any(plasma_active_mask))then
         write(*,*) 'FATAL ERROR: Level 2 found no active plasma nodes.'
         error stop 147
@@ -1230,12 +1251,24 @@ subroutine quanbo_validate_level2_background
     endif
     detuning_min_actual=1.0d0-q_mass_i*b_max/om
     detuning_max_actual=1.0d0-q_mass_i*b_min/om
+    doppler_span=abs(flow_ratio)*quanbo_fit_kappa_max
+    detuning_min_actual=detuning_min_actual-doppler_span
+    detuning_max_actual=detuning_max_actual+doppler_span
     if(detuning_min_actual<quanbo_fit_detuning_min-quanboUniformTolerance .or. &
         detuning_max_actual>quanbo_fit_detuning_max+quanboUniformTolerance)then
         write(*,*) 'FATAL ERROR: Level-2 local detuning exits the fitted response bank.'
         write(*,*) 'actual min,max = ',detuning_min_actual,detuning_max_actual
         write(*,*) 'bank min,max   = ',quanbo_fit_detuning_min,quanbo_fit_detuning_max
         error stop 148
+    endif
+    if(abs(flow_speed)>quanboUniformTolerance)then
+        remote_pole_error=(quanbo_fit_kappa_max/ &
+            max(quanbo_fit_collision_fraction,sqrt(epsilon(1.0d0))))**2/1.0d6
+        if(remote_pole_error>0.1d0*max(quanbo_fit_max_error,1.0d-8))then
+            write(*,*) 'FATAL ERROR: flowed direct-term remote pole is not accurate enough.'
+            write(*,*) 'estimated error, fit error = ',remote_pole_error,quanbo_fit_max_error
+            error stop 149
+        endif
     endif
 end subroutine quanbo_validate_level2_background
 
@@ -1303,26 +1336,187 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
 end subroutine quanbo_level2_kappa_stencil
 
 
+real*8 function quanbo_level2_parallel_flow()
+    use the_whole_varibles
+    implicit none
+
+    if(quanboAssumeZeroParallelFlow==1)then
+        quanbo_level2_parallel_flow=0.0d0
+    else
+        quanbo_level2_parallel_flow=vl_in_FDFD
+    endif
+end function quanbo_level2_parallel_flow
+
+
+integer*4 function quanbo_level2_response_state_count()
+    use the_whole_varibles
+    implicit none
+    real*8 :: flow_speed
+    real*8, external :: quanbo_level2_parallel_flow
+
+    flow_speed=quanbo_level2_parallel_flow()
+    quanbo_level2_response_state_count=quanbo_fit_state_count
+    if(abs(flow_speed)>quanboUniformTolerance)then
+        ! H(y)/a has a nonzero direct term D/a.  With flow, a=d-u*K is
+        ! differential.  A remote pole represents D/a to within the response
+        ! bank tolerance without introducing a dense inverse or a special
+        ! first-order block.
+        quanbo_level2_response_state_count=quanbo_fit_state_count+1
+    endif
+end function quanbo_level2_response_state_count
+
+
+subroutine quanbo_level2_state_coefficients(state_index,pole_value,residue_value)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: state_index
+    complex*16, intent(out) :: pole_value,residue_value
+    real*8, parameter :: direct_remote_pole=1.0d6
+
+    if(state_index<=quanbo_fit_state_count)then
+        pole_value=quanbo_fit_pole(state_index)
+        residue_value=quanbo_fit_residue(state_index)
+    elseif(state_index==quanbo_fit_state_count+1)then
+        pole_value=dcmplx(direct_remote_pole,0.0d0)
+        residue_value=-quanbo_fit_direct*pole_value
+    else
+        write(*,*) 'FATAL ERROR: invalid QuanBO-CYL response-state index ',state_index
+        error stop 155
+    endif
+end subroutine quanbo_level2_state_coefficients
+
+
+subroutine quanbo_level2_signed_k_stencil(node_ir,node_iz,stencil_count, &
+    stencil_nodes,stencil_values)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    integer*4, intent(out) :: stencil_count,stencil_nodes(8)
+    complex*16, intent(out) :: stencil_values(8)
+    integer*4 :: local_count,local_nodes(4),candidate_nodes(3)
+    integer*4 :: local_index,candidate_index,candidate_ir,candidate_iz
+    integer*4 :: node_index,matched_index
+    complex*16 :: local_values(4),coefficient
+    real*8 :: mass_ratio
+    logical, external :: quanbo_level2_is_interior
+
+    stencil_count=0
+    stencil_nodes=0
+    stencil_values=(0.0d0,0.0d0)
+    if(.not.quanbo_level2_is_interior(node_ir,node_iz))return
+    node_index=nz*(node_ir-1)+node_iz
+
+    ! K_h=-i/2*(D_+-D_+^dagger_M), M=diag(R).  This is the signed,
+    ! cylindrical-mass-self-adjoint companion of the positive Kappa_h^2
+    ! energy operator used by the no-flow bank.
+    call quanbo_level2_kappa_stencil(node_ir,node_iz,1,local_count, &
+        local_nodes,local_values)
+    do local_index=1,local_count
+        coefficient=-0.5d0*i*local_values(local_index)
+        call add_value(local_nodes(local_index),coefficient)
+    enddo
+
+    candidate_nodes=(/node_index,nz*(node_ir-2)+node_iz,node_index-1/)
+    do candidate_index=1,3
+        candidate_ir=(candidate_nodes(candidate_index)-1)/nz+1
+        candidate_iz=candidate_nodes(candidate_index)-nz*(candidate_ir-1)
+        if(.not.quanbo_level2_is_interior(candidate_ir,candidate_iz))cycle
+        call quanbo_level2_kappa_stencil(candidate_ir,candidate_iz,1,local_count, &
+            local_nodes,local_values)
+        do local_index=1,local_count
+            if(local_nodes(local_index)/=node_index)cycle
+            mass_ratio=r(candidate_ir)/r(node_ir)
+            coefficient=0.5d0*i*mass_ratio*dconjg(local_values(local_index))
+            call add_value(candidate_nodes(candidate_index),coefficient)
+        enddo
+    enddo
+
+contains
+    subroutine add_value(column_node,value)
+        implicit none
+        integer*4, intent(in) :: column_node
+        complex*16, intent(in) :: value
+
+        do matched_index=1,stencil_count
+            if(stencil_nodes(matched_index)==column_node)then
+                stencil_values(matched_index)=stencil_values(matched_index)+value
+                return
+            endif
+        enddo
+        stencil_count=stencil_count+1
+        if(stencil_count>size(stencil_nodes))then
+            write(*,*) 'FATAL ERROR: signed-K stencil capacity exceeded.'
+            error stop 155
+        endif
+        stencil_nodes(stencil_count)=column_node
+        stencil_values(stencil_count)=value
+    end subroutine add_value
+end subroutine quanbo_level2_signed_k_stencil
+
+
+subroutine quanbo_level2_doppler_stencil(node_ir,node_iz,flow_ratio,stencil_count, &
+    stencil_nodes,stencil_values)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    real*8, intent(in) :: flow_ratio
+    integer*4, intent(out) :: stencil_count,stencil_nodes(8)
+    complex*16, intent(out) :: stencil_values(8)
+    integer*4 :: node_index,local_index,matched_index
+    complex*16 :: d_value
+    real*8 :: b_abs
+
+    call quanbo_level2_signed_k_stencil(node_ir,node_iz,stencil_count, &
+        stencil_nodes,stencil_values)
+    stencil_values(1:stencil_count)=-flow_ratio*stencil_values(1:stencil_count)
+    node_index=nz*(node_ir-1)+node_iz
+    b_abs=b0_DC(node_ir,node_iz,4)
+    d_value=dcmplx(1.0d0-q_mass_i*b_abs/om,quanbo_fit_collision_fraction)
+    do local_index=1,stencil_count
+        if(stencil_nodes(local_index)==node_index)then
+            stencil_values(local_index)=stencil_values(local_index)+d_value
+            return
+        endif
+    enddo
+    matched_index=stencil_count+1
+    if(matched_index>size(stencil_nodes))then
+        write(*,*) 'FATAL ERROR: Doppler stencil capacity exceeded.'
+        error stop 155
+    endif
+    stencil_count=matched_index
+    stencil_nodes(stencil_count)=node_index
+    stencil_values(stencil_count)=d_value
+end subroutine quanbo_level2_doppler_stencil
+
+
 subroutine quanbo_assemble_level2_matrix
     use the_whole_varibles
     implicit none
-    integer*4 :: base_unknowns,node_count,total_unknowns,capacity
-    integer*4 :: fit_index,node_index,auxiliary_row,auxiliary_column
+    integer*4 :: base_unknowns,node_count,total_unknowns,capacity,response_state_count
+    integer*4 :: response_index,node_index,auxiliary_row,auxiliary_column
     integer*4 :: node_ir,node_iz,neighbor_index,source_index,output_index
     integer*4 :: source_columns(5),output_rows(5),stencil_count
     integer*4 :: stencil_nodes(4),stencil_row,stencil_column,row_ir,orientation
+    integer*4 :: doppler_count,doppler_nodes(8),second_count,second_nodes(8)
+    integer*4 :: doppler_index,second_index,intermediate_ir,intermediate_iz
     complex*16 :: source_weights(5),output_weights(5),stencil_values(4)
+    complex*16 :: doppler_values(8),second_values(8)
     complex*16 :: d_value,local_direct,local_pole,local_residue,wave_number
+    complex*16 :: pole_value,residue_value,square_root_pole,root_value
     complex*16 :: chi_cold,coupling_direct,coupling_auxiliary,field_line_theta_current
     real*8 :: inverse_sqrt_two,thermal_speed,omega_pi_squared,response_scale
-    real*8 :: b_abs,b_r,b_z,mass_ratio
+    real*8 :: b_abs,b_r,b_z,mass_ratio,flow_speed,flow_ratio
+    logical :: flow_active
     logical :: output_active(5)
     logical, external :: quanbo_level2_is_interior
+    integer*4, external :: quanbo_level2_response_state_count
+    real*8, external :: quanbo_level2_parallel_flow
 
     base_unknowns=3*nr*nz
     node_count=nr*nz
-    total_unknowns=base_unknowns+quanbo_fit_state_count*node_count
-    capacity=A_helicon.nzmax+(40+30*quanbo_fit_state_count)*node_count
+    response_state_count=quanbo_level2_response_state_count()
+    total_unknowns=base_unknowns+response_state_count*node_count
+    capacity=A_helicon.nzmax+(120+80*response_state_count)*node_count
     allocate(A_quanbo.row(capacity),A_quanbo.col(capacity),A_quanbo.val(capacity))
     A_quanbo.row=0
     A_quanbo.col=0
@@ -1335,22 +1529,49 @@ subroutine quanbo_assemble_level2_matrix
 
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
     thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    flow_speed=quanbo_level2_parallel_flow()
+    flow_ratio=flow_speed/thermal_speed
+    flow_active=abs(flow_speed)>quanboUniformTolerance
 
     ! Local pole/source rows.  Kappa^2 is added below as the squared,
     ! cylindrical-mass-self-adjoint field-line derivative.
-    do fit_index=1,quanbo_fit_state_count
+    do response_index=1,response_state_count
+        call quanbo_level2_state_coefficients(response_index,pole_value,residue_value)
         do node_ir=1,nr
             do node_iz=1,nz
                 node_index=nz*(node_ir-1)+node_iz
-                auxiliary_row=base_unknowns+(fit_index-1)*node_count+node_index
+                auxiliary_row=base_unknowns+(response_index-1)*node_count+node_index
                 if(quanbo_level2_is_interior(node_ir,node_iz))then
                     b_abs=b0_DC(node_ir,node_iz,4)
                     b_r=b0_DC(node_ir,node_iz,1)/b_abs
                     b_z=b0_DC(node_ir,node_iz,3)/b_abs
                     d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
                         quanbo_fit_collision_fraction)
-                    local_pole=d_value*d_value*quanbo_fit_pole(fit_index)
-                    call setTriplet(auxiliary_row,auxiliary_row,-local_pole,A_quanbo)
+                    if(flow_active)then
+                        ! Q_l=Kappa_h^2-P_l*(d-u*K_h)^2.  The two Doppler
+                        ! factors are explicitly composed, preserving the
+                        ! coefficient/derivative order in nonuniform B.
+                        call quanbo_level2_doppler_stencil(node_ir,node_iz,flow_ratio, &
+                            doppler_count,doppler_nodes,doppler_values)
+                        do doppler_index=1,doppler_count
+                            intermediate_ir=(doppler_nodes(doppler_index)-1)/nz+1
+                            intermediate_iz=doppler_nodes(doppler_index) &
+                                -nz*(intermediate_ir-1)
+                            call quanbo_level2_doppler_stencil(intermediate_ir, &
+                                intermediate_iz,flow_ratio,second_count,second_nodes, &
+                                second_values)
+                            do second_index=1,second_count
+                                auxiliary_column=base_unknowns+(response_index-1) &
+                                    *node_count+second_nodes(second_index)
+                                call setTriplet(auxiliary_row,auxiliary_column, &
+                                    -pole_value*doppler_values(doppler_index) &
+                                    *second_values(second_index),A_quanbo)
+                            enddo
+                        enddo
+                    else
+                        local_pole=d_value*d_value*pole_value
+                        call setTriplet(auxiliary_row,auxiliary_row,-local_pole,A_quanbo)
+                    endif
                     neighbor_index=node_index-nz
                     source_columns=(/3*node_index-2,3*neighbor_index-2, &
                         3*node_index-1,3*node_index,3*(node_index-1)/)
@@ -1368,8 +1589,20 @@ subroutine quanbo_assemble_level2_matrix
                     b_z=b0_DC(node_ir,node_iz,3)/b_abs
                     d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
                         quanbo_fit_collision_fraction)
-                    local_pole=d_value*d_value*quanbo_fit_pole(fit_index)
-                    wave_number=(om/thermal_speed)*sqrt(local_pole)/max(abs(b_z),0.1d0)
+                    square_root_pole=sqrt(pole_value)
+                    if(flow_active)then
+                        if(node_iz==1)then
+                            root_value=d_value*square_root_pole &
+                                /(1.0d0-flow_ratio*square_root_pole)
+                        else
+                            root_value=d_value*square_root_pole &
+                                /(1.0d0+flow_ratio*square_root_pole)
+                        endif
+                        wave_number=(om/thermal_speed)*root_value/max(abs(b_z),0.1d0)
+                    else
+                        local_pole=d_value*d_value*pole_value
+                        wave_number=(om/thermal_speed)*sqrt(local_pole)/max(abs(b_z),0.1d0)
+                    endif
                     if(aimag(wave_number)<0.0d0)wave_number=-wave_number
                     if(node_iz==1)then
                         call setTriplet(auxiliary_row,auxiliary_row, &
@@ -1408,10 +1641,10 @@ subroutine quanbo_assemble_level2_matrix
                     row_ir=(stencil_nodes(stencil_row)-1)/nz+1
                     mass_ratio=r(node_ir)/r(row_ir)
                     do stencil_column=1,stencil_count
-                        do fit_index=1,quanbo_fit_state_count
-                            auxiliary_row=base_unknowns+(fit_index-1)*node_count &
+                        do response_index=1,response_state_count
+                            auxiliary_row=base_unknowns+(response_index-1)*node_count &
                                 +stencil_nodes(stencil_row)
-                            auxiliary_column=base_unknowns+(fit_index-1)*node_count &
+                            auxiliary_column=base_unknowns+(response_index-1)*node_count &
                                 +stencil_nodes(stencil_column)
                             call setTriplet(auxiliary_row,auxiliary_column, &
                                 0.5d0*mass_ratio*dconjg(stencil_values(stencil_row)) &
@@ -1448,7 +1681,11 @@ subroutine quanbo_assemble_level2_matrix
 
             d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
                 quanbo_fit_collision_fraction)
-            local_direct=quanbo_fit_direct/d_value
+            if(flow_active)then
+                local_direct=(0.0d0,0.0d0)
+            else
+                local_direct=quanbo_fit_direct/d_value
+            endif
             omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
             response_scale=omega_pi_squared/(om*om)
             field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
@@ -1463,12 +1700,26 @@ subroutine quanbo_assemble_level2_matrix
                         coupling_direct*output_weights(output_index) &
                         *source_weights(source_index),A_quanbo)
                 enddo
-                do fit_index=1,quanbo_fit_state_count
-                    auxiliary_column=base_unknowns+(fit_index-1)*node_count+node_index
-                    local_residue=d_value*quanbo_fit_residue(fit_index)
-                    coupling_auxiliary=-omc2*response_scale*local_residue
-                    call setTriplet(output_rows(output_index),auxiliary_column, &
-                        coupling_auxiliary*output_weights(output_index),A_quanbo)
+                do response_index=1,response_state_count
+                    call quanbo_level2_state_coefficients(response_index,pole_value,residue_value)
+                    if(flow_active)then
+                        call quanbo_level2_doppler_stencil(node_ir,node_iz,flow_ratio, &
+                            doppler_count,doppler_nodes,doppler_values)
+                        do doppler_index=1,doppler_count
+                            auxiliary_column=base_unknowns+(response_index-1)*node_count &
+                                +doppler_nodes(doppler_index)
+                            coupling_auxiliary=-omc2*response_scale*residue_value &
+                                *doppler_values(doppler_index)
+                            call setTriplet(output_rows(output_index),auxiliary_column, &
+                                coupling_auxiliary*output_weights(output_index),A_quanbo)
+                        enddo
+                    else
+                        auxiliary_column=base_unknowns+(response_index-1)*node_count+node_index
+                        local_residue=d_value*residue_value
+                        coupling_auxiliary=-omc2*response_scale*local_residue
+                        call setTriplet(output_rows(output_index),auxiliary_column, &
+                            coupling_auxiliary*output_weights(output_index),A_quanbo)
+                    endif
                 enddo
             enddo
         enddo
@@ -1481,18 +1732,27 @@ subroutine quanbo_apply_level2_current_and_power(solution)
     use the_whole_varibles
     implicit none
     complex*16 :: solution(A_quanbo.n)
-    integer*4 :: base_unknowns,node_count,node_index,fit_index
+    integer*4 :: base_unknowns,node_count,node_index,response_index
+    integer*4 :: response_state_count,doppler_count,doppler_nodes(8),doppler_index
     integer*4 :: node_ir,node_iz,theta_index,n_boundary,radial_limit
     complex*16 :: e_g,e_plus,warm_scalar,cold_scalar,delta_scalar,phase
     complex*16 :: d_value,local_direct,local_residue,chi_cold,field_line_theta_current
+    complex*16 :: pole_value,residue_value,doppler_values(8),doppler_response
     complex*16 :: j_g,j_h
     complex*16, allocatable :: delta_current(:,:,:),delta_power_component(:,:,:)
     real*8 :: inverse_sqrt_two,omega_pi_squared,response_scale,b_abs,b_r,b_z
+    real*8 :: thermal_speed,flow_speed,flow_ratio
     real*8 :: node_power,z_node
     logical, external :: quanbo_level2_is_interior
+    integer*4, external :: quanbo_level2_response_state_count
+    real*8, external :: quanbo_level2_parallel_flow
 
     base_unknowns=3*nr*nz
     node_count=nr*nz
+    response_state_count=quanbo_level2_response_state_count()
+    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    flow_speed=quanbo_level2_parallel_flow()
+    flow_ratio=flow_speed/thermal_speed
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
     allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
     delta_current=(0.0d0,0.0d0)
@@ -1509,7 +1769,11 @@ subroutine quanbo_apply_level2_current_and_power(solution)
             e_plus=(e_g+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
             d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
                 quanbo_fit_collision_fraction)
-            local_direct=quanbo_fit_direct/d_value
+            if(abs(flow_speed)>quanboUniformTolerance)then
+                local_direct=(0.0d0,0.0d0)
+            else
+                local_direct=quanbo_fit_direct/d_value
+            endif
             omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
             response_scale=omega_pi_squared/(om*om)
             field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
@@ -1517,10 +1781,23 @@ subroutine quanbo_apply_level2_current_and_power(solution)
             chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
                 +field_line_theta_current)/(epson0*om)
             warm_scalar=local_direct*e_plus
-            do fit_index=1,quanbo_fit_state_count
-                local_residue=d_value*quanbo_fit_residue(fit_index)
-                warm_scalar=warm_scalar+local_residue &
-                    *solution(base_unknowns+(fit_index-1)*node_count+node_index)
+            do response_index=1,response_state_count
+                call quanbo_level2_state_coefficients(response_index,pole_value,residue_value)
+                if(abs(flow_speed)>quanboUniformTolerance)then
+                    call quanbo_level2_doppler_stencil(node_ir,node_iz,flow_ratio, &
+                        doppler_count,doppler_nodes,doppler_values)
+                    doppler_response=(0.0d0,0.0d0)
+                    do doppler_index=1,doppler_count
+                        doppler_response=doppler_response+doppler_values(doppler_index) &
+                            *solution(base_unknowns+(response_index-1)*node_count &
+                            +doppler_nodes(doppler_index))
+                    enddo
+                    warm_scalar=warm_scalar+residue_value*doppler_response
+                else
+                    local_residue=d_value*residue_value
+                    warm_scalar=warm_scalar+local_residue &
+                        *solution(base_unknowns+(response_index-1)*node_count+node_index)
+                endif
             enddo
             warm_scalar=response_scale*warm_scalar
             cold_scalar=chi_cold*e_plus
@@ -1660,6 +1937,7 @@ subroutine quanbo_record_level2_health_history
     integer(kind=8) :: health_size
     logical :: health_exists
     character*512 :: health_path
+    real*8, external :: quanbo_level2_parallel_flow
 
     if(iswitch_log/=1)return
     health_solver=quanboLinearSolver
@@ -1677,9 +1955,10 @@ subroutine quanbo_record_level2_health_history
             'collision_fraction kappa_max fit_max_error fit_passivity_margin ' // &
             'linear_relative_residual scaled_relative_residual axis_relative_error max_auxiliary ' // &
             'max_delta_ion_current_Apm2 ion_power_W electron_power_W ' // &
-            'kappa_rms_max out_of_band_energy_upper_bound'
+            'kappa_rms_max out_of_band_energy_upper_bound ' // &
+            'parallel_flow_mps ion_parallel_temperature_eV'
     endif
-    write(health_unit,'(es24.16e3,1x,5(i12,1x),15(es24.16e3,1x))') &
+    write(health_unit,'(es24.16e3,1x,5(i12,1x),17(es24.16e3,1x))') &
         t,maxwellcount,quanboPhysicsLevel,quanbo_fit_state_count, &
         health_solver,quanbo_linear_iterations, &
         quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
@@ -1689,6 +1968,7 @@ subroutine quanbo_record_level2_health_history
         fdfd_axis_regularity_relative_error, &
         quanbo_auxiliary_peak,quanbo_delta_current_peak, &
         ptotal_species(1),ptotal_species(2), &
-        quanbo_kappa_rms_max,quanbo_out_of_band_energy_bound_max
+        quanbo_kappa_rms_max,quanbo_out_of_band_energy_bound_max, &
+        quanbo_level2_parallel_flow(),till_uni
     close(health_unit)
 end subroutine quanbo_record_level2_health_history

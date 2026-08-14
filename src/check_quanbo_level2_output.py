@@ -23,6 +23,20 @@ def numeric_values(path: Path) -> list[float]:
     return values
 
 
+def last_numeric_row(path: Path) -> list[float]:
+    rows = [
+        line
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not rows:
+        raise ValueError(f"missing numeric row in {path}")
+    row = [float(token.replace("D", "E")) for token in rows[-1].split()]
+    if not all(math.isfinite(value) for value in row):
+        raise ValueError(f"non-finite value in {path}")
+    return row
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -45,10 +59,9 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    health = numeric_values(args.level2_dir / "1quanbo_level2_health_history.dat")
-    if len(health) < 21:
+    row = last_numeric_row(args.level2_dir / "1quanbo_level2_health_history.dat")
+    if len(row) not in (21, 23):
         raise ValueError("truncated QuanBO Level-2 health record")
-    row = health[-21:]
     level = round(row[2])
     state_count = round(row[3])
     linear_solver = round(row[4])
@@ -59,6 +72,8 @@ def main() -> int:
     auxiliary_peak, delta_current_peak = row[15:17]
     ion_power, electron_power = row[17:19]
     kappa_rms, out_of_band_bound = row[19:21]
+    parallel_flow = row[21] if len(row) == 23 else 0.0
+    ion_parallel_temperature = row[22] if len(row) == 23 else math.nan
 
     fit = json.loads(args.fit_json.read_text(encoding="utf-8"))
     box = fit["parameter_box"]
@@ -157,6 +172,11 @@ def main() -> int:
         f"ion_power={ion_power:.3e} W, electron_power={electron_power:.3e} W, "
         f"kappa_rms={kappa_rms:.3e}, out_of_band_bound={out_of_band_bound:.3e}"
     )
+    if len(row) == 23:
+        print(
+            f"uniform_U_parallel={parallel_flow:.6g} m/s, "
+            f"uniform_Ti_parallel={ion_parallel_temperature:.6g} eV"
+        )
     if direct_difference is not None:
         print(f"iterative_direct_field_difference={direct_difference:.3e}")
     if failures:

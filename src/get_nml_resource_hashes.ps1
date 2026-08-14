@@ -138,6 +138,24 @@ try {
         $hash = (Get-FileHash -LiteralPath $resolvedResource -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Output "$($entry.Key)=$hash"
     }
+    $solverType = 0
+    $physicsLevel = 0
+    $solverMatches = [regex]::Matches($cleanText, '(?im)\bsolverType\b\s*=\s*([+-]?\d+)')
+    $levelMatches = [regex]::Matches($cleanText, '(?im)\bquanboPhysicsLevel\b\s*=\s*([+-]?\d+)')
+    if ($solverMatches.Count -gt 1 -or $levelMatches.Count -gt 1) {
+        throw 'Expected at most one solverType and quanboPhysicsLevel assignment.'
+    }
+    if ($solverMatches.Count -eq 1) { $solverType = [int]$solverMatches[0].Groups[1].Value }
+    if ($levelMatches.Count -eq 1) { $physicsLevel = [int]$levelMatches[0].Groups[1].Value }
+    if ($solverType -eq 1 -and $physicsLevel -ge 1) {
+        $fitPath = Get-SingleNmlPathValue -Text $cleanText -Key 'quanboFitFile'
+        $resolvedFit = (Resolve-Path -LiteralPath $fitPath).Path
+        if (-not (Test-Path -LiteralPath $resolvedFit -PathType Leaf)) {
+            throw "quanboFitFile is not a regular file: $resolvedFit"
+        }
+        $fitHash = (Get-FileHash -LiteralPath $resolvedFit -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Output "HYPIC_QUANBO_FIT_SHA256=$fitHash"
+    }
     $overrideMatches = [regex]::Matches(
         $cleanText,
         '(?im)\bdev_fdfd_moment_override\b\s*=\s*([+-]?\d+)'

@@ -23,6 +23,10 @@
 !PHYSICS_VALIDATION_6.0.6.md
 !PHYSICS_VALIDATION_6.0.7.md
 !PHYSICS_VALIDATION_*.md
+!QUANBO_CYL_DESIGN.md
+
+!examples/
+!examples/**
 
 !bin/
 !bin/.gitkeep

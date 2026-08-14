@@ -3,6 +3,12 @@
 本仓库使用 Intel oneAPI `ifx` 编译 Fortran 求解器。NML 根目录由
 `config.json` 的 `nmlDir` 指定；本机当前为 `D:\Data\nml\`。
 
+QuanBO-CYL 圆柱局域 PDE 全波求解器的方程、`solverType` 配置、当前验证层级
+和未完成边界见 [QUANBO_CYL_DESIGN.md](QUANBO_CYL_DESIGN.md)。缺省
+`solverType=0` 保持原 FDFD；`solverType=1` 进入 QuanBO-CYL。当前最高放行到
+Level 2：非均匀无流工作离子基频热响应、共享二阶辅助场、块预条件 GMRES 和
+求解后拟合带宽谱门控；它还不是完整 TORIC SCK-FLR。
+
 ## 版本、构建与算例的硬规则
 
 一个数值结果必须能唯一追溯为：
@@ -74,6 +80,10 @@ C:\Program Files (x86)\Intel\oneAPI\setvars.bat
 ```powershell
 python src\check_es_manufactured.py
 python src\check_fdfd_dielectric.py
+python src\check_quanbo_cyl.py
+python src\check_quanbo_level0_output.py path\to\fdfd path\to\quanbo_level0
+python src\check_quanbo_level1_output.py path\to\cold path\to\level1 --fit-json fit.json
+python src\check_quanbo_level2_output.py path\to\cold path\to\level2 --fit-json bank.json
 python src\check_internal_source_domain.py
 python src\check_hybrid_upstream_target.py
 python src\check_density_es_snapshot_manufactured.py

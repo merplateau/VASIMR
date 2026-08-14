@@ -396,6 +396,11 @@ subroutine initialize
         error stop 106
     endif
 
+    ! Read the RF-solver selector before provenance validation.  Level 1 adds
+    ! the fitted-response file as a required immutable input, so delaying this
+    ! namelist read until after record_build_provenance would silently omit its
+    ! path and SHA256 from an otherwise reproducible run.
+    call fdfd_ini
     call load_and_validate_build_provenance
     call mkdir_if_not_exist
     call archive_input_nml
@@ -510,7 +515,6 @@ subroutine initialize
     t_rec_evolution=1.0d0*trf
     t_rec_trajectory=trf/200.0d0
 
-    call fdfd_ini
     call grid_ini
     if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
     call configure_injection_plane_grid
@@ -997,6 +1001,16 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'fdfd_m_start=',m_start
     write(iu,'(a,i0)') 'fdfd_m_end=',m_end
     write(iu,'(a,i0)') 'fdfd_m_delta=',m_delta
+    write(iu,'(a,i0)') 'rf_field_solver_type=',solverType
+    write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
+    write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
+    write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
+    write(iu,'(a,i0)') 'quanbo_linear_solver=',quanboLinearSolver
+    write(iu,'(a,i0)') 'quanbo_gmres_restart=',quanboGmresRestart
+    write(iu,'(a,i0)') 'quanbo_gmres_max_iterations=',quanboGmresMaxIterations
+    write(iu,'(a,es26.17e3)') 'quanbo_gmres_tolerance=',quanboGmresTolerance
+    write(iu,'(a,es26.17e3)') 'quanbo_max_out_of_band_energy_fraction=', &
+        quanboMaxOutOfBandEnergyFraction
     write(iu,'(a,es26.17e3)') 'ion_q_over_m_Cpkg=',q_mass_i
     write(iu,'(a,es26.17e3)') 'ion_mass_kg=',mi
     write(iu,'(a,es26.17e3)') 'peak_density_m-3=',max_density_set
@@ -1037,6 +1051,10 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a)') 'kap_input_sha256='//trim(kap_resource_sha256)
     write(iu,'(a)') 'plasma_load_input_path='//trim(plasmaLoadDir)
     write(iu,'(a)') 'plasma_load_input_sha256='//trim(plasma_load_resource_sha256)
+    if(solverType==1 .and. quanboPhysicsLevel>=1)then
+        write(iu,'(a)') 'quanbo_fit_input_path='//trim(quanboFitFile)
+        write(iu,'(a)') 'quanbo_fit_input_sha256='//trim(quanbo_fit_resource_sha256)
+    endif
     write(iu,'(a,i0)') 'b0_scaling_mode_requested=',b0_scaling_mode
     write(iu,'(a,i0)') 'b0_scaling_mode_effective=',scaling_mode_effective
     write(iu,'(a,i0)') 'auto_lock_applied=',auto_lock_applied
@@ -2099,6 +2117,9 @@ subroutine load_and_validate_build_provenance
     call get_required_environment('HYPIC_B0_RESOURCE_SHA256',b0_resource_sha256,106)
     call get_required_environment('HYPIC_KAP_RESOURCE_SHA256',kap_resource_sha256,107)
     call get_required_environment('HYPIC_PLASMA_LOAD_RESOURCE_SHA256',plasma_load_resource_sha256,108)
+    if(solverType==1 .and. quanboPhysicsLevel>=1)then
+        call get_required_environment('HYPIC_QUANBO_FIT_SHA256',quanbo_fit_resource_sha256,112)
+    endif
     if(dev_fdfd_moment_override==1)then
         call get_required_environment('HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256', &
             dev_fdfd_density_snapshot_sha256,109)
@@ -2149,6 +2170,8 @@ subroutine load_and_validate_build_provenance
         .not.is_hex_identity(b0_resource_sha256,64) .or. &
         .not.is_hex_identity(kap_resource_sha256,64) .or. &
         .not.is_hex_identity(plasma_load_resource_sha256,64) .or. &
+        (solverType==1 .and. quanboPhysicsLevel>=1 .and. &
+            .not.is_hex_identity(quanbo_fit_resource_sha256,64)) .or. &
         (dev_fdfd_moment_override==1 .and. &
             (.not.is_hex_identity(dev_fdfd_density_snapshot_sha256,64) .or. &
              .not.is_hex_identity(dev_fdfd_temperature_snapshot_sha256,64) .or. &
@@ -2292,6 +2315,14 @@ subroutine record_build_provenance
     if(write_status/=0)goto 900
     write(provenance_unit,'(a)',iostat=write_status) 'plasma_load_resource_sha256='//trim(plasma_load_resource_sha256)
     if(write_status/=0)goto 900
+    if(solverType==1 .and. quanboPhysicsLevel>=1)then
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'quanbo_fit_resource_path='//trim(quanboFitFile)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'quanbo_fit_resource_sha256='//trim(quanbo_fit_resource_sha256)
+        if(write_status/=0)goto 900
+    endif
     if(dev_fdfd_moment_override==1)then
         write(provenance_unit,'(a)',iostat=write_status) &
             'dev_fdfd_density_snapshot_path='//trim(dev_fdfd_density_snapshot)

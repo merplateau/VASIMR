@@ -150,6 +150,53 @@ module the_whole_varibles
     integer*4 :: iswitch_wall_expansion=0
     integer*4 :: iswitch_electrostatic_field=1, iswitch_cancel_Es_before_peak=0
     integer*4 :: iswitch_rf_solver=1, iswitch_online_diagnostics=1
+    ! RF field algorithm selector.  Keep this separate from
+    ! iswitch_rf_solver, which is the historical on/off switch used by the
+    ! particle/RF coupling schedule.
+    !   0: legacy FDFD field solve (default, backward compatible)
+    !   1: QuanBO-CYL local-PDE full-wave solve
+    integer*4 :: solverType=0
+    ! QuanBO-CYL is released in validated physics levels.  Level 0 is the
+    ! cold-plasma cylindrical Maxwell reference; higher levels are admitted
+    ! only after their own causality/passivity gates are implemented.
+    integer*4 :: quanboPhysicsLevel=0
+    ! 0 keeps the historical axial boundary for exact Level-0 regression.
+    ! 1 applies a symmetric outgoing modal Robin condition at both axial ends.
+    integer*4 :: quanboOpenBoundary=1
+    ! Level-1 coefficients are generated offline by fit_quanbo_response.py.
+    ! The first kinetic implementation is deliberately restricted to a
+    ! uniform, axial, no-flow background so every matrix block can be checked
+    ! against the homogeneous Fourier symbol before WKB ordering is enabled.
+    character*512 :: quanboFitFile=''
+    real*8 :: quanboUniformTolerance=1.0d-6
+    ! Level 2 is a deliberately explicit no-flow approximation.  It must be
+    ! opted into because the historical FDFD/PIC closure normally carries a
+    ! finite parallel drift that breaks the even-in-k response used here.
+    integer*4 :: quanboAssumeZeroParallelFlow=0
+    ! 0: automatic (Level 1 direct, Level 2 restarted GMRES); 1: direct
+    ! PARDISO reference; 2: restarted block-preconditioned GMRES.
+    integer*4 :: quanboLinearSolver=0
+    integer*4 :: quanboGmresRestart=40,quanboGmresMaxIterations=400
+    real*8 :: quanboGmresTolerance=1.0d-10
+    ! A posteriori upper bound on the fraction of E+ energy above the fitted
+    ! kappa band.  This conservative Markov bound makes an undersized response
+    ! bank fail closed; a deck may select a stricter value after convergence.
+    real*8 :: quanboMaxOutOfBandEnergyFraction=0.6d0
+    integer*4 :: quanbo_linear_iterations=0
+    real*8 :: quanbo_preconditioned_residual=0.0d0
+    real*8 :: quanbo_kappa_rms_max=0.0d0
+    real*8 :: quanbo_out_of_band_energy_bound_max=0.0d0
+    integer*4 :: quanbo_fit_schema=0
+    integer*4 :: quanbo_fit_state_count=0
+    real*8 :: quanbo_fit_detuning=0.0d0,quanbo_fit_kappa_min=0.0d0
+    real*8 :: quanbo_fit_kappa_max=0.0d0,quanbo_fit_max_error=0.0d0
+    real*8 :: quanbo_fit_passivity_margin=0.0d0
+    real*8 :: quanbo_fit_detuning_min=0.0d0,quanbo_fit_detuning_max=0.0d0
+    real*8 :: quanbo_fit_collision_fraction=0.0d0
+    complex*16 :: quanbo_fit_direct=(0.0d0,0.0d0)
+    complex*16, allocatable :: quanbo_fit_pole(:),quanbo_fit_residue(:)
+    type(sparse_complex) :: A_quanbo
+    real*8 :: quanbo_auxiliary_peak=0.0d0,quanbo_delta_current_peak=0.0d0
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
     integer*4 :: matching_loading_resolution=10, fdfd_update_periods=10, initial_Irf_type=1
     real*8 :: match_loading_tau=20.0d0, initial_loading_guess=0.0d0
@@ -336,6 +383,7 @@ module the_whole_varibles
     character(len=64)  :: b0_resource_sha256=''
     character(len=64)  :: kap_resource_sha256=''
     character(len=64)  :: plasma_load_resource_sha256=''
+    character(len=64)  :: quanbo_fit_resource_sha256=''
     character(len=64)  :: dev_fdfd_density_snapshot_sha256=''
     character(len=64)  :: dev_fdfd_temperature_snapshot_sha256=''
     character(len=64)  :: dev_fdfd_velocity_snapshot_sha256=''
@@ -522,8 +570,8 @@ Program hypic
     
     if(iswitch_display/=0) write(*,*)'Fun_ini finished. Fun_fdfd is running.'
     if(iswitch_rf_solver==1)then
-        call maxwell_FDFD
-        if(iswitch_RF2==1 )call maxwell_FDFD
+        call solve_rf_field
+        if(iswitch_RF2==1 )call solve_rf_field
     else
         call set_0
         state_power_on_off=0.0d0
@@ -550,8 +598,8 @@ Program hypic
         if(iswitch_rf_solver==1 .and. fdfd_refresh_due)then
             call prepareStatisticForFDFD
             call set_ne_Te
-            call maxwell_FDFD
-            if(iswitch_RF2==1 )call maxwell_FDFD
+            call solve_rf_field
+            if(iswitch_RF2==1 )call solve_rf_field
         endif
 
         ! RF time gating is independent of the comparatively infrequent FDFD

@@ -164,7 +164,8 @@ def check_fortran_contract() -> None:
         require(snippet in ini, f"fun_ini.f90 lacks B0 contract: {snippet}")
 
     # The new static configuration must not silently grow the append-only
-    # online schema; v6.0.6 established exactly 85 columns.
+    # online schema.  The later CV3/S3 convergence diagnostics intentionally
+    # extended the established contract from 85 to 87 columns.
     # Anchor the online diagnostic unit explicitly.  Other independent,
     # append-only diagnostics are also allowed to start with ``# t_s``.
     write_start = record.index("write(48,'(a)') '# t_s")
@@ -173,8 +174,8 @@ def check_fortran_contract() -> None:
     import re
 
     tokens = "".join(re.findall(r"'([^']*)'", record[header_start:header_end])).split()
-    require(tokens[0] == "#" and len(tokens[1:]) == 85, "online history schema changed")
-    print("PASS Fortran defaults/branches/static files and unchanged 85-column history contract")
+    require(tokens[0] == "#" and len(tokens[1:]) == 87, "online history schema changed")
+    print("PASS Fortran defaults/branches/static files and unchanged 87-column history contract")
 
 
 def check_summary_parser() -> None:

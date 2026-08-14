@@ -8,7 +8,18 @@ subroutine fdfd_ini
         & mTruncation, &
         & iswitch_specific_mode, &
         & m_specific, &
-        & iswitch_vacum_dielectric_type
+        & iswitch_vacum_dielectric_type, &
+        & solverType, &
+        & quanboPhysicsLevel, &
+        & quanboOpenBoundary, &
+        & quanboFitFile, &
+        & quanboUniformTolerance, &
+        & quanboAssumeZeroParallelFlow, &
+        & quanboLinearSolver, &
+        & quanboGmresRestart, &
+        & quanboGmresMaxIterations, &
+        & quanboGmresTolerance, &
+        & quanboMaxOutOfBandEnergyFraction
     
     namelist /boundaryConfig/ &
         & switch_plasma_vacuum_boundary, &
@@ -17,6 +28,20 @@ subroutine fdfd_ini
         & switch_r_0_boundary, &
         & switch_source_type, &
         & switch_divE
+
+    ! Omitted selectors in historical NML files must retain the legacy FDFD
+    ! path exactly.
+    solverType=0
+    quanboPhysicsLevel=0
+    quanboOpenBoundary=1
+    quanboFitFile=''
+    quanboUniformTolerance=1.0d-6
+    quanboAssumeZeroParallelFlow=0
+    quanboLinearSolver=0
+    quanboGmresRestart=40
+    quanboGmresMaxIterations=400
+    quanboGmresTolerance=1.0d-10
+    quanboMaxOutOfBandEnergyFraction=0.6d0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=fdfdConfig)
@@ -59,6 +84,45 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: only switch_r_0_boundary=1 is validated for production.'
         write(*,*) 'Mode 2 replaces the smooth-axis row with a pathological axis-point PDE.'
         error stop 53
+    endif
+    if(solverType<0 .or. solverType>1)then
+        write(*,*) 'FATAL ERROR: solverType must be 0 (FDFD) or 1 (QuanBO-CYL).'
+        error stop 54
+    endif
+    if(quanboPhysicsLevel<0 .or. quanboPhysicsLevel>2)then
+        write(*,*) 'FATAL ERROR: validated QuanBO-CYL physics levels are 0, 1, and 2.'
+        error stop 55
+    endif
+    if(quanboOpenBoundary<0 .or. quanboOpenBoundary>1)then
+        write(*,*) 'FATAL ERROR: quanboOpenBoundary must be 0 (legacy) or 1 (two-sided Robin).'
+        error stop 56
+    endif
+    if(.not.(quanboUniformTolerance>0.0d0))then
+        write(*,*) 'FATAL ERROR: quanboUniformTolerance must be positive.'
+        error stop 57
+    endif
+    if(solverType==1 .and. quanboPhysicsLevel>=1 .and. len_trim(quanboFitFile)==0)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL kinetic levels require quanboFitFile.'
+        error stop 58
+    endif
+    if(quanboAssumeZeroParallelFlow<0 .or. quanboAssumeZeroParallelFlow>1)then
+        write(*,*) 'FATAL ERROR: quanboAssumeZeroParallelFlow must be 0 or 1.'
+        error stop 59
+    endif
+    if(quanboLinearSolver<0 .or. quanboLinearSolver>2)then
+        write(*,*) 'FATAL ERROR: quanboLinearSolver must be 0, 1, or 2.'
+        error stop 60
+    endif
+    if(quanboGmresRestart<5 .or. quanboGmresRestart>200 .or. &
+        quanboGmresMaxIterations<quanboGmresRestart .or. &
+        quanboGmresTolerance<=0.0d0 .or. quanboGmresTolerance>=1.0d0)then
+        write(*,*) 'FATAL ERROR: invalid QuanBO-CYL GMRES controls.'
+        error stop 61
+    endif
+    if(quanboMaxOutOfBandEnergyFraction<=0.0d0 .or. &
+        quanboMaxOutOfBandEnergyFraction>1.0d0)then
+        write(*,*) 'FATAL ERROR: quanboMaxOutOfBandEnergyFraction must be in (0,1].'
+        error stop 62
     endif
 
     !switch_plasma_vacuum_boundary=43 !switch boundary of plasma-vacuum rp; 0:nothing more; 1:tangent continuous ;2:tangent continuous + Div(E)=0(vacuum);
@@ -979,9 +1043,25 @@ subroutine set_A
                 !----------------------   z=0 [z=0] (iz=1)   ----------------------!
             elseif(Region==4.or.Region==12.or.Region==22)then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,1)
-                call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Er(ir,1)
+                if(switch_z_boundary==4)then
+                    kz_vacuum_outgoing=sqrt(dcmplx((om/c)**2 &
+                        -(DBesselJZero(abs(m))/rl)**2,0.0d0))
+                    call set(lcount,0,23.0D0/24.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,3,-7.0D0/8.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,2*3,-1.0D0/8.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,3*3,1.0D0/24.0D0+0.0D0*i,A_helicon)
+                else
+                    call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Er(ir,1)
+                endif
                 lcount=3*(nz*ir+iz-nz)-1!!!Eth(ir,1)
-                call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(ir,1)
+                if(switch_z_boundary==4)then
+                    call set(lcount,0,11.0D0/6.0D0-i*dz*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,3,-3.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,2*3,3.0D0/2.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,3*3,-1.0D0/3.0D0+0.0D0*i,A_helicon)
+                else
+                    call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(ir,1)
+                endif
                 lcount=3*(nz*ir+iz-nz)!!!Ez(ir,1)
                 if(switch_boundary_half_variables==0)then
                     call set(lcount,-2,-1.0D0/(2.0D0*r(ir)*dz)-1.0D0/(dr*dz)-omc2*(ep(ir,iz,7)+ep(ir+1,iz,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
@@ -1010,9 +1090,25 @@ subroutine set_A
                 endif
             elseif(Region==7)then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,1)
-                call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Er(ir,1)
+                if(switch_z_boundary==4)then
+                    kz_vacuum_outgoing=sqrt(dcmplx((om/c)**2 &
+                        -(DBesselJZero(abs(m))/rl)**2,0.0d0))
+                    call set(lcount,0,23.0D0/24.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,3,-7.0D0/8.0D0-i*dz/2.0D0*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,2*3,-1.0D0/8.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,3*3,1.0D0/24.0D0+0.0D0*i,A_helicon)
+                else
+                    call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Er(ir,1)
+                endif
                 lcount=3*(nz*ir+iz-nz)-1!!!Eth(ir,1)
-                call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(ir,1)
+                if(switch_z_boundary==4)then
+                    call set(lcount,0,11.0D0/6.0D0-i*dz*kz_vacuum_outgoing,A_helicon)
+                    call set(lcount,3,-3.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,2*3,3.0D0/2.0D0+0.0D0*i,A_helicon)
+                    call set(lcount,3*3,-1.0D0/3.0D0+0.0D0*i,A_helicon)
+                else
+                    call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(ir,1)
+                endif
                 lcount=3*(nz*ir+iz-nz)!!!Ez(ir,1)
                 if(switch_boundary_half_variables==0)then
                     call set(lcount,0,m_real**2/(r(ir)**2)+2.0D0/dr22+2.0D0/dz22-0.5D0*omc2*(ep(ir,iz,9)+ep(ir,iz+1,9))+0.0D0*i,A_helicon)!Ez(ir,iz)
@@ -1041,7 +1137,7 @@ subroutine set_A
 
                 !----------------------   z=zl [z=l] (iz=nz)   ----------------------!
             elseif(Region==5 .or. Region==8 .or. Region==13.or.Region==24)then
-                if(switch_z_boundary==3)then
+                if(switch_z_boundary==3 .or. switch_z_boundary==4)then
                     ! With exp(-i*omega*t), the outgoing +z branch has
                     ! Im(kz)>=0.  The principal complex root therefore turns
                     ! a below-cutoff mode into spatial decay instead of NaN.

@@ -142,7 +142,7 @@ echo [compile1.bat] %BUILD_TYPE% build %TAG% at !GIT_COMMIT!
 echo [compile1.bat] output: !EXE!
 
 pushd "%ROOT%src" >nul
-ifx !COMMON_FLAGS! !DBGFLAGS! hypic.f90 fun_b0.f90 fun_record_display.f90 fun_grid.f90 fun_ini.f90 fun_antenna_irf.f90 fun_particles.f90 fun_mcc.f90 fun_zeta.f90 fun_fdfd.f90 /Qmkl /object:..\tmp\ /module:..\tmp\ -o "!BUILD_EXE!" /link /STACK:500000000
+ifx !COMMON_FLAGS! !DBGFLAGS! hypic.f90 fun_b0.f90 fun_record_display.f90 fun_grid.f90 fun_ini.f90 fun_antenna_irf.f90 fun_particles.f90 fun_mcc.f90 fun_zeta.f90 fun_fdfd.f90 fun_quanbo_cyl.f90 /Qmkl /object:..\tmp\ /module:..\tmp\ -o "!BUILD_EXE!" /link /STACK:500000000
 set "BUILD_RC=!ERRORLEVEL!"
 popd >nul
 if not "!BUILD_RC!"=="0" (

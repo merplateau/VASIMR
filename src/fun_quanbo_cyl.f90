@@ -1,0 +1,1694 @@
+subroutine solve_rf_field
+    use the_whole_varibles
+    implicit none
+
+    select case(solverType)
+    case(0)
+        call maxwell_FDFD
+    case(1)
+        call maxwell_quanbo_cyl
+    case default
+        write(*,*) 'FATAL ERROR: unsupported solverType = ',solverType
+        error stop 120
+    end select
+end subroutine solve_rf_field
+
+
+subroutine maxwell_quanbo_cyl
+    use the_whole_varibles
+    implicit none
+    integer*4 :: requested_dielectric,requested_z_boundary
+
+    requested_dielectric=iswitch_dielectric
+    requested_z_boundary=switch_z_boundary
+    iswitch_dielectric=1
+    if(quanboOpenBoundary==1)switch_z_boundary=4
+
+    select case(quanboPhysicsLevel)
+    case(0)
+        if(maxwellcount==0)then
+            write(*,'(a)') 'QuanBO-CYL: validated Level 0 cold-plasma Maxwell solve.'
+            if(quanboOpenBoundary==1)then
+                write(*,'(a)') 'QuanBO-CYL: two-sided modal Robin ports enabled (interim, not PML).'
+            else
+                write(*,'(a)') 'QuanBO-CYL: legacy axial boundary retained for exact regression.'
+            endif
+            if(requested_dielectric/=1)then
+                write(*,'(a,i0,a)') 'QuanBO-CYL: requested dielectric model ',requested_dielectric, &
+                    ' is intentionally replaced by cold model 1 at Level 0.'
+            endif
+        endif
+        call maxwell_FDFD
+    case(1)
+        call maxwell_quanbo_cyl_level1
+    case(2)
+        call maxwell_quanbo_cyl_level2
+    case default
+        write(*,*) 'FATAL ERROR: unvalidated QuanBO-CYL physics level = ',quanboPhysicsLevel
+        error stop 121
+    end select
+
+    iswitch_dielectric=requested_dielectric
+    switch_z_boundary=requested_z_boundary
+end subroutine maxwell_quanbo_cyl
+
+
+subroutine maxwell_quanbo_cyl_level1
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns
+    real*8 :: axis_regularity_numerator,axis_regularity_denominator
+    complex*16, allocatable :: quanbo_rhs(:),quanbo_solution(:)
+
+    call find_func_cputime_1_of_2
+    if(iswitch_RF2==1 .and. mod(maxwellcount,2)==1)then
+        om=2.0d0*pi*frequency2
+    else
+        om=2.0d0*pi*frequency
+    endif
+    omc2=(om/c)**2
+    iom=i*om*mu0
+
+    if(dev_Only4CalE==1)call dev_FDFD_pre
+    call find_Dielectric_tensor
+    call set_0
+    call quanbo_read_fit_file
+    call quanbo_validate_level1_background
+
+    if(maxwellcount==0)then
+        write(*,'(a,i0,a)') 'QuanBO-CYL: Level 1 ion n=+1 response with ', &
+            quanbo_fit_state_count,' second-order auxiliary states.'
+        write(*,'(a,2es12.4)') 'QuanBO-CYL: validated kappa band = ', &
+            quanbo_fit_kappa_min,quanbo_fit_kappa_max
+        write(*,'(a)') 'QuanBO-CYL: Level 1 scope is uniform Bz, uniform Ti_parallel, and U_parallel=0.'
+    endif
+
+    base_unknowns=3*nr*nz
+    quanbo_auxiliary_peak=0.0d0
+    quanbo_delta_current_peak=0.0d0
+    quanbo_linear_iterations=0
+    quanbo_preconditioned_residual=0.0d0
+    axis_regularity_numerator=0.0d0
+    axis_regularity_denominator=0.0d0
+    do m=m_start,m_end,m_delta
+        m_real=dble(m)
+        im=dcmplx(0.0d0,1.0d0)*m
+        call antenna(.true.)
+        call calculate_antenna_source_norm
+        call set_eq_b
+        call set_A
+        call do_reallocate
+        call quanbo_assemble_level1_matrix
+
+        allocate(quanbo_rhs(A_quanbo.n),quanbo_solution(A_quanbo.n))
+        quanbo_rhs=(0.0d0,0.0d0)
+        quanbo_solution=(0.0d0,0.0d0)
+        quanbo_rhs(1:base_unknowns)=eq_b
+        call quanbo_solve_linear_system(A_quanbo,quanbo_solution,quanbo_rhs)
+        quanbo_auxiliary_peak=max(quanbo_auxiliary_peak, &
+            maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n))))
+        if(maxwellcount==0)then
+            write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL mode ',m, &
+                ': max|E dof|=',maxval(abs(quanbo_solution(1:base_unknowns))), &
+                ', max|psi|=',maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n)))
+        endif
+        eq_xlast(m,:)=quanbo_solution(1:base_unknowns)
+        call totalsolve
+        call quanbo_apply_level1_current_and_power(quanbo_solution)
+        call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
+        deallocate(quanbo_rhs,quanbo_solution)
+        deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
+    enddo
+
+    if(axis_regularity_denominator>tiny(1.0d0))then
+        fdfd_axis_regularity_relative_error=sqrt( &
+            axis_regularity_numerator/axis_regularity_denominator)
+    else
+        fdfd_axis_regularity_relative_error=0.0d0
+    endif
+    call update_and_calculate
+    call record_antenna_source_history
+    maxwellcount=maxwellcount+1
+    call record_loading_history(2)
+    call record_dielectric_health_history
+    call quanbo_record_health_history
+    if(dev_Only4CalE==1)call dev_FDFD_post
+    call find_func_cputime_2_of_2(func_time(9))
+end subroutine maxwell_quanbo_cyl_level1
+
+
+subroutine maxwell_quanbo_cyl_level2
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns
+    real*8 :: axis_regularity_numerator,axis_regularity_denominator
+    complex*16, allocatable :: quanbo_rhs(:),quanbo_solution(:)
+
+    call find_func_cputime_1_of_2
+    if(iswitch_RF2==1 .and. mod(maxwellcount,2)==1)then
+        om=2.0d0*pi*frequency2
+    else
+        om=2.0d0*pi*frequency
+    endif
+    omc2=(om/c)**2
+    iom=i*om*mu0
+
+    if(dev_Only4CalE==1)call dev_FDFD_pre
+    call find_Dielectric_tensor
+    call set_0
+    call quanbo_read_fit_bank_file
+    call quanbo_validate_level2_background
+
+    if(maxwellcount==0)then
+        write(*,'(a,i0,a)') 'QuanBO-CYL: Level 2 nonuniform n=+1 response with ', &
+            quanbo_fit_state_count,' shared second-order auxiliary states.'
+        write(*,'(a,3es12.4)') 'QuanBO-CYL: Delta_min,Delta_max,nu/omega = ', &
+            quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
+            quanbo_fit_collision_fraction
+        write(*,'(a,es12.4)') 'QuanBO-CYL: fitted kappa maximum = ', &
+            quanbo_fit_kappa_max
+        write(*,'(a)') 'QuanBO-CYL: Level 2 uses an explicit U_parallel=0 approximation.'
+    endif
+
+    base_unknowns=3*nr*nz
+    quanbo_auxiliary_peak=0.0d0
+    quanbo_delta_current_peak=0.0d0
+    quanbo_linear_iterations=0
+    quanbo_preconditioned_residual=0.0d0
+    quanbo_kappa_rms_max=0.0d0
+    quanbo_out_of_band_energy_bound_max=0.0d0
+    axis_regularity_numerator=0.0d0
+    axis_regularity_denominator=0.0d0
+    do m=m_start,m_end,m_delta
+        m_real=dble(m)
+        im=dcmplx(0.0d0,1.0d0)*m
+        call antenna(.true.)
+        call calculate_antenna_source_norm
+        call set_eq_b
+        call set_A
+        call do_reallocate
+        call quanbo_assemble_level2_matrix
+
+        allocate(quanbo_rhs(A_quanbo.n),quanbo_solution(A_quanbo.n))
+        quanbo_rhs=(0.0d0,0.0d0)
+        quanbo_solution=(0.0d0,0.0d0)
+        quanbo_rhs(1:base_unknowns)=eq_b
+        call quanbo_solve_linear_system(A_quanbo,quanbo_solution,quanbo_rhs)
+        quanbo_auxiliary_peak=max(quanbo_auxiliary_peak, &
+            maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n))))
+        if(maxwellcount==0)then
+            write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL L2 mode ',m, &
+                ': max|E dof|=',maxval(abs(quanbo_solution(1:base_unknowns))), &
+                ', max|psi|=',maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n)))
+        endif
+        eq_xlast(m,:)=quanbo_solution(1:base_unknowns)
+        call totalsolve
+        call quanbo_audit_level2_parallel_spectrum
+        call quanbo_apply_level2_current_and_power(quanbo_solution)
+        call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
+        deallocate(quanbo_rhs,quanbo_solution)
+        deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
+    enddo
+
+    if(axis_regularity_denominator>tiny(1.0d0))then
+        fdfd_axis_regularity_relative_error=sqrt( &
+            axis_regularity_numerator/axis_regularity_denominator)
+    else
+        fdfd_axis_regularity_relative_error=0.0d0
+    endif
+    if(quanbo_out_of_band_energy_bound_max> &
+        quanboMaxOutOfBandEnergyFraction)then
+        write(*,*) 'FATAL ERROR: Level-2 solution exceeds the fitted kappa-band energy gate.'
+        write(*,*) 'upper bound, allowed fraction = ', &
+            quanbo_out_of_band_energy_bound_max,quanboMaxOutOfBandEnergyFraction
+        error stop 150
+    endif
+    call update_and_calculate
+    call record_antenna_source_history
+    maxwellcount=maxwellcount+1
+    call record_loading_history(2)
+    call record_dielectric_health_history
+    call quanbo_record_level2_health_history
+    if(dev_Only4CalE==1)call dev_FDFD_post
+    call find_func_cputime_2_of_2(func_time(9))
+end subroutine maxwell_quanbo_cyl_level2
+
+
+subroutine quanbo_solve_linear_system(A,x_value,rhs_value)
+    use types
+    use the_whole_varibles
+    implicit none
+    type(sparse_complex) :: A
+    complex*16, intent(out) :: x_value(A.n)
+    complex*16, intent(in) :: rhs_value(A.n)
+    integer*4 :: effective_solver
+
+    effective_solver=quanboLinearSolver
+    if(effective_solver==0)then
+        if(quanboPhysicsLevel<=1)then
+            effective_solver=1
+        else
+            effective_solver=2
+        endif
+    endif
+    select case(effective_solver)
+    case(1)
+        call complex_coo_pardiso_solve(A,x_value,rhs_value)
+        quanbo_linear_iterations=max(quanbo_linear_iterations,1)
+    case(2)
+        call quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
+    case default
+        write(*,*) 'FATAL ERROR: invalid effective QuanBO-CYL linear solver.'
+        error stop 149
+    end select
+end subroutine quanbo_solve_linear_system
+
+
+subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
+    use types
+    use the_whole_varibles
+    use omp_lib
+    implicit none
+    type :: quanbo_pardiso_block
+        integer*4 :: n=0,offset=0,nzmax=0
+        integer*8 :: pt(64)
+        integer*4 :: iparm(64)
+        integer*4, allocatable :: row(:),col(:),perm(:)
+        complex*16, allocatable :: val(:),rhs(:),solution(:)
+        logical :: factored=.false.
+    end type quanbo_pardiso_block
+    type(sparse_complex) :: A
+    complex*16, intent(out) :: x_value(A.n)
+    complex*16, intent(in) :: rhs_value(A.n)
+    type(sparse_complex) :: A_csr
+    integer*4 :: inner_index,projection_index
+    integer*4 :: inner_limit,used_columns,total_iterations
+    real*8 :: rhs_norm,preconditioned_rhs_norm,beta
+    real*8 :: actual_residual,estimated_residual,vector_norm,rotation_norm
+    real*8 :: absolute_a,absolute_b
+    complex*16 :: projection,rotation_alpha,temporary
+    complex*16, allocatable :: residual(:),work(:),ax_value(:)
+    complex*16, allocatable :: krylov_basis(:,:),hessenberg(:,:),rotation_s(:)
+    complex*16, allocatable :: rotated_rhs(:),small_solution(:)
+    real*8, allocatable :: rotation_c(:)
+    type(quanbo_pardiso_block), allocatable :: preconditioner_blocks(:)
+    logical :: converged,breakdown
+
+    call findnzmax(A)
+    allocate(A_csr.row(A.n+1),A_csr.col(A.nzmax),A_csr.val(A.nzmax))
+    A_csr.n=A.n
+    A_csr.nzmax=A.nzmax
+    call coo_to_csr(A,A_csr)
+    allocate(residual(A.n),work(A.n),ax_value(A.n))
+    allocate(krylov_basis(A.n,quanboGmresRestart+1))
+    allocate(hessenberg(quanboGmresRestart+1,quanboGmresRestart))
+    allocate(rotation_s(quanboGmresRestart),rotation_c(quanboGmresRestart))
+    allocate(rotated_rhs(quanboGmresRestart+1),small_solution(quanboGmresRestart))
+
+    x_value=(0.0d0,0.0d0)
+    rhs_norm=sqrt(sum(abs(rhs_value)**2))
+    if(rhs_norm<=tiny(1.0d0))then
+        preconditioned_rhs_norm=0.0d0
+        actual_residual=0.0d0
+        estimated_residual=0.0d0
+        total_iterations=0
+        converged=.true.
+    else
+        call build_block_preconditioner
+        call apply_block_preconditioner(rhs_value,work)
+        preconditioned_rhs_norm=sqrt(sum(abs(work)**2))
+        total_iterations=0
+        actual_residual=1.0d0
+        estimated_residual=1.0d0
+        converged=.false.
+    endif
+
+    do while(.not.converged .and. total_iterations<quanboGmresMaxIterations)
+        call csr_matvec(x_value,ax_value)
+        residual=rhs_value-ax_value
+        actual_residual=sqrt(sum(abs(residual)**2))/rhs_norm
+        if(actual_residual<=quanboGmresTolerance)then
+            converged=.true.
+            exit
+        endif
+        call apply_block_preconditioner(residual,work)
+        residual=work
+        beta=sqrt(sum(abs(residual)**2))
+        if(beta<=tiny(1.0d0))exit
+        krylov_basis=(0.0d0,0.0d0)
+        hessenberg=(0.0d0,0.0d0)
+        rotation_s=(0.0d0,0.0d0)
+        rotation_c=0.0d0
+        rotated_rhs=(0.0d0,0.0d0)
+        rotated_rhs(1)=dcmplx(beta,0.0d0)
+        krylov_basis(:,1)=residual/beta
+        inner_limit=min(quanboGmresRestart, &
+            quanboGmresMaxIterations-total_iterations)
+        used_columns=0
+        breakdown=.false.
+
+        do inner_index=1,inner_limit
+            call csr_matvec(krylov_basis(:,inner_index),work)
+            call apply_block_preconditioner(work,ax_value)
+            work=ax_value
+            do projection_index=1,inner_index
+                projection=sum(dconjg(krylov_basis(:,projection_index))*work)
+                hessenberg(projection_index,inner_index)=projection
+                work=work-projection*krylov_basis(:,projection_index)
+            enddo
+            ! One reorthogonalization pass prevents loss of basis quality for
+            ! the strongly row-scaled Maxwell/auxiliary arrow matrix.
+            do projection_index=1,inner_index
+                projection=sum(dconjg(krylov_basis(:,projection_index))*work)
+                hessenberg(projection_index,inner_index)= &
+                    hessenberg(projection_index,inner_index)+projection
+                work=work-projection*krylov_basis(:,projection_index)
+            enddo
+            vector_norm=sqrt(sum(abs(work)**2))
+            hessenberg(inner_index+1,inner_index)=dcmplx(vector_norm,0.0d0)
+            if(vector_norm>100.0d0*epsilon(1.0d0))then
+                krylov_basis(:,inner_index+1)=work/vector_norm
+            else
+                breakdown=.true.
+            endif
+
+            do projection_index=1,inner_index-1
+                temporary=rotation_c(projection_index) &
+                    *hessenberg(projection_index,inner_index) &
+                    +rotation_s(projection_index) &
+                    *hessenberg(projection_index+1,inner_index)
+                hessenberg(projection_index+1,inner_index)= &
+                    -dconjg(rotation_s(projection_index)) &
+                    *hessenberg(projection_index,inner_index) &
+                    +rotation_c(projection_index) &
+                    *hessenberg(projection_index+1,inner_index)
+                hessenberg(projection_index,inner_index)=temporary
+            enddo
+
+            absolute_a=abs(hessenberg(inner_index,inner_index))
+            absolute_b=abs(hessenberg(inner_index+1,inner_index))
+            if(absolute_b<=tiny(1.0d0))then
+                rotation_c(inner_index)=1.0d0
+                rotation_s(inner_index)=(0.0d0,0.0d0)
+            elseif(absolute_a<=tiny(1.0d0))then
+                rotation_c(inner_index)=0.0d0
+                rotation_s(inner_index)=dconjg(hessenberg(inner_index+1,inner_index)) &
+                    /absolute_b
+            else
+                rotation_norm=sqrt(absolute_a*absolute_a+absolute_b*absolute_b)
+                rotation_alpha=hessenberg(inner_index,inner_index)/absolute_a
+                rotation_c(inner_index)=absolute_a/rotation_norm
+                rotation_s(inner_index)=rotation_alpha &
+                    *dconjg(hessenberg(inner_index+1,inner_index))/rotation_norm
+            endif
+            temporary=rotation_c(inner_index)*hessenberg(inner_index,inner_index) &
+                +rotation_s(inner_index)*hessenberg(inner_index+1,inner_index)
+            hessenberg(inner_index+1,inner_index)= &
+                -dconjg(rotation_s(inner_index))*hessenberg(inner_index,inner_index) &
+                +rotation_c(inner_index)*hessenberg(inner_index+1,inner_index)
+            hessenberg(inner_index,inner_index)=temporary
+            temporary=rotation_c(inner_index)*rotated_rhs(inner_index) &
+                +rotation_s(inner_index)*rotated_rhs(inner_index+1)
+            rotated_rhs(inner_index+1)= &
+                -dconjg(rotation_s(inner_index))*rotated_rhs(inner_index) &
+                +rotation_c(inner_index)*rotated_rhs(inner_index+1)
+            rotated_rhs(inner_index)=temporary
+
+            total_iterations=total_iterations+1
+            used_columns=inner_index
+            estimated_residual=abs(rotated_rhs(inner_index+1)) &
+                /max(preconditioned_rhs_norm,tiny(1.0d0))
+            ! The block-preconditioned norm can be a few times smaller than
+            ! the unscaled physical residual.  Use it only as an inner-loop
+            ! predictor and demand one decade of margin; acceptance below is
+            ! always based on ||A*x-b||/||b||.
+            if(estimated_residual<=0.1d0*quanboGmresTolerance .or. breakdown)exit
+        enddo
+
+        small_solution=(0.0d0,0.0d0)
+        if(used_columns>0)then
+            do inner_index=used_columns,1,-1
+                temporary=rotated_rhs(inner_index)
+                if(inner_index<used_columns)then
+                    temporary=temporary-sum(hessenberg(inner_index,inner_index+1:used_columns) &
+                        *small_solution(inner_index+1:used_columns))
+                endif
+                if(abs(hessenberg(inner_index,inner_index))<=tiny(1.0d0))then
+                    write(*,*) 'FATAL ERROR: singular GMRES triangular factor.'
+                    error stop 150
+                endif
+                small_solution(inner_index)=temporary/hessenberg(inner_index,inner_index)
+            enddo
+            do inner_index=1,used_columns
+                x_value=x_value+small_solution(inner_index)*krylov_basis(:,inner_index)
+            enddo
+        endif
+        call csr_matvec(x_value,ax_value)
+        actual_residual=sqrt(sum(abs(ax_value-rhs_value)**2))/rhs_norm
+        converged=actual_residual<=quanboGmresTolerance
+        if(used_columns==0)exit
+    enddo
+
+    quanbo_linear_iterations=max(quanbo_linear_iterations,total_iterations)
+    quanbo_preconditioned_residual=max(quanbo_preconditioned_residual,estimated_residual)
+    fdfd_relative_residual_max=max(fdfd_relative_residual_max,actual_residual)
+    write(*,'(a,i4,a,i0,2(a,es12.4))') 'QuanBO-CYL GMRES mode ',m, &
+        ': iterations=',total_iterations,', relative residual=',actual_residual, &
+        ', scaled estimate=',estimated_residual
+    if(.not.converged)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL GMRES failed to reach its residual gate.'
+        error stop 151
+    endif
+
+    if(allocated(preconditioner_blocks))call release_block_preconditioner
+    deallocate(A_csr.row,A_csr.col,A_csr.val)
+    deallocate(residual,work,ax_value,krylov_basis,hessenberg)
+    deallocate(rotation_s,rotation_c,rotated_rhs,small_solution)
+
+contains
+    subroutine build_block_preconditioner
+        implicit none
+        integer*4 :: block_index,local_row,global_row,global_column
+        integer*4 :: local_entry,write_entry,block_count,node_count,base_unknowns
+        integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
+
+        node_count=nr*nz
+        base_unknowns=3*node_count
+        block_count=1+quanbo_fit_state_count
+        allocate(preconditioner_blocks(block_count))
+        do block_index=1,block_count
+            if(block_index==1)then
+                preconditioner_blocks(block_index)%offset=0
+                preconditioner_blocks(block_index)%n=base_unknowns
+            else
+                preconditioner_blocks(block_index)%offset=base_unknowns &
+                    +(block_index-2)*node_count
+                preconditioner_blocks(block_index)%n=node_count
+            endif
+            allocate(preconditioner_blocks(block_index)%row( &
+                preconditioner_blocks(block_index)%n+1))
+            preconditioner_blocks(block_index)%row(1)=1
+            write_entry=0
+            do local_row=1,preconditioner_blocks(block_index)%n
+                global_row=preconditioner_blocks(block_index)%offset+local_row
+                do local_entry=A_csr.row(global_row),A_csr.row(global_row+1)-1
+                    global_column=A_csr.col(local_entry)
+                    if(global_column>preconditioner_blocks(block_index)%offset .and. &
+                        global_column<=preconditioner_blocks(block_index)%offset &
+                            +preconditioner_blocks(block_index)%n)then
+                        write_entry=write_entry+1
+                    endif
+                enddo
+                preconditioner_blocks(block_index)%row(local_row+1)=write_entry+1
+            enddo
+            preconditioner_blocks(block_index)%nzmax=write_entry
+            if(write_entry<preconditioner_blocks(block_index)%n)then
+                write(*,*) 'FATAL ERROR: empty row in QuanBO-CYL block preconditioner.'
+                write(*,*) 'block,n,nnz = ',block_index, &
+                    preconditioner_blocks(block_index)%n,write_entry
+                error stop 152
+            endif
+            allocate(preconditioner_blocks(block_index)%col(write_entry))
+            allocate(preconditioner_blocks(block_index)%val(write_entry))
+            allocate(preconditioner_blocks(block_index)%perm( &
+                preconditioner_blocks(block_index)%n))
+            allocate(preconditioner_blocks(block_index)%rhs( &
+                preconditioner_blocks(block_index)%n))
+            allocate(preconditioner_blocks(block_index)%solution( &
+                preconditioner_blocks(block_index)%n))
+            write_entry=0
+            do local_row=1,preconditioner_blocks(block_index)%n
+                global_row=preconditioner_blocks(block_index)%offset+local_row
+                do local_entry=A_csr.row(global_row),A_csr.row(global_row+1)-1
+                    global_column=A_csr.col(local_entry)
+                    if(global_column>preconditioner_blocks(block_index)%offset .and. &
+                        global_column<=preconditioner_blocks(block_index)%offset &
+                            +preconditioner_blocks(block_index)%n)then
+                        write_entry=write_entry+1
+                        preconditioner_blocks(block_index)%col(write_entry)= &
+                            global_column-preconditioner_blocks(block_index)%offset
+                        preconditioner_blocks(block_index)%val(write_entry)= &
+                            A_csr.val(local_entry)
+                    endif
+                enddo
+            enddo
+            preconditioner_blocks(block_index)%pt=0_8
+            preconditioner_blocks(block_index)%iparm=0
+            preconditioner_blocks(block_index)%iparm(3)=omp_get_max_threads()
+            preconditioner_blocks(block_index)%perm=0
+            preconditioner_blocks(block_index)%rhs=(0.0d0,0.0d0)
+            preconditioner_blocks(block_index)%solution=(0.0d0,0.0d0)
+            maxfct=1
+            mnum=1
+            mtype=13
+            phase=12
+            msglvl=0
+            nrhs=1
+            call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
+                preconditioner_blocks(block_index)%n, &
+                preconditioner_blocks(block_index)%val, &
+                preconditioner_blocks(block_index)%row, &
+                preconditioner_blocks(block_index)%col, &
+                preconditioner_blocks(block_index)%perm,nrhs, &
+                preconditioner_blocks(block_index)%iparm,msglvl, &
+                preconditioner_blocks(block_index)%rhs, &
+                preconditioner_blocks(block_index)%solution,pardiso_error)
+            if(pardiso_error/=0)then
+                write(*,*) 'FATAL ERROR: QuanBO-CYL block factorization failed.'
+                write(*,*) 'block,error = ',block_index,pardiso_error
+                error stop 153
+            endif
+            preconditioner_blocks(block_index)%factored=.true.
+        enddo
+    end subroutine build_block_preconditioner
+
+    subroutine apply_block_preconditioner(input_value,output_value)
+        implicit none
+        complex*16, intent(in) :: input_value(A_csr.n)
+        complex*16, intent(out) :: output_value(A_csr.n)
+        integer*4 :: block_index,first_index,last_index
+        integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
+
+        output_value=(0.0d0,0.0d0)
+        do block_index=1,size(preconditioner_blocks)
+            first_index=preconditioner_blocks(block_index)%offset+1
+            last_index=preconditioner_blocks(block_index)%offset &
+                +preconditioner_blocks(block_index)%n
+            preconditioner_blocks(block_index)%rhs=input_value(first_index:last_index)
+            preconditioner_blocks(block_index)%solution=(0.0d0,0.0d0)
+            maxfct=1
+            mnum=1
+            mtype=13
+            phase=33
+            msglvl=0
+            nrhs=1
+            call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
+                preconditioner_blocks(block_index)%n, &
+                preconditioner_blocks(block_index)%val, &
+                preconditioner_blocks(block_index)%row, &
+                preconditioner_blocks(block_index)%col, &
+                preconditioner_blocks(block_index)%perm,nrhs, &
+                preconditioner_blocks(block_index)%iparm,msglvl, &
+                preconditioner_blocks(block_index)%rhs, &
+                preconditioner_blocks(block_index)%solution,pardiso_error)
+            if(pardiso_error/=0)then
+                write(*,*) 'FATAL ERROR: QuanBO-CYL block preconditioner solve failed.'
+                write(*,*) 'block,error = ',block_index,pardiso_error
+                error stop 154
+            endif
+            output_value(first_index:last_index)= &
+                preconditioner_blocks(block_index)%solution
+        enddo
+    end subroutine apply_block_preconditioner
+
+    subroutine release_block_preconditioner
+        implicit none
+        integer*4 :: block_index,maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
+
+        do block_index=1,size(preconditioner_blocks)
+            if(preconditioner_blocks(block_index)%factored)then
+                maxfct=1
+                mnum=1
+                mtype=13
+                phase=-1
+                msglvl=0
+                nrhs=1
+                call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
+                    preconditioner_blocks(block_index)%n, &
+                    preconditioner_blocks(block_index)%val, &
+                    preconditioner_blocks(block_index)%row, &
+                    preconditioner_blocks(block_index)%col, &
+                    preconditioner_blocks(block_index)%perm,nrhs, &
+                    preconditioner_blocks(block_index)%iparm,msglvl, &
+                    preconditioner_blocks(block_index)%rhs, &
+                    preconditioner_blocks(block_index)%solution,pardiso_error)
+            endif
+            if(allocated(preconditioner_blocks(block_index)%row))then
+                deallocate(preconditioner_blocks(block_index)%row, &
+                    preconditioner_blocks(block_index)%col, &
+                    preconditioner_blocks(block_index)%perm, &
+                    preconditioner_blocks(block_index)%val, &
+                    preconditioner_blocks(block_index)%rhs, &
+                    preconditioner_blocks(block_index)%solution)
+            endif
+        enddo
+        deallocate(preconditioner_blocks)
+    end subroutine release_block_preconditioner
+
+    subroutine csr_matvec(input_value,output_value)
+        implicit none
+        complex*16, intent(in) :: input_value(A_csr.n)
+        complex*16, intent(out) :: output_value(A_csr.n)
+        integer*4 :: local_row,local_entry
+        complex*16 :: local_sum
+
+        !$omp parallel do default(shared) private(local_row,local_entry,local_sum) schedule(static)
+        do local_row=1,A_csr.n
+            local_sum=(0.0d0,0.0d0)
+            do local_entry=A_csr.row(local_row),A_csr.row(local_row+1)-1
+                local_sum=local_sum+A_csr.val(local_entry) &
+                    *input_value(A_csr.col(local_entry))
+            enddo
+            output_value(local_row)=local_sum
+        enddo
+        !$omp end parallel do
+    end subroutine csr_matvec
+end subroutine quanbo_complex_coo_gmres_solve
+
+
+subroutine quanbo_read_fit_file
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4, parameter :: audit_count=257
+    integer*4 :: fit_unit,fit_status,fit_index,audit_index
+    real*8 :: pole_real,pole_imag,residue_real,residue_imag,direct_real,direct_imag
+    real*8 :: audit_kappa,audit_q,audit_ratio,zeta_real,zeta_imag
+    real*8 :: z_value_real,z_value_imag,z_prime_real,z_prime_imag
+    real*8 :: reference_peak,error_peak,minimum_imaginary,pole_distance
+    real*8 :: interval_low,interval_high,interval_span,closest_q,zero_error
+    complex*16 :: fitted_response,reference_response,zero_response
+    character*64 :: fit_header
+
+    open(newunit=fit_unit,file=trim(quanboFitFile),status='old',action='read',iostat=fit_status)
+    if(fit_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open QuanBO-CYL fit file: ',trim(quanboFitFile)
+        error stop 122
+    endif
+    read(fit_unit,'(a)',iostat=fit_status)fit_header
+    if(fit_status/=0 .or. trim(fit_header)/='QUANBO_CYL_FIT_V1')then
+        write(*,*) 'FATAL ERROR: invalid QuanBO-CYL fit-file header.'
+        error stop 123
+    endif
+    quanbo_fit_schema=1
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_state_count
+    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>16)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL fit state count must be in [1,16].'
+        error stop 124
+    endif
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_detuning,quanbo_fit_kappa_min, &
+        quanbo_fit_kappa_max,quanbo_fit_max_error,quanbo_fit_passivity_margin
+    if(fit_status/=0 .or. &
+        .not.ieee_is_finite(quanbo_fit_detuning) .or. &
+        .not.ieee_is_finite(quanbo_fit_kappa_min) .or. &
+        .not.ieee_is_finite(quanbo_fit_kappa_max) .or. &
+        .not.ieee_is_finite(quanbo_fit_max_error) .or. &
+        .not.ieee_is_finite(quanbo_fit_passivity_margin) .or. &
+        abs(quanbo_fit_detuning)<=sqrt(epsilon(1.0d0)) .or. &
+        quanbo_fit_kappa_min<=0.0d0 .or. &
+        quanbo_fit_kappa_max<=quanbo_fit_kappa_min .or. &
+        quanbo_fit_max_error<0.0d0 .or. quanbo_fit_max_error>2.0d-4 .or. &
+        quanbo_fit_passivity_margin< -10.0d0*epsilon(1.0d0))then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL fit metadata failed the runtime safety gate.'
+        error stop 125
+    endif
+    read(fit_unit,*,iostat=fit_status)direct_real,direct_imag
+    if(fit_status/=0)then
+        write(*,*) 'FATAL ERROR: missing QuanBO-CYL direct coefficient.'
+        error stop 126
+    endif
+    quanbo_fit_direct=dcmplx(direct_real,direct_imag)
+    if(.not.ieee_is_finite(direct_real) .or. .not.ieee_is_finite(direct_imag))then
+        write(*,*) 'FATAL ERROR: nonfinite QuanBO-CYL direct coefficient.'
+        error stop 126
+    endif
+    if(allocated(quanbo_fit_pole))deallocate(quanbo_fit_pole,quanbo_fit_residue)
+    allocate(quanbo_fit_pole(quanbo_fit_state_count))
+    allocate(quanbo_fit_residue(quanbo_fit_state_count))
+    do fit_index=1,quanbo_fit_state_count
+        read(fit_unit,*,iostat=fit_status)pole_real,pole_imag,residue_real,residue_imag
+        if(fit_status/=0)then
+            write(*,*) 'FATAL ERROR: truncated QuanBO-CYL pole record ',fit_index
+            error stop 127
+        endif
+        quanbo_fit_pole(fit_index)=dcmplx(pole_real,pole_imag)
+        quanbo_fit_residue(fit_index)=dcmplx(residue_real,residue_imag)
+        if(.not.ieee_is_finite(pole_real) .or. .not.ieee_is_finite(pole_imag) .or. &
+            .not.ieee_is_finite(residue_real) .or. .not.ieee_is_finite(residue_imag))then
+            write(*,*) 'FATAL ERROR: nonfinite QuanBO-CYL pole record ',fit_index
+            error stop 127
+        endif
+    enddo
+    close(fit_unit)
+
+    ! Do not trust metadata alone.  Re-audit the compact coefficients against
+    ! the same real-axis Landau branch used by the production dielectric, and
+    ! reject poles that approach the represented real-q interval.  This makes
+    ! a hand-edited or corrupted fit file fail before matrix assembly even if
+    ! its provenance hash was supplied consistently.
+    interval_low=quanbo_fit_kappa_min**2
+    interval_high=quanbo_fit_kappa_max**2
+    interval_span=interval_high-interval_low
+    do fit_index=1,quanbo_fit_state_count
+        closest_q=min(interval_high,max(interval_low,real(quanbo_fit_pole(fit_index),kind=8)))
+        pole_distance=abs(quanbo_fit_pole(fit_index)-dcmplx(closest_q,0.0d0))
+        if(pole_distance/interval_span<1.0d-8)then
+            write(*,*) 'FATAL ERROR: QuanBO-CYL pole is too close to the physical q band.'
+            write(*,*) 'state, relative distance = ',fit_index,pole_distance/interval_span
+            error stop 132
+        endif
+    enddo
+    audit_ratio=quanbo_fit_kappa_max/quanbo_fit_kappa_min
+    reference_peak=0.0d0
+    error_peak=0.0d0
+    minimum_imaginary=huge(1.0d0)
+    do audit_index=0,audit_count-1
+        audit_kappa=quanbo_fit_kappa_min*audit_ratio** &
+            (dble(audit_index)/dble(audit_count-1))
+        audit_q=audit_kappa*audit_kappa
+        zeta_real=quanbo_fit_detuning/audit_kappa
+        zeta_imag=0.0d0
+        call zetaJpole(zeta_real,zeta_imag,z_value_real,z_value_imag, &
+            z_prime_real,z_prime_imag)
+        reference_response=dcmplx(z_value_real,z_value_imag)/audit_kappa
+        fitted_response=quanbo_fit_direct
+        do fit_index=1,quanbo_fit_state_count
+            fitted_response=fitted_response+quanbo_fit_residue(fit_index) &
+                /(audit_q-quanbo_fit_pole(fit_index))
+        enddo
+        if(.not.ieee_is_finite(real(fitted_response,kind=8)) .or. &
+            .not.ieee_is_finite(aimag(fitted_response)))then
+            write(*,*) 'FATAL ERROR: nonfinite QuanBO-CYL fitted response in its audit band.'
+            error stop 133
+        endif
+        reference_peak=max(reference_peak,abs(reference_response))
+        error_peak=max(error_peak,abs(fitted_response-reference_response))
+        minimum_imaginary=min(minimum_imaginary,aimag(fitted_response))
+    enddo
+    if(error_peak/max(reference_peak,tiny(1.0d0))>5.0d-4 .or. &
+        minimum_imaginary< -100.0d0*epsilon(1.0d0)*max(1.0d0,reference_peak))then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL compact response failed runtime accuracy/passivity audit.'
+        write(*,*) 'relative error, minimum Im(F) = ', &
+            error_peak/max(reference_peak,tiny(1.0d0)),minimum_imaginary
+        error stop 134
+    endif
+    zero_response=quanbo_fit_direct
+    do fit_index=1,quanbo_fit_state_count
+        zero_response=zero_response-quanbo_fit_residue(fit_index)/quanbo_fit_pole(fit_index)
+    enddo
+    zero_error=abs(zero_response+dcmplx(1.0d0/quanbo_fit_detuning,0.0d0)) &
+        /max(1.0d0,abs(1.0d0/quanbo_fit_detuning))
+    if(zero_error>5.0d-4)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL fit failed the k_parallel=0 cold-limit audit.'
+        write(*,*) 'relative zero-limit error = ',zero_error
+        error stop 135
+    endif
+end subroutine quanbo_read_fit_file
+
+
+subroutine quanbo_validate_level1_background
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    real*8 :: b_min,b_max,b_scale,br_max,actual_detuning
+
+    if(iswitch_wall_expansion/=0 .or. iswitch_baffle/=0)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 1 currently requires a straight cylindrical wall.'
+        error stop 128
+    endif
+    if(iswitch_T_closure_type/=1)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 1 currently requires uniform Ti (T closure 1).'
+        error stop 129
+    endif
+    b_min=minval(b0_DC(2:nrp-1,:,4))
+    b_max=maxval(b0_DC(2:nrp-1,:,4))
+    b_scale=max(b_max,tiny(1.0d0))
+    br_max=maxval(abs(b0_DC(2:nrp-1,:,1)))
+    if(.not.ieee_is_finite(b_min) .or. b_min<=0.0d0 .or. &
+        (b_max-b_min)/b_scale>quanboUniformTolerance .or. &
+        br_max/b_scale>quanboUniformTolerance .or. &
+        minval(b0_DC(2:nrp-1,:,3))<=0.0d0)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 1 requires uniform positive Bz and Br=0.'
+        write(*,*) 'Bmin,Bmax,max|Br| = ',b_min,b_max,br_max
+        error stop 130
+    endif
+    actual_detuning=(om-q_mass_i*0.5d0*(b_min+b_max))/om
+    if(abs(actual_detuning-quanbo_fit_detuning)>quanboUniformTolerance* &
+        max(1.0d0,abs(actual_detuning),abs(quanbo_fit_detuning)))then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL fit detuning does not match the background.'
+        write(*,*) 'actual,fit detuning = ',actual_detuning,quanbo_fit_detuning
+        error stop 131
+    endif
+end subroutine quanbo_validate_level1_background
+
+
+subroutine quanbo_assemble_level1_matrix
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns,node_count,total_unknowns,capacity
+    integer*4 :: fit_index,node_index,auxiliary_row,auxiliary_column
+    integer*4 :: source_columns(3),output_rows(3),source_index,output_index
+    integer*4 :: node_ir,node_iz,neighbor_index
+    complex*16 :: source_weights(3),output_weights(3),wave_number
+    complex*16 :: chi_cold,coupling_direct,coupling_auxiliary
+    real*8 :: inverse_sqrt_two,thermal_speed,kappa_grid,omega_pi_squared,response_scale
+    logical :: output_active(3)
+
+    base_unknowns=3*nr*nz
+    node_count=nr*nz
+    total_unknowns=base_unknowns+quanbo_fit_state_count*node_count
+    capacity=A_helicon.nzmax+(12+9*quanbo_fit_state_count)*node_count
+    allocate(A_quanbo.row(capacity),A_quanbo.col(capacity),A_quanbo.val(capacity))
+    A_quanbo.row=0
+    A_quanbo.col=0
+    A_quanbo.val=(0.0d0,0.0d0)
+    A_quanbo.n=total_unknowns
+    A_quanbo.nzmax=A_helicon.nzmax
+    A_quanbo.row(1:A_helicon.nzmax)=A_helicon.row(1:A_helicon.nzmax)
+    A_quanbo.col(1:A_helicon.nzmax)=A_helicon.col(1:A_helicon.nzmax)
+    A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
+
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    kappa_grid=(thermal_speed/(om*dz))**2
+
+    ! Auxiliary Q blocks.  Kappa^2=-(v_t/omega)^2 d_Z^2, with a
+    ! branch-consistent outgoing Robin row at each end.
+    do fit_index=1,quanbo_fit_state_count
+        wave_number=(om/thermal_speed)*sqrt(quanbo_fit_pole(fit_index))
+        if(aimag(wave_number)<0.0d0)wave_number=-wave_number
+        do node_ir=1,nr
+            do node_iz=1,nz
+                node_index=nz*(node_ir-1)+node_iz
+                auxiliary_row=base_unknowns+(fit_index-1)*node_count+node_index
+                if(node_ir<2 .or. node_ir>nrp-1)then
+                    call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                elseif(node_iz==1 .and. quanboOpenBoundary==1)then
+                    call setTriplet(auxiliary_row,auxiliary_row, &
+                        11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row+1,(-3.0d0,0.0d0),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row+2,(1.5d0,0.0d0),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row+3, &
+                        dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
+                elseif(node_iz==nz .and. quanboOpenBoundary==1)then
+                    call setTriplet(auxiliary_row,auxiliary_row, &
+                        11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row-1,(-3.0d0,0.0d0),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row-2,(1.5d0,0.0d0),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row-3, &
+                        dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
+                elseif(node_iz==1 .or. node_iz==nz)then
+                    call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                else
+                    call setTriplet(auxiliary_row,auxiliary_row, &
+                        2.0d0*kappa_grid-quanbo_fit_pole(fit_index),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row-1, &
+                        dcmplx(-kappa_grid,0.0d0),A_quanbo)
+                    call setTriplet(auxiliary_row,auxiliary_row+1, &
+                        dcmplx(-kappa_grid,0.0d0),A_quanbo)
+                    source_columns(1)=3*node_index-2
+                    neighbor_index=node_index-nz
+                    source_columns(2)=3*neighbor_index-2
+                    source_columns(3)=3*node_index-1
+                    source_weights(1:2)=dcmplx(0.5d0*inverse_sqrt_two,0.0d0)
+                    source_weights(3)=i*inverse_sqrt_two
+                    do source_index=1,3
+                        call setTriplet(auxiliary_row,source_columns(source_index), &
+                            -source_weights(source_index),A_quanbo)
+                    enddo
+                endif
+            enddo
+        enddo
+    enddo
+
+    ! T*(chi_cold-C*F)*S coupling.  S maps staggered Er/Etheta to E_+;
+    ! T is its cylindrical mass-adjoint interpolation back to Maxwell rows.
+    do node_ir=2,nrp-1
+        do node_iz=2,nz-1
+            node_index=nz*(node_ir-1)+node_iz
+            neighbor_index=node_index-nz
+            source_columns=(/3*node_index-2,3*neighbor_index-2,3*node_index-1/)
+            source_weights(1:2)=dcmplx(0.5d0*inverse_sqrt_two,0.0d0)
+            source_weights(3)=i*inverse_sqrt_two
+            output_rows=(/3*node_index-2,3*neighbor_index-2,3*node_index-1/)
+            output_weights(1:2)=dcmplx(0.5d0*inverse_sqrt_two,0.0d0)
+            output_weights(3)=-i*inverse_sqrt_two
+            output_active(1)=node_ir<=nrp-2 .and. FindRegion(node_ir,node_iz)==1
+            output_active(2)=node_ir-1>=2 .and. FindRegion(node_ir-1,node_iz)==1
+            output_active(3)=FindRegion(node_ir,node_iz)==1
+
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            chi_cold=(i*si_species(node_ir,node_iz,1,1,1) &
+                +si_species(node_ir,node_iz,1,1,2))/(epson0*om)
+            coupling_direct=omc2*(chi_cold-response_scale*quanbo_fit_direct)
+            do output_index=1,3
+                if(.not.output_active(output_index))cycle
+                do source_index=1,3
+                    call setTriplet(output_rows(output_index),source_columns(source_index), &
+                        coupling_direct*output_weights(output_index)*source_weights(source_index), &
+                        A_quanbo)
+                enddo
+                do fit_index=1,quanbo_fit_state_count
+                    auxiliary_column=base_unknowns+(fit_index-1)*node_count+node_index
+                    coupling_auxiliary=-omc2*response_scale*quanbo_fit_residue(fit_index)
+                    call setTriplet(output_rows(output_index),auxiliary_column, &
+                        coupling_auxiliary*output_weights(output_index),A_quanbo)
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(A_quanbo)
+end subroutine quanbo_assemble_level1_matrix
+
+
+subroutine quanbo_apply_level1_current_and_power(solution)
+    use the_whole_varibles
+    implicit none
+    complex*16 :: solution(A_quanbo.n)
+    integer*4 :: base_unknowns,node_count,node_index,fit_index
+    integer*4 :: node_ir,node_iz,theta_index,local_boundary,n_boundary
+    complex*16 :: e_plus,warm_scalar,cold_scalar,delta_scalar,phase
+    complex*16 :: chi_cold
+    complex*16, allocatable :: delta_current(:,:,:),delta_power_component(:,:,:)
+    real*8 :: inverse_sqrt_two,omega_pi_squared,response_scale
+    real*8 :: cell_power,z_cell,node_power,species_power
+
+    base_unknowns=3*nr*nz
+    node_count=nr*nz
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
+    delta_current=(0.0d0,0.0d0)
+    delta_power_component=(0.0d0,0.0d0)
+
+    do node_ir=2,nrp-1
+        do node_iz=2,nz-1
+            node_index=nz*(node_ir-1)+node_iz
+            e_plus=(e_int(node_ir,node_iz,1)+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            chi_cold=(i*si_species(node_ir,node_iz,1,1,1) &
+                +si_species(node_ir,node_iz,1,1,2))/(epson0*om)
+            warm_scalar=quanbo_fit_direct*e_plus
+            do fit_index=1,quanbo_fit_state_count
+                warm_scalar=warm_scalar+quanbo_fit_residue(fit_index)* &
+                    solution(base_unknowns+(fit_index-1)*node_count+node_index)
+            enddo
+            warm_scalar=response_scale*warm_scalar
+            cold_scalar=chi_cold*e_plus
+            delta_scalar=warm_scalar-cold_scalar
+            delta_current(node_ir,node_iz,1)=-i*epson0*om*inverse_sqrt_two*delta_scalar
+            delta_current(node_ir,node_iz,2)=-epson0*om*inverse_sqrt_two*delta_scalar
+            delta_power_component(node_ir,node_iz,1)=pi*delta_current(node_ir,node_iz,1) &
+                *dconjg(e_int(node_ir,node_iz,1))
+            delta_power_component(node_ir,node_iz,2)=pi*delta_current(node_ir,node_iz,2) &
+                *dconjg(e_int(node_ir,node_iz,2))
+        enddo
+    enddo
+
+    jp_m=jp_m+delta_current
+    quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(delta_current)))
+    if(maxwellcount==0)then
+        write(*,'(a,i4,a,es12.4)') 'QuanBO-CYL mode ',m, &
+            ': max|Delta J_ion,+|=',maxval(abs(delta_current))
+    endif
+    do theta_index=1,nth
+        phase=exp(im*th(theta_index))
+        jp_record(:,theta_index,:,:)=jp_record(:,theta_index,:,:)+delta_current*phase
+        jp_AC(:,theta_index,:,:)=jp_AC(:,theta_index,:,:)+delta_current*phase
+    enddo
+    power_depo_rthz=power_depo_rthz+real(delta_power_component,kind=8)
+    power_depo_species_m(:,:,1,m)=power_depo_species_m(:,:,1,m) &
+        +sum(delta_power_component,dim=3)
+    power_depo_2D=sum(power_depo_rthz,dim=3)
+
+    n_boundary=nint(0.8d0*nrp)
+    do node_ir=1,nrp-1
+        do node_iz=1,nz-1
+            cell_power=ds/4.0d0*( &
+                sum(real(delta_power_component(node_ir,node_iz,:),kind=8))*r(node_ir) &
+                +sum(real(delta_power_component(node_ir+1,node_iz,:),kind=8))*r(node_ir+1) &
+                +sum(real(delta_power_component(node_ir,node_iz+1,:),kind=8))*r(node_ir) &
+                +sum(real(delta_power_component(node_ir+1,node_iz+1,:),kind=8))*r(node_ir+1))
+            ptotal=ptotal+cell_power
+            ptotal_species(1)=ptotal_species(1)+cell_power
+            if(cell_power>=0.0d0)then
+                ptotal_species_positive(1)=ptotal_species_positive(1)+cell_power
+            else
+                ptotal_species_negative(1)=ptotal_species_negative(1)+cell_power
+            endif
+            z_cell=0.5d0*(z(node_iz)+z(node_iz+1))
+            if(iswitch_cancel_Erf_before_peak==0 .or. z_cell>=zBPeak+1.0d-3)then
+                ptotal_applied=ptotal_applied+cell_power
+                ptotal_species_applied(1)=ptotal_species_applied(1)+cell_power
+            endif
+            if(node_ir<n_boundary)then
+                ptotal_inside=ptotal_inside+cell_power
+            else
+                ptotal_boundary=ptotal_boundary+cell_power
+            endif
+            ptotal_m(m)=ptotal_m(m)+cell_power
+        enddo
+    enddo
+    deallocate(delta_current,delta_power_component)
+end subroutine quanbo_apply_level1_current_and_power
+
+
+subroutine quanbo_record_health_history
+    use the_whole_varibles
+    implicit none
+    integer*4 :: health_unit,health_status
+    integer(kind=8) :: health_size
+    logical :: health_exists
+    character*512 :: health_path
+
+    if(iswitch_log/=1)return
+    health_path=trim(outputDir)//'1quanbo_health_history.dat'
+    health_size=0_8
+    inquire(file=trim(health_path),exist=health_exists,size=health_size)
+    open(newunit=health_unit,file=trim(health_path),status='unknown', &
+        position='append',action='write',iostat=health_status)
+    if(health_status/=0)return
+    if(.not.health_exists .or. health_size==0_8)then
+        write(health_unit,'(a)') '# QuanBO-CYL Level-1 monolithic auxiliary-field health.'
+        write(health_unit,'(a)') '# t_s maxwellcount level states detuning kappa_min kappa_max ' // &
+            'fit_max_error fit_passivity_margin linear_relative_residual axis_relative_error ' // &
+            'max_auxiliary max_delta_ion_current_Apm2 ion_power_W electron_power_W'
+    endif
+    write(health_unit,'(es24.16e3,1x,3(i12,1x),12(es24.16e3,1x))') &
+        t,maxwellcount,quanboPhysicsLevel,quanbo_fit_state_count, &
+        quanbo_fit_detuning,quanbo_fit_kappa_min,quanbo_fit_kappa_max, &
+        quanbo_fit_max_error,quanbo_fit_passivity_margin, &
+        fdfd_relative_residual_max,fdfd_axis_regularity_relative_error, &
+        quanbo_auxiliary_peak,quanbo_delta_current_peak, &
+        ptotal_species(1),ptotal_species(2)
+    close(health_unit)
+end subroutine quanbo_record_health_history
+
+
+subroutine quanbo_read_fit_bank_file
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4, parameter :: audit_detuning_count=33,audit_kappa_count=129
+    integer*4 :: fit_unit,fit_status,fit_index,detuning_index,kappa_index
+    real*8 :: pole_real,pole_imag,residue_real,residue_imag,direct_real,direct_imag
+    real*8 :: detuning,kappa,ratio,z_value_real,z_value_imag,z_prime_real,z_prime_imag
+    real*8 :: reference_peak,error_peak,minimum_imaginary,relative_error
+    complex*16 :: d_value,y_value,h_value,fitted_response,reference_response
+    character*64 :: fit_header
+
+    open(newunit=fit_unit,file=trim(quanboFitFile),status='old',action='read',iostat=fit_status)
+    if(fit_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open QuanBO-CYL response bank: ',trim(quanboFitFile)
+        error stop 136
+    endif
+    read(fit_unit,'(a)',iostat=fit_status)fit_header
+    if(fit_status/=0 .or. trim(fit_header)/='QUANBO_CYL_FIT_V2')then
+        write(*,*) 'FATAL ERROR: Level 2 requires a QUANBO_CYL_FIT_V2 response bank.'
+        error stop 137
+    endif
+    quanbo_fit_schema=2
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_state_count
+    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>16)then
+        write(*,*) 'FATAL ERROR: Level-2 response-bank state count must be in [1,16].'
+        error stop 138
+    endif
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_detuning_min, &
+        quanbo_fit_detuning_max,quanbo_fit_collision_fraction, &
+        quanbo_fit_kappa_min,quanbo_fit_kappa_max,quanbo_fit_max_error, &
+        quanbo_fit_passivity_margin
+    if(fit_status/=0 .or. &
+        .not.ieee_is_finite(quanbo_fit_detuning_min) .or. &
+        .not.ieee_is_finite(quanbo_fit_detuning_max) .or. &
+        .not.ieee_is_finite(quanbo_fit_collision_fraction) .or. &
+        .not.ieee_is_finite(quanbo_fit_kappa_min) .or. &
+        .not.ieee_is_finite(quanbo_fit_kappa_max) .or. &
+        .not.ieee_is_finite(quanbo_fit_max_error) .or. &
+        .not.ieee_is_finite(quanbo_fit_passivity_margin) .or. &
+        quanbo_fit_detuning_min>=0.0d0 .or. quanbo_fit_detuning_max<=0.0d0 .or. &
+        quanbo_fit_collision_fraction<=0.0d0 .or. &
+        quanbo_fit_kappa_min<=0.0d0 .or. &
+        quanbo_fit_kappa_max<=quanbo_fit_kappa_min .or. &
+        quanbo_fit_max_error<0.0d0 .or. quanbo_fit_max_error>5.0d-4 .or. &
+        quanbo_fit_passivity_margin< -10.0d0*epsilon(1.0d0))then
+        write(*,*) 'FATAL ERROR: Level-2 response-bank metadata failed its safety gate.'
+        error stop 139
+    endif
+    read(fit_unit,*,iostat=fit_status)direct_real,direct_imag
+    if(fit_status/=0 .or. .not.ieee_is_finite(direct_real) .or. &
+        .not.ieee_is_finite(direct_imag))then
+        write(*,*) 'FATAL ERROR: invalid Level-2 response-bank direct coefficient.'
+        error stop 140
+    endif
+    quanbo_fit_direct=dcmplx(direct_real,direct_imag)
+    if(allocated(quanbo_fit_pole))deallocate(quanbo_fit_pole,quanbo_fit_residue)
+    allocate(quanbo_fit_pole(quanbo_fit_state_count))
+    allocate(quanbo_fit_residue(quanbo_fit_state_count))
+    do fit_index=1,quanbo_fit_state_count
+        read(fit_unit,*,iostat=fit_status)pole_real,pole_imag,residue_real,residue_imag
+        if(fit_status/=0 .or. .not.ieee_is_finite(pole_real) .or. &
+            .not.ieee_is_finite(pole_imag) .or. &
+            .not.ieee_is_finite(residue_real) .or. &
+            .not.ieee_is_finite(residue_imag))then
+            write(*,*) 'FATAL ERROR: invalid Level-2 response-bank state ',fit_index
+            error stop 141
+        endif
+        quanbo_fit_pole(fit_index)=dcmplx(pole_real,pole_imag)
+        quanbo_fit_residue(fit_index)=dcmplx(residue_real,residue_imag)
+    enddo
+    close(fit_unit)
+
+    ! Independent compact-file audit on a tensor grid spanning both sides of
+    ! resonance.  kappa=0 uses the analytic collisional cold limit -1/d.
+    reference_peak=0.0d0
+    error_peak=0.0d0
+    minimum_imaginary=huge(1.0d0)
+    ratio=quanbo_fit_kappa_max/quanbo_fit_kappa_min
+    do detuning_index=0,audit_detuning_count-1
+        detuning=quanbo_fit_detuning_min+ &
+            (quanbo_fit_detuning_max-quanbo_fit_detuning_min) &
+            *dble(detuning_index)/dble(audit_detuning_count-1)
+        d_value=dcmplx(detuning,quanbo_fit_collision_fraction)
+        do kappa_index=0,audit_kappa_count-1
+            if(kappa_index==0)then
+                kappa=0.0d0
+                reference_response=-1.0d0/d_value
+                y_value=(0.0d0,0.0d0)
+            else
+                kappa=quanbo_fit_kappa_min*ratio** &
+                    (dble(kappa_index-1)/dble(audit_kappa_count-2))
+                call zetaJpole(real(d_value,kind=8)/kappa,aimag(d_value)/kappa, &
+                    z_value_real,z_value_imag,z_prime_real,z_prime_imag)
+                reference_response=dcmplx(z_value_real,z_value_imag)/kappa
+                y_value=(kappa/d_value)**2
+            endif
+            h_value=quanbo_fit_direct
+            do fit_index=1,quanbo_fit_state_count
+                h_value=h_value+quanbo_fit_residue(fit_index) &
+                    /(y_value-quanbo_fit_pole(fit_index))
+            enddo
+            fitted_response=h_value/d_value
+            if(.not.ieee_is_finite(real(fitted_response,kind=8)) .or. &
+                .not.ieee_is_finite(aimag(fitted_response)))then
+                write(*,*) 'FATAL ERROR: nonfinite Level-2 response during runtime audit.'
+                error stop 142
+            endif
+            reference_peak=max(reference_peak,abs(reference_response))
+            error_peak=max(error_peak,abs(fitted_response-reference_response))
+            minimum_imaginary=min(minimum_imaginary,aimag(fitted_response))
+        enddo
+    enddo
+    relative_error=error_peak/max(reference_peak,tiny(1.0d0))
+    if(relative_error>7.5d-4 .or. &
+        minimum_imaginary< -100.0d0*epsilon(1.0d0)*max(1.0d0,reference_peak))then
+        write(*,*) 'FATAL ERROR: Level-2 response bank failed runtime accuracy/passivity audit.'
+        write(*,*) 'relative error, minimum Im(F) = ',relative_error,minimum_imaginary
+        error stop 143
+    endif
+end subroutine quanbo_read_fit_bank_file
+
+
+subroutine quanbo_validate_level2_background
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    real*8 :: b_min,b_max,detuning_min_actual,detuning_max_actual
+
+    if(iswitch_T_closure_type/=1)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 2 currently requires uniform Ti (closure 1).'
+        error stop 144
+    endif
+    if(quanboAssumeZeroParallelFlow/=1)then
+        write(*,*) 'FATAL ERROR: Level 2 requires explicit quanboAssumeZeroParallelFlow=1.'
+        write(*,*) 'The even-in-k bank cannot represent the existing finite-flow closure.'
+        error stop 145
+    endif
+    if(.not.ieee_is_finite(till_uni) .or. till_uni<=0.0d0)then
+        write(*,*) 'FATAL ERROR: Level-2 uniform Ti_parallel must be finite and positive.'
+        error stop 146
+    endif
+    if(.not.any(plasma_active_mask))then
+        write(*,*) 'FATAL ERROR: Level 2 found no active plasma nodes.'
+        error stop 147
+    endif
+    b_min=minval(b0_DC(:,:,4),mask=plasma_active_mask)
+    b_max=maxval(b0_DC(:,:,4),mask=plasma_active_mask)
+    if(.not.ieee_is_finite(b_min) .or. .not.ieee_is_finite(b_max) .or. b_min<=0.0d0)then
+        write(*,*) 'FATAL ERROR: Level 2 requires a finite nonzero magnetic field in plasma.'
+        error stop 147
+    endif
+    detuning_min_actual=1.0d0-q_mass_i*b_max/om
+    detuning_max_actual=1.0d0-q_mass_i*b_min/om
+    if(detuning_min_actual<quanbo_fit_detuning_min-quanboUniformTolerance .or. &
+        detuning_max_actual>quanbo_fit_detuning_max+quanboUniformTolerance)then
+        write(*,*) 'FATAL ERROR: Level-2 local detuning exits the fitted response bank.'
+        write(*,*) 'actual min,max = ',detuning_min_actual,detuning_max_actual
+        write(*,*) 'bank min,max   = ',quanbo_fit_detuning_min,quanbo_fit_detuning_max
+        error stop 148
+    endif
+end subroutine quanbo_validate_level2_background
+
+
+logical function quanbo_level2_is_interior(node_ir,node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+
+    quanbo_level2_is_interior=node_ir>=2 .and. node_ir<=nr-1 .and. &
+        node_iz>=2 .and. node_iz<=nz-1
+    if(quanbo_level2_is_interior)then
+        quanbo_level2_is_interior=plasma_active_mask(node_ir,node_iz) .and. &
+            FindRegion(node_ir,node_iz)==1
+    endif
+end function quanbo_level2_is_interior
+
+
+subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count, &
+    stencil_nodes,stencil_values)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz,orientation
+    integer*4, intent(out) :: stencil_count,stencil_nodes(4)
+    complex*16, intent(out) :: stencil_values(4)
+    integer*4 :: neighbor_ir,neighbor_iz,node_index
+    real*8 :: b_abs,b_r,b_z
+    real*8 :: thermal_speed,normalization,center_coefficient
+    logical, external :: quanbo_level2_is_interior
+
+    stencil_count=0
+    stencil_nodes=0
+    stencil_values=(0.0d0,0.0d0)
+    if(.not.quanbo_level2_is_interior(node_ir,node_iz))return
+    if(orientation/=1 .and. orientation/=-1)return
+    b_abs=b0_DC(node_ir,node_iz,4)
+    b_r=b0_DC(node_ir,node_iz,1)/b_abs
+    b_z=b0_DC(node_ir,node_iz,3)/b_abs
+    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    normalization=thermal_speed/om
+
+    node_index=nz*(node_ir-1)+node_iz
+    center_coefficient=0.0d0
+    neighbor_ir=node_ir+orientation
+    neighbor_iz=node_iz
+    if(quanbo_level2_is_interior(neighbor_ir,neighbor_iz))then
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
+        stencil_values(stencil_count)=dcmplx(orientation*normalization*b_r/dr,0.0d0)
+        center_coefficient=center_coefficient-orientation*normalization*b_r/dr
+    endif
+    neighbor_ir=node_ir
+    neighbor_iz=node_iz+orientation
+    if(quanbo_level2_is_interior(neighbor_ir,neighbor_iz))then
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
+        stencil_values(stencil_count)=dcmplx(orientation*normalization*b_z/dz,0.0d0)
+        center_coefficient=center_coefficient-orientation*normalization*b_z/dz
+    endif
+    if(stencil_count>0)then
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=node_index
+        stencil_values(stencil_count)=dcmplx(center_coefficient,0.0d0)
+    endif
+end subroutine quanbo_level2_kappa_stencil
+
+
+subroutine quanbo_assemble_level2_matrix
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns,node_count,total_unknowns,capacity
+    integer*4 :: fit_index,node_index,auxiliary_row,auxiliary_column
+    integer*4 :: node_ir,node_iz,neighbor_index,source_index,output_index
+    integer*4 :: source_columns(5),output_rows(5),stencil_count
+    integer*4 :: stencil_nodes(4),stencil_row,stencil_column,row_ir,orientation
+    complex*16 :: source_weights(5),output_weights(5),stencil_values(4)
+    complex*16 :: d_value,local_direct,local_pole,local_residue,wave_number
+    complex*16 :: chi_cold,coupling_direct,coupling_auxiliary,field_line_theta_current
+    real*8 :: inverse_sqrt_two,thermal_speed,omega_pi_squared,response_scale
+    real*8 :: b_abs,b_r,b_z,mass_ratio
+    logical :: output_active(5)
+    logical, external :: quanbo_level2_is_interior
+
+    base_unknowns=3*nr*nz
+    node_count=nr*nz
+    total_unknowns=base_unknowns+quanbo_fit_state_count*node_count
+    capacity=A_helicon.nzmax+(40+30*quanbo_fit_state_count)*node_count
+    allocate(A_quanbo.row(capacity),A_quanbo.col(capacity),A_quanbo.val(capacity))
+    A_quanbo.row=0
+    A_quanbo.col=0
+    A_quanbo.val=(0.0d0,0.0d0)
+    A_quanbo.n=total_unknowns
+    A_quanbo.nzmax=A_helicon.nzmax
+    A_quanbo.row(1:A_helicon.nzmax)=A_helicon.row(1:A_helicon.nzmax)
+    A_quanbo.col(1:A_helicon.nzmax)=A_helicon.col(1:A_helicon.nzmax)
+    A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
+
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+
+    ! Local pole/source rows.  Kappa^2 is added below as the squared,
+    ! cylindrical-mass-self-adjoint field-line derivative.
+    do fit_index=1,quanbo_fit_state_count
+        do node_ir=1,nr
+            do node_iz=1,nz
+                node_index=nz*(node_ir-1)+node_iz
+                auxiliary_row=base_unknowns+(fit_index-1)*node_count+node_index
+                if(quanbo_level2_is_interior(node_ir,node_iz))then
+                    b_abs=b0_DC(node_ir,node_iz,4)
+                    b_r=b0_DC(node_ir,node_iz,1)/b_abs
+                    b_z=b0_DC(node_ir,node_iz,3)/b_abs
+                    d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
+                        quanbo_fit_collision_fraction)
+                    local_pole=d_value*d_value*quanbo_fit_pole(fit_index)
+                    call setTriplet(auxiliary_row,auxiliary_row,-local_pole,A_quanbo)
+                    neighbor_index=node_index-nz
+                    source_columns=(/3*node_index-2,3*neighbor_index-2, &
+                        3*node_index-1,3*node_index,3*(node_index-1)/)
+                    source_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
+                    source_weights(3)=i*inverse_sqrt_two
+                    source_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
+                    do source_index=1,5
+                        call setTriplet(auxiliary_row,source_columns(source_index), &
+                            -source_weights(source_index),A_quanbo)
+                    enddo
+                elseif(plasma_active_mask(node_ir,node_iz) .and. &
+                    quanboOpenBoundary==1 .and. (node_iz==1 .or. node_iz==nz) .and. &
+                    node_ir>=2 .and. node_ir<=nr-1)then
+                    b_abs=b0_DC(node_ir,node_iz,4)
+                    b_z=b0_DC(node_ir,node_iz,3)/b_abs
+                    d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
+                        quanbo_fit_collision_fraction)
+                    local_pole=d_value*d_value*quanbo_fit_pole(fit_index)
+                    wave_number=(om/thermal_speed)*sqrt(local_pole)/max(abs(b_z),0.1d0)
+                    if(aimag(wave_number)<0.0d0)wave_number=-wave_number
+                    if(node_iz==1)then
+                        call setTriplet(auxiliary_row,auxiliary_row, &
+                            11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row+1,(-3.0d0,0.0d0),A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row+2,(1.5d0,0.0d0),A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row+3, &
+                            dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
+                    else
+                        call setTriplet(auxiliary_row,auxiliary_row, &
+                            11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row-1,(-3.0d0,0.0d0),A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row-2,(1.5d0,0.0d0),A_quanbo)
+                        call setTriplet(auxiliary_row,auxiliary_row-3, &
+                            dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
+                    endif
+                else
+                    call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                endif
+            enddo
+        enddo
+    enddo
+
+    ! The paired forward/backward field-line differences remove directional
+    ! bias.  Their R-weighted energy form M^-1 D^H M D is self-adjoint,
+    ! preserves the coefficient-between-derivatives order, and has the
+    ! checkerboard-free axial symbol 4*sin(k*dz/2)^2*(v_t/(omega*dz))^2.
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            node_index=nz*(node_ir-1)+node_iz
+            do orientation=-1,1,2
+                call quanbo_level2_kappa_stencil(node_ir,node_iz,orientation, &
+                    stencil_count,stencil_nodes,stencil_values)
+                do stencil_row=1,stencil_count
+                    row_ir=(stencil_nodes(stencil_row)-1)/nz+1
+                    mass_ratio=r(node_ir)/r(row_ir)
+                    do stencil_column=1,stencil_count
+                        do fit_index=1,quanbo_fit_state_count
+                            auxiliary_row=base_unknowns+(fit_index-1)*node_count &
+                                +stencil_nodes(stencil_row)
+                            auxiliary_column=base_unknowns+(fit_index-1)*node_count &
+                                +stencil_nodes(stencil_column)
+                            call setTriplet(auxiliary_row,auxiliary_column, &
+                                0.5d0*mass_ratio*dconjg(stencil_values(stencil_row)) &
+                                *stencil_values(stencil_column),A_quanbo)
+                        enddo
+                    enddo
+                enddo
+            enddo
+        enddo
+    enddo
+
+    ! Replace the local cold ion n=+1 circular susceptibility with the
+    ! nonlocal bank response in the local (g=e_theta x b,h=e_theta) frame.
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            node_index=nz*(node_ir-1)+node_iz
+            neighbor_index=node_index-nz
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            source_columns=(/3*node_index-2,3*neighbor_index-2, &
+                3*node_index-1,3*node_index,3*(node_index-1)/)
+            source_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
+            source_weights(3)=i*inverse_sqrt_two
+            source_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
+            output_rows=source_columns
+            output_weights=dconjg(source_weights)
+            output_active(1)=FindRegion(node_ir,node_iz)==1
+            output_active(2)=FindRegion(node_ir-1,node_iz)==1
+            output_active(3)=FindRegion(node_ir,node_iz)==1
+            output_active(4)=FindRegion(node_ir,node_iz)==1
+            output_active(5)=FindRegion(node_ir,node_iz-1)==1
+
+            d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
+                quanbo_fit_collision_fraction)
+            local_direct=quanbo_fit_direct/d_value
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
+                -b_r*si_species(node_ir,node_iz,1,3,2)
+            chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
+                +field_line_theta_current)/(epson0*om)
+            coupling_direct=omc2*(chi_cold-response_scale*local_direct)
+            do output_index=1,5
+                if(.not.output_active(output_index))cycle
+                do source_index=1,5
+                    call setTriplet(output_rows(output_index),source_columns(source_index), &
+                        coupling_direct*output_weights(output_index) &
+                        *source_weights(source_index),A_quanbo)
+                enddo
+                do fit_index=1,quanbo_fit_state_count
+                    auxiliary_column=base_unknowns+(fit_index-1)*node_count+node_index
+                    local_residue=d_value*quanbo_fit_residue(fit_index)
+                    coupling_auxiliary=-omc2*response_scale*local_residue
+                    call setTriplet(output_rows(output_index),auxiliary_column, &
+                        coupling_auxiliary*output_weights(output_index),A_quanbo)
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(A_quanbo)
+end subroutine quanbo_assemble_level2_matrix
+
+
+subroutine quanbo_apply_level2_current_and_power(solution)
+    use the_whole_varibles
+    implicit none
+    complex*16 :: solution(A_quanbo.n)
+    integer*4 :: base_unknowns,node_count,node_index,fit_index
+    integer*4 :: node_ir,node_iz,theta_index,n_boundary,radial_limit
+    complex*16 :: e_g,e_plus,warm_scalar,cold_scalar,delta_scalar,phase
+    complex*16 :: d_value,local_direct,local_residue,chi_cold,field_line_theta_current
+    complex*16 :: j_g,j_h
+    complex*16, allocatable :: delta_current(:,:,:),delta_power_component(:,:,:)
+    real*8 :: inverse_sqrt_two,omega_pi_squared,response_scale,b_abs,b_r,b_z
+    real*8 :: node_power,z_node
+    logical, external :: quanbo_level2_is_interior
+
+    base_unknowns=3*nr*nz
+    node_count=nr*nz
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
+    delta_current=(0.0d0,0.0d0)
+    delta_power_component=(0.0d0,0.0d0)
+
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            node_index=nz*(node_ir-1)+node_iz
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            e_g=b_z*e_int(node_ir,node_iz,1)-b_r*e_int(node_ir,node_iz,3)
+            e_plus=(e_g+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
+            d_value=dcmplx(1.0d0-q_mass_i*b_abs/om, &
+                quanbo_fit_collision_fraction)
+            local_direct=quanbo_fit_direct/d_value
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
+                -b_r*si_species(node_ir,node_iz,1,3,2)
+            chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
+                +field_line_theta_current)/(epson0*om)
+            warm_scalar=local_direct*e_plus
+            do fit_index=1,quanbo_fit_state_count
+                local_residue=d_value*quanbo_fit_residue(fit_index)
+                warm_scalar=warm_scalar+local_residue &
+                    *solution(base_unknowns+(fit_index-1)*node_count+node_index)
+            enddo
+            warm_scalar=response_scale*warm_scalar
+            cold_scalar=chi_cold*e_plus
+            delta_scalar=warm_scalar-cold_scalar
+            j_g=-i*epson0*om*inverse_sqrt_two*delta_scalar
+            j_h=-i*j_g
+            delta_current(node_ir,node_iz,1)=b_z*j_g
+            delta_current(node_ir,node_iz,2)=j_h
+            delta_current(node_ir,node_iz,3)=-b_r*j_g
+            delta_power_component(node_ir,node_iz,1)=pi*delta_current(node_ir,node_iz,1) &
+                *dconjg(e_int(node_ir,node_iz,1))
+            delta_power_component(node_ir,node_iz,2)=pi*delta_current(node_ir,node_iz,2) &
+                *dconjg(e_int(node_ir,node_iz,2))
+            delta_power_component(node_ir,node_iz,3)=pi*delta_current(node_ir,node_iz,3) &
+                *dconjg(e_int(node_ir,node_iz,3))
+        enddo
+    enddo
+
+    jp_m=jp_m+delta_current
+    quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(delta_current)))
+    if(maxwellcount==0)then
+        write(*,'(a,i4,a,es12.4)') 'QuanBO-CYL L2 mode ',m, &
+            ': max|Delta J_ion,+|=',maxval(abs(delta_current))
+    endif
+    do theta_index=1,nth
+        phase=exp(im*th(theta_index))
+        jp_record(:,theta_index,:,:)=jp_record(:,theta_index,:,:)+delta_current*phase
+        jp_AC(:,theta_index,:,:)=jp_AC(:,theta_index,:,:)+delta_current*phase
+    enddo
+    power_depo_rthz=power_depo_rthz+real(delta_power_component,kind=8)
+    power_depo_species_m(:,:,1,m)=power_depo_species_m(:,:,1,m) &
+        +sum(delta_power_component,dim=3)
+    power_depo_2D=sum(power_depo_rthz,dim=3)
+
+    n_boundary=nint(0.8d0*nrp)
+    do node_iz=1,nz
+        radial_limit=nrp-1
+        if(iswitch_wall_expansion==2)radial_limit=min(nr-1,nr_wall(node_iz))
+        do node_ir=1,radial_limit
+            if(.not.plasma_active_mask(node_ir,node_iz))cycle
+            node_power=real(sum(delta_power_component(node_ir,node_iz,:)),kind=8) &
+                *plasma_node_rz_weight(node_ir,node_iz)
+            ptotal=ptotal+node_power
+            ptotal_species(1)=ptotal_species(1)+node_power
+            if(node_power>=0.0d0)then
+                ptotal_species_positive(1)=ptotal_species_positive(1)+node_power
+            else
+                ptotal_species_negative(1)=ptotal_species_negative(1)+node_power
+            endif
+            z_node=z(node_iz)
+            if(iswitch_cancel_Erf_before_peak==0 .or. z_node>=zBPeak+1.0d-3)then
+                ptotal_applied=ptotal_applied+node_power
+                ptotal_species_applied(1)=ptotal_species_applied(1)+node_power
+            endif
+            if(node_ir<n_boundary)then
+                ptotal_inside=ptotal_inside+node_power
+            else
+                ptotal_boundary=ptotal_boundary+node_power
+            endif
+            ptotal_m(m)=ptotal_m(m)+node_power
+        enddo
+    enddo
+    deallocate(delta_current,delta_power_component)
+end subroutine quanbo_apply_level2_current_and_power
+
+
+subroutine quanbo_audit_level2_parallel_spectrum
+    use the_whole_varibles
+    implicit none
+    integer*4 :: node_ir,node_iz,orientation,stencil_count,stencil_index
+    integer*4 :: stencil_nodes(4),stencil_ir,stencil_iz
+    complex*16 :: stencil_values(4),directional_value,e_g
+    complex*16, allocatable :: e_plus_grid(:,:)
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
+    real*8 :: spectral_numerator,spectral_denominator,kappa_rms,out_of_band_bound
+    logical, external :: quanbo_level2_is_interior
+
+    allocate(e_plus_grid(nr,nz))
+    e_plus_grid=(0.0d0,0.0d0)
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            e_g=b_z*e_int(node_ir,node_iz,1)-b_r*e_int(node_ir,node_iz,3)
+            e_plus_grid(node_ir,node_iz)= &
+                (e_g+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
+        enddo
+    enddo
+
+    spectral_numerator=0.0d0
+    spectral_denominator=0.0d0
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            spectral_denominator=spectral_denominator+r(node_ir) &
+                *abs(e_plus_grid(node_ir,node_iz))**2
+            do orientation=-1,1,2
+                call quanbo_level2_kappa_stencil(node_ir,node_iz,orientation, &
+                    stencil_count,stencil_nodes,stencil_values)
+                directional_value=(0.0d0,0.0d0)
+                do stencil_index=1,stencil_count
+                    stencil_ir=(stencil_nodes(stencil_index)-1)/nz+1
+                    stencil_iz=stencil_nodes(stencil_index)-nz*(stencil_ir-1)
+                    directional_value=directional_value+stencil_values(stencil_index) &
+                        *e_plus_grid(stencil_ir,stencil_iz)
+                enddo
+                spectral_numerator=spectral_numerator+0.5d0*r(node_ir) &
+                    *abs(directional_value)**2
+            enddo
+        enddo
+    enddo
+
+    if(spectral_denominator>tiny(1.0d0))then
+        kappa_rms=sqrt(max(0.0d0,spectral_numerator/spectral_denominator))
+        out_of_band_bound=min(1.0d0,spectral_numerator/ &
+            (quanbo_fit_kappa_max**2*spectral_denominator))
+        quanbo_kappa_rms_max=max(quanbo_kappa_rms_max,kappa_rms)
+        quanbo_out_of_band_energy_bound_max=max( &
+            quanbo_out_of_band_energy_bound_max,out_of_band_bound)
+        if(maxwellcount==0)then
+            write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL L2 mode ',m, &
+                ': kappa_rms=',kappa_rms,', out-of-band energy upper bound=', &
+                out_of_band_bound
+        endif
+    endif
+    deallocate(e_plus_grid)
+end subroutine quanbo_audit_level2_parallel_spectrum
+
+
+subroutine quanbo_record_level2_health_history
+    use the_whole_varibles
+    implicit none
+    integer*4 :: health_unit,health_status,health_solver
+    integer(kind=8) :: health_size
+    logical :: health_exists
+    character*512 :: health_path
+
+    if(iswitch_log/=1)return
+    health_solver=quanboLinearSolver
+    if(health_solver==0)health_solver=2
+    health_path=trim(outputDir)//'1quanbo_level2_health_history.dat'
+    health_size=0_8
+    inquire(file=trim(health_path),exist=health_exists,size=health_size)
+    open(newunit=health_unit,file=trim(health_path),status='unknown', &
+        position='append',action='write',iostat=health_status)
+    if(health_status/=0)return
+    if(.not.health_exists .or. health_size==0_8)then
+        write(health_unit,'(a)') '# QuanBO-CYL Level-2 nonuniform auxiliary-field health.'
+        write(health_unit,'(a)') '# t_s maxwellcount level states linear_solver iterations ' // &
+            'detuning_min detuning_max ' // &
+            'collision_fraction kappa_max fit_max_error fit_passivity_margin ' // &
+            'linear_relative_residual scaled_relative_residual axis_relative_error max_auxiliary ' // &
+            'max_delta_ion_current_Apm2 ion_power_W electron_power_W ' // &
+            'kappa_rms_max out_of_band_energy_upper_bound'
+    endif
+    write(health_unit,'(es24.16e3,1x,5(i12,1x),15(es24.16e3,1x))') &
+        t,maxwellcount,quanboPhysicsLevel,quanbo_fit_state_count, &
+        health_solver,quanbo_linear_iterations, &
+        quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
+        quanbo_fit_collision_fraction,quanbo_fit_kappa_max, &
+        quanbo_fit_max_error,quanbo_fit_passivity_margin, &
+        fdfd_relative_residual_max,quanbo_preconditioned_residual, &
+        fdfd_axis_regularity_relative_error, &
+        quanbo_auxiliary_peak,quanbo_delta_current_peak, &
+        ptotal_species(1),ptotal_species(2), &
+        quanbo_kappa_rms_max,quanbo_out_of_band_energy_bound_max
+    close(health_unit)
+end subroutine quanbo_record_level2_health_history

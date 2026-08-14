@@ -15,6 +15,7 @@ subroutine fdfd_ini
         & quanboFitFile, &
         & quanboUniformTolerance, &
         & quanboAssumeZeroParallelFlow, &
+        & iswitch_kinetic_Eminus, &
         & quanboLinearSolver, &
         & quanboGmresRestart, &
         & quanboGmresMaxIterations, &
@@ -37,6 +38,7 @@ subroutine fdfd_ini
     quanboFitFile=''
     quanboUniformTolerance=1.0d-6
     quanboAssumeZeroParallelFlow=0
+    iswitch_kinetic_Eminus=0
     quanboLinearSolver=0
     quanboGmresRestart=40
     quanboGmresMaxIterations=400
@@ -108,6 +110,15 @@ subroutine fdfd_ini
     if(quanboAssumeZeroParallelFlow<0 .or. quanboAssumeZeroParallelFlow>1)then
         write(*,*) 'FATAL ERROR: quanboAssumeZeroParallelFlow must be 0 or 1.'
         error stop 59
+    endif
+    if(iswitch_kinetic_Eminus<0 .or. iswitch_kinetic_Eminus>1)then
+        write(*,*) 'FATAL ERROR: iswitch_kinetic_Eminus must be 0 or 1.'
+        error stop 63
+    endif
+    if(iswitch_kinetic_Eminus==1 .and. &
+        .not.(solverType==1 .and. quanboPhysicsLevel==2))then
+        write(*,*) 'FATAL ERROR: kinetic Eminus is implemented only for QuanBO-CYL Level 2.'
+        error stop 64
     endif
     if(quanboLinearSolver<0 .or. quanboLinearSolver>2)then
         write(*,*) 'FATAL ERROR: quanboLinearSolver must be 0, 1, or 2.'

@@ -46,6 +46,14 @@ def check_selector_contract() -> None:
         "solverType is not exposed through fdfdConfig",
     )
     require(
+        re.search(r"integer\*4\s*::\s*iswitch_kinetic_Eminus\s*=\s*0", variables, re.I),
+        "kinetic Eminus must be backward-compatible and default to zero",
+    )
+    require(
+        re.search(r"namelist\s*/fdfdConfig/[\s\S]*?iswitch_kinetic_Eminus", fdfd, re.I),
+        "iswitch_kinetic_Eminus is not exposed through fdfdConfig",
+    )
+    require(
         re.search(r"case\s*\(\s*0\s*\)[\s\S]*?call\s+maxwell_FDFD", quanbo, re.I),
         "solverType=0 no longer dispatches to the historical FDFD solver",
     )
@@ -301,6 +309,52 @@ def check_level2_uniform_flow_symbol() -> None:
             "remote-pole realization of the flowed direct term is inaccurate",
         )
 
+    # The optional opposite circular channel uses a separate detuning and
+    # source/output spin map.  It is not the negative-k branch of E+.
+    omega_ci_over_omega = 0.82
+    e_g = complex(0.7, -0.2)
+    e_theta = complex(-0.1, 0.5)
+    e_plus = (e_g + 1.0j * e_theta) / math.sqrt(2.0)
+    e_minus = (e_g - 1.0j * e_theta) / math.sqrt(2.0)
+    require(abs(e_plus - e_minus) > 1.0e-3, "Eminus collapsed onto the Eplus channel")
+    d_plus = 1.0 - omega_ci_over_omega + 0.02j
+    d_minus = 1.0 + omega_ci_over_omega + 0.02j
+    require(
+        abs(d_minus - d_plus - 2.0 * omega_ci_over_omega) < 1.0e-15,
+        "Eminus detuning does not use the n=-1 cyclotron harmonic",
+    )
+
+    # In the local (g,h) frame the cold tensor is [[S,-iD],[iD,S]].
+    # The source row s_p=(1,p*i)/sqrt(2) and output column s_p^H must
+    # project it onto S-p*D.  With J=-i*eps0*omega*chi, the runtime
+    # extraction i*J_hh+p*J_gh gives the same eigenvalue.
+    s_value = complex(2.1, 0.17)
+    d_value_cold = complex(-0.43, 0.09)
+    for polarization in (+1, -1):
+        source = (1.0 / math.sqrt(2.0), polarization * 1.0j / math.sqrt(2.0))
+        output = tuple(value.conjugate() for value in source)
+        matrix = (
+            (s_value, -1.0j * d_value_cold),
+            (1.0j * d_value_cold, s_value),
+        )
+        projected = sum(
+            source[row] * matrix[row][column] * output[column]
+            for row in range(2)
+            for column in range(2)
+        )
+        reference = s_value - polarization * d_value_cold
+        require(
+            abs(projected - reference) < 2.0e-15,
+            "circular source/output map projects the wrong cold eigenchannel",
+        )
+        j_hh = -1.0j * s_value
+        j_gh = -d_value_cold
+        extracted = 1.0j * j_hh + polarization * j_gh
+        require(
+            abs(extracted - reference) < 2.0e-15,
+            "cold circular susceptibility extraction has the wrong sign",
+        )
+
 
 def check_level2_runtime_contract() -> None:
     variables = (ROOT / "hypic.f90").read_text(encoding="utf-8")
@@ -321,6 +375,10 @@ def check_level2_runtime_contract() -> None:
         "quanbo_level2_doppler_stencil",
         "Q_l=Kappa_h^2-P_l*(d-u*K_h)^2",
         "finite-flow Level 2 currently requires uniform velocity closure 1",
+        "quanbo_level2_state_channel",
+        "1+iswitch_kinetic_Eminus",
+        "dble(polarization)*q_mass_i*b_abs/om",
+        "dble(polarization)*i*inverse_sqrt_two",
     ):
         require(token in quanbo, f"Level-2 runtime contract is missing {token}")
     require(

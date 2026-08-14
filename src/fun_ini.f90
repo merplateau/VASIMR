@@ -1005,6 +1005,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
     write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
     write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
+    write(iu,'(a,i0)') 'quanbo_kinetic_Eminus=',iswitch_kinetic_Eminus
     write(iu,'(a,i0)') 'quanbo_linear_solver=',quanboLinearSolver
     write(iu,'(a,i0)') 'quanbo_gmres_restart=',quanboGmresRestart
     write(iu,'(a,i0)') 'quanbo_gmres_max_iterations=',quanboGmresMaxIterations

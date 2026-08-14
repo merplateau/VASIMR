@@ -15,6 +15,7 @@
     quanboOpenBoundary = 1
     quanboFitFile = 'D:\Data\quanbo_bank.dat'
     quanboAssumeZeroParallelFlow = 0
+    iswitch_kinetic_Eminus = 0
     quanboLinearSolver = 0
     quanboGmresRestart = 40
     quanboGmresMaxIterations = 400
@@ -334,3 +335,25 @@ SCK-FLR。以下项目仍然明确未实现：
 在这些项目完成前，不应把 `quanboPhysicsLevel=2` 的常数流速试算用作真实
 VASIMR 设计定量结论。安全的下一步是先完成 `U=0,1e4,2e4 m/s` 的均匀色散、
 正负传播与功率回归，再接入统计流速/温度、统一 PML 和 TORIC 其余通道。
+
+## 9. 可选的动理学 Eminus 通道
+
+Level 2 新增向后兼容开关 `iswitch_kinetic_Eminus`。缺省或设为 0 时保持当前
+模型：只有 `Eplus=(Eg+i*Etheta)/sqrt(2)` 使用动理学闭合，Eminus 留在冷碰撞
+离子张量中。设为 1 时，为响应库中的每个状态分配第二套完全独立的辅助场，
+并替换冷 Eminus 通道。
+
+对极化 `p=+1`（Eplus）和 `p=-1`（Eminus），统一写成
+
+```text
+E_p = (Eg + p*i*Etheta)/sqrt(2)
+d_p = 1 - p*Omega_i/omega + i*nu/omega
+A_p = d_p - (U_parallel/v_ti)*K_h
+(Kappa_h^2 - P_l*A_p*A_p) psi_(p,l) = E_p.
+```
+
+两个通道共享拟合后的无量纲函数 `H`，但不共享未知量；离散源映射和回写映射
+互为伴随。因此 Eminus 对应离子 `n=-1` 圆极化谐波，并不等于 Eplus 的负
+`k_parallel` 波支。每个二阶辅助算子本身仍同时包含正、负平行特征根。开启
+Eminus 后，响应库声明的失谐范围必须覆盖 `d_plus` 与 `d_minus`（含多普勒展宽）
+的并集，否则程序会 fail closed。

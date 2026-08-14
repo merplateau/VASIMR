@@ -174,12 +174,17 @@ module the_whole_varibles
     ! iswitch_v_closure_type=1 / vl_in_FDFD closure.  Statistical flow is
     ! deliberately gated until its variable-coefficient ordering is released.
     integer*4 :: quanboAssumeZeroParallelFlow=0
+    ! 0: keep the released Level-2 E+ kinetic channel only (default).
+    ! 1: also replace the cold ion E- circular channel by an independent
+    !    auxiliary-field kinetic closure with d_-=1+Omega_i/omega+i*nu/omega.
+    integer*4 :: iswitch_kinetic_Eminus=0
     ! 0: automatic (Level 1 direct, Level 2 restarted GMRES); 1: direct
     ! PARDISO reference; 2: restarted block-preconditioned GMRES.
     integer*4 :: quanboLinearSolver=0
     integer*4 :: quanboGmresRestart=40,quanboGmresMaxIterations=400
     real*8 :: quanboGmresTolerance=1.0d-10
-    ! A posteriori upper bound on the fraction of E+ energy above the fitted
+    ! A posteriori upper bound on the fraction of kinetic circular-channel
+    ! energy above the fitted
     ! kappa band.  This conservative Markov bound makes an undersized response
     ! bank fail closed; a deck may select a stricter value after convergence.
     real*8 :: quanboMaxOutOfBandEnergyFraction=0.6d0

@@ -1482,6 +1482,7 @@ subroutine record_dev_FDFD
     call record_profile_plasma
     call record_profile_Erf_all_m
     call record_profile_dielectric_stat
+    if(rec_deposition==1)call record_profile_deposition
     ! stop
 end subroutine record_dev_FDFD
 

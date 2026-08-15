@@ -41,6 +41,16 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def configuration(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" not in line or line.lstrip().startswith("#"):
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cold_dir", type=Path)
@@ -78,12 +88,21 @@ def main() -> int:
     fit = json.loads(args.fit_json.read_text(encoding="utf-8"))
     box = fit["parameter_box"]
     audit = fit["audit"]
+    runtime_configuration = configuration(
+        args.level2_dir / "1physical_configuration.dat"
+    )
+    kinetic_eminus = int(runtime_configuration.get("quanbo_kinetic_Eminus", "0"))
+    state_channels = 1 + kinetic_eminus
+    flowed_direct_state = 1 if abs(parallel_flow) > 0.0 else 0
+    expected_state_count = (
+        int(box["states_per_branch"]) + flowed_direct_state
+    ) * state_channels
     failures: list[str] = []
     if fit.get("status") != "PASS" or fit.get("schema") != "quanbo-cyl-scaled-response-bank-v2":
         failures.append("fit JSON is not a passing V2 response bank")
     if box.get("branch_model") != "single":
         failures.append("runtime Level 2 requires the continuous single-chart bank")
-    if level != 2 or state_count != int(box["states_per_branch"]):
+    if level != 2 or state_count != expected_state_count:
         failures.append(f"unexpected level/state count: {level}/{state_count}")
     metadata_pairs = (
         (detuning_min, float(box["detuning_min"]), "detuning_min"),

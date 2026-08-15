@@ -1004,6 +1004,13 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'rf_field_solver_type=',solverType
     write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
     write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
+    write(iu,'(a,i0)') 'quanbo_pml_cells_per_side=',quanboPmlCells
+    write(iu,'(a,i0)') 'quanbo_pml_polynomial_order=',quanboPmlOrder
+    write(iu,'(a,es25.17)') 'quanbo_pml_max_imaginary_stretch=',quanboPmlStrength
+    if(solverType==1 .and. quanboOpenBoundary==1)then
+        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_min_m=',z(quanboPmlCells+1)
+        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_max_m=',z(nz-quanboPmlCells)
+    endif
     write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
     write(iu,'(a,i0)') 'quanbo_kinetic_Eminus=',iswitch_kinetic_Eminus
     write(iu,'(a,i0)') 'quanbo_linear_solver=',quanboLinearSolver

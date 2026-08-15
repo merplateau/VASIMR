@@ -12,6 +12,9 @@ subroutine fdfd_ini
         & solverType, &
         & quanboPhysicsLevel, &
         & quanboOpenBoundary, &
+        & quanboPmlCells, &
+        & quanboPmlOrder, &
+        & quanboPmlStrength, &
         & quanboFitFile, &
         & quanboUniformTolerance, &
         & quanboAssumeZeroParallelFlow, &
@@ -35,6 +38,9 @@ subroutine fdfd_ini
     solverType=0
     quanboPhysicsLevel=0
     quanboOpenBoundary=1
+    quanboPmlCells=12
+    quanboPmlOrder=3
+    quanboPmlStrength=6.0d0
     quanboFitFile=''
     quanboUniformTolerance=1.0d-6
     quanboAssumeZeroParallelFlow=0
@@ -96,8 +102,14 @@ subroutine fdfd_ini
         error stop 55
     endif
     if(quanboOpenBoundary<0 .or. quanboOpenBoundary>1)then
-        write(*,*) 'FATAL ERROR: quanboOpenBoundary must be 0 (legacy) or 1 (two-sided Robin).'
+        write(*,*) 'FATAL ERROR: quanboOpenBoundary must be 0 (legacy) or 1 (two-sided PML).'
         error stop 56
+    endif
+    if(solverType==1 .and. quanboOpenBoundary==1 .and. &
+        (quanboPmlCells<4 .or. quanboPmlOrder<1 .or. &
+        quanboPmlStrength<=0.0d0))then
+        write(*,*) 'FATAL ERROR: PML requires cells>=4, order>=1 and positive strength.'
+        error stop 65
     endif
     if(.not.(quanboUniformTolerance>0.0d0))then
         write(*,*) 'FATAL ERROR: quanboUniformTolerance must be positive.'
@@ -918,9 +930,37 @@ subroutine set_eq_b
             EndDo
         EndDo
     endif
+    call quanbo_validate_pml_source_support
     continue
     !pause
 end subroutine set_eq_b
+
+
+subroutine quanbo_validate_pml_source_support
+    use the_whole_varibles
+    implicit none
+    integer*4 :: node_ir,node_iz,component,equation_index
+    real*8 :: pml_source_peak,source_peak
+    logical, external :: quanbo_pml_enabled,quanbo_pml_physical_node
+
+    if(.not.quanbo_pml_enabled())return
+    pml_source_peak=0.0d0
+    source_peak=maxval(abs(eq_b))
+    do node_ir=1,nr
+        do node_iz=1,nz
+            if(quanbo_pml_physical_node(node_iz))cycle
+            do component=1,3
+                equation_index=3*(nz*(node_ir-1)+node_iz)-3+component
+                pml_source_peak=max(pml_source_peak,abs(eq_b(equation_index)))
+            enddo
+        enddo
+    enddo
+    if(pml_source_peak>1.0d-12*max(source_peak,tiny(1.0d0)))then
+        write(*,*) 'FATAL ERROR: RF source overlaps the nonphysical QuanBO PML buffer.'
+        write(*,*) 'Move the antenna/source inside the physical PML interfaces.'
+        error stop 168
+    endif
+end subroutine quanbo_validate_pml_source_support
 
 function DBesselJZero(nbessel)
     implicit none
@@ -940,12 +980,113 @@ function DBesselJZero(nbessel)
     return
 end function DBesselJZero
 
+logical function quanbo_pml_enabled()
+    use the_whole_varibles
+    implicit none
+
+    quanbo_pml_enabled=solverType==1 .and. quanboOpenBoundary==1
+end function quanbo_pml_enabled
+
+
+complex*16 function quanbo_pml_stretch(grid_coordinate)
+    use the_whole_varibles
+    implicit none
+    real*8, intent(in) :: grid_coordinate
+    real*8 :: left_interface,right_interface,depth,sigma
+    logical, external :: quanbo_pml_enabled
+
+    quanbo_pml_stretch=(1.0d0,0.0d0)
+    if(.not.quanbo_pml_enabled())return
+    left_interface=1.0d0+dble(quanboPmlCells)
+    right_interface=dble(nz-quanboPmlCells)
+    depth=0.0d0
+    if(grid_coordinate<left_interface)then
+        depth=(left_interface-grid_coordinate)/dble(quanboPmlCells)
+    elseif(grid_coordinate>right_interface)then
+        depth=(grid_coordinate-right_interface)/dble(quanboPmlCells)
+    endif
+    depth=max(0.0d0,min(1.0d0,depth))
+    sigma=quanboPmlStrength*depth**quanboPmlOrder
+    quanbo_pml_stretch=dcmplx(1.0d0,sigma)
+end function quanbo_pml_stretch
+
+
+complex*16 function quanbo_pml_inverse_stretch(grid_coordinate)
+    implicit none
+    real*8, intent(in) :: grid_coordinate
+    complex*16, external :: quanbo_pml_stretch
+
+    quanbo_pml_inverse_stretch=1.0d0/quanbo_pml_stretch(grid_coordinate)
+end function quanbo_pml_inverse_stretch
+
+
+logical function quanbo_pml_physical_node(node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_iz
+    logical, external :: quanbo_pml_enabled
+
+    quanbo_pml_physical_node=.true.
+    if(quanbo_pml_enabled())then
+        quanbo_pml_physical_node=node_iz>=quanboPmlCells+1 .and. &
+            node_iz<=nz-quanboPmlCells
+    endif
+end function quanbo_pml_physical_node
+
+
+logical function quanbo_pml_physical_cell(cell_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: cell_iz
+    logical, external :: quanbo_pml_enabled
+
+    quanbo_pml_physical_cell=.true.
+    if(quanbo_pml_enabled())then
+        quanbo_pml_physical_cell=cell_iz>=quanboPmlCells+1 .and. &
+            cell_iz<=nz-quanboPmlCells-1
+    endif
+end function quanbo_pml_physical_cell
+
+
+subroutine quanbo_validate_and_record_pml
+    use the_whole_varibles
+    implicit none
+    integer*4 :: profile_unit,profile_status,node_iz
+    complex*16 :: stretch
+    complex*16, external :: quanbo_pml_stretch
+    logical, external :: quanbo_pml_enabled,quanbo_pml_physical_node
+
+    if(.not.quanbo_pml_enabled())return
+    if(2*quanboPmlCells+7>nz)then
+        write(*,*) 'FATAL ERROR: axial grid is too short for two PML layers.'
+        write(*,*) 'nz, PML cells per side = ',nz,quanboPmlCells
+        error stop 166
+    endif
+    if(maxwellcount/=0)return
+    open(newunit=profile_unit,file=trim(outputDir)//'1quanbo_pml_profile.dat', &
+        status='replace',action='write',iostat=profile_status)
+    if(profile_status/=0)then
+        write(*,*) 'FATAL ERROR: could not create QuanBO PML profile audit.'
+        error stop 167
+    endif
+    write(profile_unit,'(a)') '# iz z_m Re_s_z Im_s_z physical_node'
+    do node_iz=1,nz
+        stretch=quanbo_pml_stretch(dble(node_iz))
+        write(profile_unit,'(i8,3es24.16,1x,i1)') node_iz,z(node_iz), &
+            real(stretch,8),aimag(stretch),merge(1,0,quanbo_pml_physical_node(node_iz))
+    enddo
+    close(profile_unit)
+end subroutine quanbo_validate_and_record_pml
+
 subroutine set_A
     use the_whole_varibles
     implicit none
     integer*4 :: lcount,scount
     real*8 :: axis_bc_scale,local_plasma_radius
     complex*16 :: kz_vacuum_outgoing
+    complex*16 :: pml_q_node,pml_q_lower,pml_q_upper
+    complex*16 :: pml_z_second_diagonal,pml_z_second_lower,pml_z_second_upper
+    complex*16, external :: quanbo_pml_inverse_stretch
     axis_bc_scale=1.0d0/dr22
     A_helicon.n=3*nr*nz
     A_helicon.nzmax=0
@@ -962,21 +1103,32 @@ subroutine set_A
         do iz=1,nz
             !!!plasma region(2 <= ir <= nrp-1)
             Region=FindRegion(ir,iz)
+            ! Strong-form complex coordinate continuation.  A first axial
+            ! derivative uses q=1/s_z at its staggered face; a second
+            ! derivative is D_z(D_z E), preserving the coefficient between
+            ! the two derivatives.  q=1 outside the QuanBO PML, so the legacy
+            ! FDFD matrix remains bit-for-bit unchanged there.
+            pml_q_node=quanbo_pml_inverse_stretch(dble(iz))
+            pml_q_lower=quanbo_pml_inverse_stretch(dble(iz)-0.5d0)
+            pml_q_upper=quanbo_pml_inverse_stretch(dble(iz)+0.5d0)
+            pml_z_second_diagonal=pml_q_node*(pml_q_lower+pml_q_upper)/dz22
+            pml_z_second_lower=-pml_q_node*pml_q_lower/dz22
+            pml_z_second_upper=-pml_q_node*pml_q_upper/dz22
             if(iswitch_output_Region==1)then
                 write(545,"(I5,I5,I5)")ir,iz,Region!TEST
             endif
             if(Region==1)then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
-                call set(lcount,0,m_real**2/r(ir)**2+2.0e0/dz22-omc2*(ep(ir+1,iz,1)+ep(ir,iz,1))/2.0e0+0.0e0*i,A_helicon)!Er(ir,iz)
-                call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz+1)
-                call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz-1)
+                call set(lcount,0,m_real**2/r(ir)**2+pml_z_second_diagonal-omc2*(ep(ir+1,iz,1)+ep(ir,iz,1))/2.0e0+0.0e0*i,A_helicon)!Er(ir,iz)
+                call set(lcount,0+3,pml_z_second_upper,A_helicon)!Er(ir,iz+1)
+                call set(lcount,0-3,pml_z_second_lower,A_helicon)!Er(ir,iz-1)
                 call set(lcount,1,im/r(ir)**2 *(1.0D0/2.0D0-r(ir)/dr)-omc2*ep(ir,iz,2)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz)
                 call set(lcount,1+3*nz,im/r(ir)**2 *(1.0D0/2.0D0+r(ir)/dr)-omc2*ep(ir+1,iz,2)/2.0D0+0.0D0*i,A_helicon)!Eth(ir+1,iz)
-                call set(lcount,2+3*nz,1.0D0/(dr*dz)-omc2*(ep(ir+1,iz,3)+ep(ir+1,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz)
-                call set(lcount,2-3,1.0D0/(dr*dz)-omc2*(ep(ir,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
-                call set(lcount,2,-1.0D0/(dr*dz)-omc2*(ep(ir,iz,3)+ep(ir,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
-                call set(lcount,2+3*nz-3,-1.0D0/(dr*dz)-omc2*(ep(ir+1,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz-1)
+                call set(lcount,2+3*nz,pml_q_lower/dr/dz-omc2*(ep(ir+1,iz,3)+ep(ir+1,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz)
+                call set(lcount,2-3,pml_q_lower/dr/dz-omc2*(ep(ir,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
+                call set(lcount,2,-pml_q_lower/dr/dz-omc2*(ep(ir,iz,3)+ep(ir,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
+                call set(lcount,2+3*nz-3,-pml_q_lower/dr/dz-omc2*(ep(ir+1,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz-1)
 
                 r(:)=r(:)-1.0D0/2.0D0 * dr
 
@@ -984,22 +1136,22 @@ subroutine set_A
                 lcount=3*(nz*ir+iz-nz)-1!!!Eth(ir,iz)
                 call set(lcount,-1,im/r(ir)**2 *(-1.0D0/2.0D0+r(ir)/dr)-omc2*(ep(ir+1,iz,4)+ep(ir,iz,4))/4.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
                 call set(lcount,-1-3*nz,im/r(ir)**2 * (-1.0D0/2.0D0-r(ir)/dr)-omc2*(ep(ir,iz,4)+ep(ir-1,iz,4))/4.0D0+0.0D0*i,A_helicon)!Er(ir-1,iz)
-                call set(lcount,0,1.0D0/r(ir)**2 + 2.0D0/dr22+2.0D0/dz22-omc2*ep(ir,iz,5)+0.0D0*i,A_helicon)!Eth(ir,iz)
+                call set(lcount,0,1.0D0/r(ir)**2 + 2.0D0/dr22+pml_z_second_diagonal-omc2*ep(ir,iz,5)+0.0D0*i,A_helicon)!Eth(ir,iz)
                 call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Eth(ir+1,iz)
                 call set(lcount,0-3*nz,1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Eth(ir-1,iz)
-                call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Eth(ir,iz+1)
-                call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Eth(ir,iz-1)
-                call set(lcount,1,im/(r(ir)*dz)-omc2*(ep(ir,iz,6)+ep(ir,iz+1,6))/4.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
-                call set(lcount,1-3,-im/(r(ir)*dz)-omc2*(ep(ir,iz-1,6)+ep(ir,iz,6))/4.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
+                call set(lcount,0+3,pml_z_second_upper,A_helicon)!Eth(ir,iz+1)
+                call set(lcount,0-3,pml_z_second_lower,A_helicon)!Eth(ir,iz-1)
+                call set(lcount,1,pml_q_lower*im/(r(ir)*dz)-omc2*(ep(ir,iz,6)+ep(ir,iz+1,6))/4.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
+                call set(lcount,1-3,-pml_q_lower*im/(r(ir)*dz)-omc2*(ep(ir,iz-1,6)+ep(ir,iz,6))/4.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
 
 
                 lcount=3*(nz*ir+iz-nz)!!!Ez(ir,iz)
-                call set(lcount,-2,-1.0D0/(2.0D0*r(ir)*dz)-1.0D0/(dr*dz)-omc2*(ep(ir,iz,7)+ep(ir+1,iz,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
-                call set(lcount,-2-3*nz,-1.0D0/(2.0D0*r(ir)*dz)+1.0D0/(dr*dz)-omc2*(ep(ir-1,iz,7)+ep(ir,iz,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir-1,iz)
-                call set(lcount,-2+3,1.0D0/(2.0D0*r(ir)*dz)+1.0D0/(dr*dz)-omc2*(ep(ir,iz+1,7)+ep(ir+1,iz+1,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir,iz+1)
-                call set(lcount,-2-3*nz+3,+1.0D0/(2.0D0*r(ir)*dz)-1.0D0/(dr*dz)-omc2*(ep(ir-1,iz+1,7)+ep(ir,iz+1,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir-1,iz+1)
-                call set(lcount,-1,-im/(r(ir)*dz)-omc2*ep(ir,iz,8)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz)
-                call set(lcount,-1+3,im/(r(ir)*dz)-omc2*ep(ir,iz+1,8)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz+1)
+                call set(lcount,-2,pml_q_upper*(-1.0D0/(2.0D0*r(ir)*dz)-1.0D0/(dr*dz))-omc2*(ep(ir,iz,7)+ep(ir+1,iz,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
+                call set(lcount,-2-3*nz,pml_q_upper*(-1.0D0/(2.0D0*r(ir)*dz)+1.0D0/(dr*dz))-omc2*(ep(ir-1,iz,7)+ep(ir,iz,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir-1,iz)
+                call set(lcount,-2+3,pml_q_upper*(1.0D0/(2.0D0*r(ir)*dz)+1.0D0/(dr*dz))-omc2*(ep(ir,iz+1,7)+ep(ir+1,iz+1,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir,iz+1)
+                call set(lcount,-2-3*nz+3,pml_q_upper*(1.0D0/(2.0D0*r(ir)*dz)-1.0D0/(dr*dz))-omc2*(ep(ir-1,iz+1,7)+ep(ir,iz+1,7))/8.0D0+0.0D0*i,A_helicon)!Er(ir-1,iz+1)
+                call set(lcount,-1,-pml_q_upper*im/(r(ir)*dz)-omc2*ep(ir,iz,8)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz)
+                call set(lcount,-1+3,pml_q_upper*im/(r(ir)*dz)-omc2*ep(ir,iz+1,8)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz+1)
                 call set(lcount,0,m_real**2/(r(ir)**2)+2.0D0/dr22-omc2*(ep(ir,iz,9)+ep(ir,iz+1,9))/2.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
                 call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Ez(ir+1,iz)
                 call set(lcount,0-3*nz,1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Ez(ir-1,iz)
@@ -1014,12 +1166,12 @@ subroutine set_A
                     call set(lcount,0+3*nz,1.0D0/(2.0D0*(local_plasma_radius+dr))+1.0D0/dr+0.0D0*i,A_helicon)
                     call set(lcount,0,1.0D0/(2.0D0*(local_plasma_radius+dr))-1.0D0/dr+0.0D0*i,A_helicon)
                     call set(lcount,1,im/local_plasma_radius+0.0D0*i,A_helicon)
-                    call set(lcount,2,1.0D0/dz+0.0D0*i,A_helicon)
-                    call set(lcount,2-3,-1.0D0/dz+0.0D0*i,A_helicon)
+                    call set(lcount,2,pml_q_lower/dz,A_helicon)
+                    call set(lcount,2-3,-pml_q_lower/dz,A_helicon)
                 else
-                    call set(lcount,0,(1.0D0+m_real**2)/r(ir)**2+2.0D0/dz22+2.0D0/dr22-0.5D0*omc2*(ep(ir,iz,1)+ep(ir+1,iz,1))+0.0D0*i,A_helicon)!Er(ir,iz)
-                    call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz+1)
-                    call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz-1)
+                    call set(lcount,0,(1.0D0+m_real**2)/r(ir)**2+pml_z_second_diagonal+2.0D0/dr22-0.5D0*omc2*(ep(ir,iz,1)+ep(ir+1,iz,1))+0.0D0*i,A_helicon)!Er(ir,iz)
+                    call set(lcount,0+3,pml_z_second_upper,A_helicon)!Er(ir,iz+1)
+                    call set(lcount,0-3,pml_z_second_lower,A_helicon)!Er(ir,iz-1)
                     call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Er(ir+1,iz)
                     call set(lcount,0-3*nz,1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Er(ir-1,iz)
                     call set(lcount,1,im/r(ir)**2-0.25D0*omc2*(ep(ir,iz,2)+ep(ir+1,iz,2))+0.0D0*i,A_helicon)!Eth(ir,iz)
@@ -1030,19 +1182,19 @@ subroutine set_A
                 lcount=3*(nz*ir+iz-nz)-1!!!Eth(ir,iz)
                 call set(lcount,-1,-im/r(ir)**2-0.5D0*omc2*ep(ir,iz,4)+0.0D0*i,A_helicon)!Er(ir,iz)
                 call set(lcount,-1-3*nz,-im/r(ir)**2-0.5D0*omc2*ep(ir,iz,4)+0.0D0*i,A_helicon)!Er(ir-1,iz)
-                call set(lcount,0,(1.0D0+m_real**2)/r(ir)**2 + 2.0D0/dr22+2.0D0/dz22-omc2*ep(ir,iz,5)+0.0D0*i,A_helicon)!Eth(ir,iz)
+                call set(lcount,0,(1.0D0+m_real**2)/r(ir)**2 + 2.0D0/dr22+pml_z_second_diagonal-omc2*ep(ir,iz,5)+0.0D0*i,A_helicon)!Eth(ir,iz)
                 call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Eth(ir+1,iz)
                 call set(lcount,0-3*nz,1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Eth(ir-1,iz)
-                call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Eth(ir,iz+1)
-                call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Eth(ir,iz-1)
+                call set(lcount,0+3,pml_z_second_upper,A_helicon)!Eth(ir,iz+1)
+                call set(lcount,0-3,pml_z_second_lower,A_helicon)!Eth(ir,iz-1)
 
                 lcount=3*(nz*ir+iz-nz)!!!Ez(ir,iz)
                 if(Region==2 .or. Region==9)then
-                    call set(lcount,0,m_real**2/(r(ir)**2)+2.0D0/dr22+2.0D0/dz22-0.5D0*omc2*(ep(ir,iz,9)+ep(ir,iz+1,9))+0.0D0*i,A_helicon)!Ez(ir,iz)
+                    call set(lcount,0,m_real**2/(r(ir)**2)+2.0D0/dr22+pml_z_second_diagonal-0.5D0*omc2*(ep(ir,iz,9)+ep(ir,iz+1,9))+0.0D0*i,A_helicon)!Ez(ir,iz)
                     call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Ez(ir+1,iz)
                     call set(lcount,0-3*nz,1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Ez(ir-1,iz)
-                    call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Ez(ir,iz+1)
-                    call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Ez(ir,iz-1)
+                    call set(lcount,0+3,pml_z_second_upper,A_helicon)!Ez(ir,iz+1)
+                    call set(lcount,0-3,pml_z_second_lower,A_helicon)!Ez(ir,iz-1)
                 elseif(Region==14)then
                     call set(lcount,0,m_real**2/(r(ir)**2)+2.0D0/dr22+1.0D0/(3.0D0*dz22)-0.5D0*omc2*(ep(ir,iz,9)+ep(ir,iz+1,9))+0.0D0*i,A_helicon)!Ez(ir,iz)
                     call set(lcount,0+3*nz,-1.0D0/(2.0D0*r(ir)*dr)-1.0D0/dr22+0.0D0*i,A_helicon)!Ez(ir+1,iz)
@@ -1295,15 +1447,15 @@ subroutine set_A
             elseif(Region==23)then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(nr,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
-                call set(lcount,0,m_real**2/r(ir)**2+2.0D0/dz22-omc2*(ep(ir+1,iz,1)+ep(ir,iz,1))/2.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
-                call set(lcount,0+3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz+1)
-                call set(lcount,0-3,-1.0D0/dz22+0.0D0*i,A_helicon)!Er(ir,iz-1)
+                call set(lcount,0,m_real**2/r(ir)**2+pml_z_second_diagonal-omc2*(ep(ir+1,iz,1)+ep(ir,iz,1))/2.0D0+0.0D0*i,A_helicon)!Er(ir,iz)
+                call set(lcount,0+3,pml_z_second_upper,A_helicon)!Er(ir,iz+1)
+                call set(lcount,0-3,pml_z_second_lower,A_helicon)!Er(ir,iz-1)
                 call set(lcount,1,im/r(ir)**2 *(1.0D0/2.0D0-r(ir)/dr)-omc2*ep(ir,iz,2)/2.0D0+0.0D0*i,A_helicon)!Eth(ir,iz)
                 call set(lcount,1+3*nz,im/r(ir)**2 *(1.0D0/2.0D0+r(ir)/dr)-omc2*ep(ir+1,iz,2)/2.0D0+0.0D0*i,A_helicon)!Eth(ir+1,iz)
-                call set(lcount,2+3*nz,1.0D0/(dr*dz)-omc2*(ep(ir+1,iz,3)+ep(ir+1,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz)
-                call set(lcount,2-3,1.0D0/(dr*dz)-omc2*(ep(ir,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
-                call set(lcount,2,-1.0D0/(dr*dz)-omc2*(ep(ir,iz,3)+ep(ir,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
-                call set(lcount,2+3*nz-3,-1.0D0/(dr*dz)-omc2*(ep(ir+1,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz-1)
+                call set(lcount,2+3*nz,pml_q_lower/dr/dz-omc2*(ep(ir+1,iz,3)+ep(ir+1,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz)
+                call set(lcount,2-3,pml_q_lower/dr/dz-omc2*(ep(ir,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz-1)
+                call set(lcount,2,-pml_q_lower/dr/dz-omc2*(ep(ir,iz,3)+ep(ir,iz+1,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir,iz)
+                call set(lcount,2+3*nz-3,-pml_q_lower/dr/dz-omc2*(ep(ir+1,iz-1,3)+ep(ir+1,iz,3))/8.0D0+0.0D0*i,A_helicon)!Ez(ir+1,iz-1)
                 r(:)=r(:)-1.0D0/2.0D0 * dr
                 lcount=3*(nz*ir+iz-nz)-1!!!Eth(nr,iz)
                 call set(lcount,0,1.0D0+0.0D0*i,A_helicon)!Eth(nr,iz)
@@ -1643,13 +1795,18 @@ end subroutine totalsolve
 subroutine findb
     use the_whole_varibles
     implicit none
+    complex*16 :: pml_q_upper
+    complex*16, external :: quanbo_pml_inverse_stretch
 
     do ir=1,nr-1
         do iz=1,nz-1
+            pml_q_upper=quanbo_pml_inverse_stretch(dble(iz)+0.5d0)
             if(ir/=1)then
-                b_m(ir,iz,1)=im/r(ir)*e_m(ir,iz,3)-1.0D0/dz*e_m(ir,iz+1,2)+1.0D0/dz*e_m(ir,iz,2)
+                b_m(ir,iz,1)=im/r(ir)*e_m(ir,iz,3) &
+                    -pml_q_upper/dz*(e_m(ir,iz+1,2)-e_m(ir,iz,2))
             endif
-            b_m(ir,iz,2)=1.0D0/dz*e_m(ir,iz+1,1)-1.0D0/dz*e_m(ir,iz,1)-1.0D0/dr*e_m(ir+1,iz,3)+1.0D0/dr*e_m(ir,iz,3)
+            b_m(ir,iz,2)=pml_q_upper/dz*(e_m(ir,iz+1,1)-e_m(ir,iz,1)) &
+                -1.0D0/dr*e_m(ir+1,iz,3)+1.0D0/dr*e_m(ir,iz,3)
             b_m(ir,iz,3)=1.0D0/(dr*(0.5D0*dr+r(ir)))*(r(ir+1)*e_m(ir+1,iz,2)-r(ir)*e_m(ir,iz,2))-im*e_m(ir,iz,1)/(r(ir)+0.5D0*dr)
         enddo
         if(m/=0)then
@@ -1666,7 +1823,9 @@ subroutine findb
     enddo
     ir=nr
     do iz=1,nz-1
-        b_m(ir,iz,1)=im/r(ir)*e_m(ir,iz,3)-1.0D0/dz*e_m(ir,iz+1,2)+1.0D0/dz*e_m(ir,iz,2)
+        pml_q_upper=quanbo_pml_inverse_stretch(dble(iz)+0.5d0)
+        b_m(ir,iz,1)=im/r(ir)*e_m(ir,iz,3) &
+            -pml_q_upper/dz*(e_m(ir,iz+1,2)-e_m(ir,iz,2))
         b_m(ir,iz,2)=2.0D0*b_m(ir-1,iz,2)-b_m(ir-2,iz,2)
         b_m(ir,iz,3)=2.0D0*b_m(ir-1,iz,3)-b_m(ir-2,iz,3)
     enddo
@@ -1693,6 +1852,8 @@ subroutine ptotalsolve
     implicit none
     integer*4 :: ndirec1,ndirec2,n_boundary,i_species,local_boundary
     real*8 :: ave_p,ptotal_pt,cell_power,species_cell_power,z_cell,node_weight
+    logical, external :: quanbo_pml_enabled,quanbo_pml_physical_node
+    logical, external :: quanbo_pml_physical_cell
     complex*16 :: power_mode_2D(nr,nz)     ! 本 m 这一份的 2D 沉积，只用于 ptotal 积分
     n_boundary=nint(0.8*nrp)
     ave_p=0.5D0
@@ -1704,6 +1865,13 @@ subroutine ptotalsolve
             power_mode_2D(:,:)=power_mode_2D(:,:)+ave_p*2.0D0*pi*(si(:,:,ndirec2,ndirec1)*e_int(:,:,ndirec1)*DCONJG(e_int(:,:,ndirec2)))
         end do
     end do
+    if(quanbo_pml_enabled())then
+        do iz=1,nz
+            if(quanbo_pml_physical_node(iz))cycle
+            power_depo_rthz(:,iz,:)=0.0d0
+            power_mode_2D(:,iz)=(0.0d0,0.0d0)
+        enddo
+    endif
     if(m>=m_start .and. m<=m_end)then
         do i_species=1,2
             do ndirec1=1,3
@@ -1714,9 +1882,16 @@ subroutine ptotalsolve
                 end do
             end do
         end do
+        if(quanbo_pml_enabled())then
+            do iz=1,nz
+                if(quanbo_pml_physical_node(iz))cycle
+                power_depo_species_m(:,iz,:,m)=(0.0d0,0.0d0)
+            enddo
+        endif
         if(iswitch_wall_expansion==2)then
             do i_species=1,2
                 do iz=iz_inject_plane,nz
+                    if(.not.quanbo_pml_physical_node(iz))cycle
                     do ir=1,nr_wall(iz)
                         node_weight=plasma_node_rz_weight(ir,iz)
                         species_cell_power=real(power_depo_species_m(ir,iz,i_species,m))*node_weight
@@ -1736,6 +1911,7 @@ subroutine ptotalsolve
             do i_species=1,2
                 do ir=1,nrp-1
                     do iz=1,nz-1
+                    if(.not.quanbo_pml_physical_cell(iz))cycle
                     species_cell_power=ds/4.0d0*real( &
                         power_depo_species_m(ir,iz,i_species,m)*r(ir) &
                         +power_depo_species_m(ir+1,iz,i_species,m)*r(ir+1) &
@@ -1763,6 +1939,7 @@ subroutine ptotalsolve
     ptotal_pt=ptotal
     if(iswitch_wall_expansion==2)then
         do iz=iz_inject_plane,nz
+            if(.not.quanbo_pml_physical_node(iz))cycle
             local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)
             do ir=1,nr_wall(iz)
                 cell_power=real(power_mode_2D(ir,iz))*plasma_node_rz_weight(ir,iz)
@@ -1780,6 +1957,7 @@ subroutine ptotalsolve
     else
         do ir=1,nrp-1
             do iz=1,nz-1
+                if(.not.quanbo_pml_physical_cell(iz))cycle
                 cell_power=ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
                     &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
                 ptotal=ptotal+cell_power
@@ -1791,12 +1969,14 @@ subroutine ptotalsolve
         end do
         do ir=1,n_boundary-1
             do iz=1,nz-1
+                if(.not.quanbo_pml_physical_cell(iz))cycle
                 ptotal_inside=ptotal_inside+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
                     &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
             end do
         end do
         do ir=n_boundary,nrp-1
             do iz=1,nz-1
+                if(.not.quanbo_pml_physical_cell(iz))cycle
                 ptotal_boundary=ptotal_boundary+ds/4.0D0*real(power_mode_2D(ir,iz)*r(ir)+power_mode_2D(ir+1,iz)*r(ir+1)&
                     &+power_mode_2D(ir,iz+1)*r(ir)+power_mode_2D(ir+1,iz+1)*r(ir+1))
             end do

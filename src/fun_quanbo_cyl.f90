@@ -22,15 +22,21 @@ subroutine maxwell_quanbo_cyl
     requested_dielectric=iswitch_dielectric
     requested_z_boundary=switch_z_boundary
     iswitch_dielectric=1
-    if(quanboOpenBoundary==1)switch_z_boundary=4
+    ! The physical/PML interface is an ordinary interior plane.  Only the far
+    ! end of the added layer is truncated, with the historical PEC end row.
+    if(quanboOpenBoundary==1)switch_z_boundary=1
+    call quanbo_validate_and_record_pml
+    if(maxwellcount==0 .and. quanboOpenBoundary==1)then
+        write(*,'(a,i0,a,i0,a,es10.3)') 'QuanBO-CYL: unified two-sided axial PML: ', &
+            quanboPmlCells,' cells, polynomial order ',quanboPmlOrder, &
+            ', max Im(s_z)=',quanboPmlStrength
+    endif
 
     select case(quanboPhysicsLevel)
     case(0)
         if(maxwellcount==0)then
             write(*,'(a)') 'QuanBO-CYL: validated Level 0 cold-plasma Maxwell solve.'
-            if(quanboOpenBoundary==1)then
-                write(*,'(a)') 'QuanBO-CYL: two-sided modal Robin ports enabled (interim, not PML).'
-            else
+            if(quanboOpenBoundary/=1)then
                 write(*,'(a)') 'QuanBO-CYL: legacy axial boundary retained for exact regression.'
             endif
             if(requested_dielectric/=1)then
@@ -856,10 +862,12 @@ subroutine quanbo_assemble_level1_matrix
     integer*4 :: fit_index,node_index,auxiliary_row,auxiliary_column
     integer*4 :: source_columns(3),output_rows(3),source_index,output_index
     integer*4 :: node_ir,node_iz,neighbor_index
-    complex*16 :: source_weights(3),output_weights(3),wave_number
+    complex*16 :: source_weights(3),output_weights(3)
+    complex*16 :: pml_q_node,pml_q_lower,pml_q_upper
     complex*16 :: chi_cold,coupling_direct,coupling_auxiliary
     real*8 :: inverse_sqrt_two,thermal_speed,kappa_grid,omega_pi_squared,response_scale
     logical :: output_active(3)
+    complex*16, external :: quanbo_pml_inverse_stretch
 
     base_unknowns=3*nr*nz
     node_count=nr*nz
@@ -879,40 +887,30 @@ subroutine quanbo_assemble_level1_matrix
     thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
     kappa_grid=(thermal_speed/(om*dz))**2
 
-    ! Auxiliary Q blocks.  Kappa^2=-(v_t/omega)^2 d_Z^2, with a
-    ! branch-consistent outgoing Robin row at each end.
+    ! Auxiliary Q blocks.  Kappa^2=-(v_t/omega)^2 D_Z(D_Z psi), using the
+    ! same complex-coordinate D_Z=(1/s_z)d_Z as Maxwell.  The auxiliary field
+    ! therefore continues through the physical/PML interface; only the far
+    ! outer truncation is set to zero.
     do fit_index=1,quanbo_fit_state_count
-        wave_number=(om/thermal_speed)*sqrt(quanbo_fit_pole(fit_index))
-        if(aimag(wave_number)<0.0d0)wave_number=-wave_number
         do node_ir=1,nr
             do node_iz=1,nz
                 node_index=nz*(node_ir-1)+node_iz
                 auxiliary_row=base_unknowns+(fit_index-1)*node_count+node_index
+                pml_q_node=quanbo_pml_inverse_stretch(dble(node_iz))
+                pml_q_lower=quanbo_pml_inverse_stretch(dble(node_iz)-0.5d0)
+                pml_q_upper=quanbo_pml_inverse_stretch(dble(node_iz)+0.5d0)
                 if(node_ir<2 .or. node_ir>nrp-1)then
                     call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
-                elseif(node_iz==1 .and. quanboOpenBoundary==1)then
-                    call setTriplet(auxiliary_row,auxiliary_row, &
-                        11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row+1,(-3.0d0,0.0d0),A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row+2,(1.5d0,0.0d0),A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row+3, &
-                        dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
-                elseif(node_iz==nz .and. quanboOpenBoundary==1)then
-                    call setTriplet(auxiliary_row,auxiliary_row, &
-                        11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row-1,(-3.0d0,0.0d0),A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row-2,(1.5d0,0.0d0),A_quanbo)
-                    call setTriplet(auxiliary_row,auxiliary_row-3, &
-                        dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
                 elseif(node_iz==1 .or. node_iz==nz)then
                     call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
                 else
                     call setTriplet(auxiliary_row,auxiliary_row, &
-                        2.0d0*kappa_grid-quanbo_fit_pole(fit_index),A_quanbo)
+                        kappa_grid*pml_q_node*(pml_q_lower+pml_q_upper) &
+                        -quanbo_fit_pole(fit_index),A_quanbo)
                     call setTriplet(auxiliary_row,auxiliary_row-1, &
-                        dcmplx(-kappa_grid,0.0d0),A_quanbo)
+                        -kappa_grid*pml_q_node*pml_q_lower,A_quanbo)
                     call setTriplet(auxiliary_row,auxiliary_row+1, &
-                        dcmplx(-kappa_grid,0.0d0),A_quanbo)
+                        -kappa_grid*pml_q_node*pml_q_upper,A_quanbo)
                     source_columns(1)=3*node_index-2
                     neighbor_index=node_index-nz
                     source_columns(2)=3*neighbor_index-2
@@ -980,6 +978,7 @@ subroutine quanbo_apply_level1_current_and_power(solution)
     complex*16, allocatable :: delta_current(:,:,:),delta_power_component(:,:,:)
     real*8 :: inverse_sqrt_two,omega_pi_squared,response_scale
     real*8 :: cell_power,z_cell,node_power,species_power
+    logical, external :: quanbo_pml_physical_node,quanbo_pml_physical_cell
 
     base_unknowns=3*nr*nz
     node_count=nr*nz
@@ -1012,6 +1011,11 @@ subroutine quanbo_apply_level1_current_and_power(solution)
                 *dconjg(e_int(node_ir,node_iz,2))
         enddo
     enddo
+    do node_iz=1,nz
+        if(quanbo_pml_physical_node(node_iz))cycle
+        delta_current(:,node_iz,:)=0.0d0
+        delta_power_component(:,node_iz,:)=0.0d0
+    enddo
 
     jp_m=jp_m+delta_current
     quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(delta_current)))
@@ -1032,6 +1036,7 @@ subroutine quanbo_apply_level1_current_and_power(solution)
     n_boundary=nint(0.8d0*nrp)
     do node_ir=1,nrp-1
         do node_iz=1,nz-1
+            if(.not.quanbo_pml_physical_cell(node_iz))cycle
             cell_power=ds/4.0d0*( &
                 sum(real(delta_power_component(node_ir,node_iz,:),kind=8))*r(node_ir) &
                 +sum(real(delta_power_component(node_ir+1,node_iz,:),kind=8))*r(node_ir+1) &
@@ -1299,6 +1304,21 @@ logical function quanbo_level2_is_interior(node_ir,node_iz)
 end function quanbo_level2_is_interior
 
 
+logical function quanbo_level2_is_auxiliary_domain_node(node_ir,node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    logical, external :: quanbo_level2_is_interior,quanbo_pml_enabled
+
+    quanbo_level2_is_auxiliary_domain_node= &
+        quanbo_level2_is_interior(node_ir,node_iz)
+    if(.not.quanbo_level2_is_auxiliary_domain_node .and. quanbo_pml_enabled())then
+        quanbo_level2_is_auxiliary_domain_node=node_ir>=2 .and. node_ir<=nr-1 .and. &
+            (node_iz==1 .or. node_iz==nz) .and. plasma_active_mask(node_ir,node_iz)
+    endif
+end function quanbo_level2_is_auxiliary_domain_node
+
+
 subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count, &
     stencil_nodes,stencil_values)
     use the_whole_varibles
@@ -1308,13 +1328,15 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
     complex*16, intent(out) :: stencil_values(4)
     integer*4 :: neighbor_ir,neighbor_iz,node_index
     real*8 :: b_abs,b_r,b_z
-    real*8 :: thermal_speed,normalization,center_coefficient
-    logical, external :: quanbo_level2_is_interior
+    real*8 :: thermal_speed,normalization
+    complex*16 :: center_coefficient,pml_q_face
+    complex*16, external :: quanbo_pml_inverse_stretch
+    logical, external :: quanbo_level2_is_auxiliary_domain_node
 
     stencil_count=0
     stencil_nodes=0
     stencil_values=(0.0d0,0.0d0)
-    if(.not.quanbo_level2_is_interior(node_ir,node_iz))return
+    if(.not.quanbo_level2_is_auxiliary_domain_node(node_ir,node_iz))return
     if(orientation/=1 .and. orientation/=-1)return
     b_abs=b0_DC(node_ir,node_iz,4)
     b_r=b0_DC(node_ir,node_iz,1)/b_abs
@@ -1323,10 +1345,10 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
     normalization=thermal_speed/om
 
     node_index=nz*(node_ir-1)+node_iz
-    center_coefficient=0.0d0
+    center_coefficient=(0.0d0,0.0d0)
     neighbor_ir=node_ir+orientation
     neighbor_iz=node_iz
-    if(quanbo_level2_is_interior(neighbor_ir,neighbor_iz))then
+    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
         stencil_count=stencil_count+1
         stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
         stencil_values(stencil_count)=dcmplx(orientation*normalization*b_r/dr,0.0d0)
@@ -1334,16 +1356,19 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
     endif
     neighbor_ir=node_ir
     neighbor_iz=node_iz+orientation
-    if(quanbo_level2_is_interior(neighbor_ir,neighbor_iz))then
+    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
+        pml_q_face=quanbo_pml_inverse_stretch( &
+            dble(node_iz)+0.5d0*dble(orientation))
         stencil_count=stencil_count+1
         stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
-        stencil_values(stencil_count)=dcmplx(orientation*normalization*b_z/dz,0.0d0)
-        center_coefficient=center_coefficient-orientation*normalization*b_z/dz
+        stencil_values(stencil_count)=orientation*normalization*b_z/dz*pml_q_face
+        center_coefficient=center_coefficient &
+            -orientation*normalization*b_z/dz*pml_q_face
     endif
     if(stencil_count>0)then
         stencil_count=stencil_count+1
         stencil_nodes(stencil_count)=node_index
-        stencil_values(stencil_count)=dcmplx(center_coefficient,0.0d0)
+        stencil_values(stencil_count)=center_coefficient
     endif
 end subroutine quanbo_level2_kappa_stencil
 
@@ -1456,7 +1481,7 @@ subroutine quanbo_level2_signed_k_stencil(node_ir,node_iz,stencil_count, &
     integer*4 :: node_index,matched_index
     complex*16 :: local_values(4),coefficient
     real*8 :: mass_ratio
-    logical, external :: quanbo_level2_is_interior
+    logical, external :: quanbo_level2_is_interior,quanbo_level2_is_auxiliary_domain_node
 
     stencil_count=0
     stencil_nodes=0
@@ -1478,13 +1503,17 @@ subroutine quanbo_level2_signed_k_stencil(node_ir,node_iz,stencil_count, &
     do candidate_index=1,3
         candidate_ir=(candidate_nodes(candidate_index)-1)/nz+1
         candidate_iz=candidate_nodes(candidate_index)-nz*(candidate_ir-1)
-        if(.not.quanbo_level2_is_interior(candidate_ir,candidate_iz))cycle
+        if(.not.quanbo_level2_is_auxiliary_domain_node(candidate_ir,candidate_iz))cycle
         call quanbo_level2_kappa_stencil(candidate_ir,candidate_iz,1,local_count, &
             local_nodes,local_values)
         do local_index=1,local_count
             if(local_nodes(local_index)/=node_index)cycle
             mass_ratio=r(candidate_ir)/r(node_ir)
-            coefficient=0.5d0*i*mass_ratio*dconjg(local_values(local_index))
+            ! Analytic transpose, not a Hermitian conjugate: conjugating the
+            ! complex stretch would turn absorption into |1/s_z|**2 and break
+            ! the coordinate continuation.  The unstretched coefficients are
+            ! real, so this is identical to the released physical operator.
+            coefficient=0.5d0*i*mass_ratio*local_values(local_index)
             call add_value(candidate_nodes(candidate_index),coefficient)
         enddo
     enddo
@@ -1562,8 +1591,8 @@ subroutine quanbo_assemble_level2_matrix
     integer*4 :: doppler_index,second_index,intermediate_ir,intermediate_iz
     complex*16 :: source_weights(5),output_weights(5),stencil_values(4)
     complex*16 :: doppler_values(8),second_values(8)
-    complex*16 :: d_value,local_direct,local_pole,local_residue,wave_number
-    complex*16 :: pole_value,residue_value,square_root_pole,root_value
+    complex*16 :: d_value,local_direct,local_pole,local_residue
+    complex*16 :: pole_value,residue_value
     complex*16 :: chi_cold,coupling_direct,coupling_auxiliary,field_line_theta_current
     real*8 :: inverse_sqrt_two,thermal_speed,omega_pi_squared,response_scale
     real*8 :: b_abs,b_r,b_z,mass_ratio,flow_speed,flow_ratio
@@ -1647,44 +1676,9 @@ subroutine quanbo_assemble_level2_matrix
                         call setTriplet(auxiliary_row,source_columns(source_index), &
                             -source_weights(source_index),A_quanbo)
                     enddo
-                elseif(plasma_active_mask(node_ir,node_iz) .and. &
-                    quanboOpenBoundary==1 .and. (node_iz==1 .or. node_iz==nz) .and. &
-                    node_ir>=2 .and. node_ir<=nr-1)then
-                    b_abs=b0_DC(node_ir,node_iz,4)
-                    b_z=b0_DC(node_ir,node_iz,3)/b_abs
-                    d_value=dcmplx(1.0d0-dble(polarization)*q_mass_i*b_abs/om, &
-                        quanbo_fit_collision_fraction)
-                    square_root_pole=sqrt(pole_value)
-                    if(flow_active)then
-                        if(node_iz==1)then
-                            root_value=d_value*square_root_pole &
-                                /(1.0d0-flow_ratio*square_root_pole)
-                        else
-                            root_value=d_value*square_root_pole &
-                                /(1.0d0+flow_ratio*square_root_pole)
-                        endif
-                        wave_number=(om/thermal_speed)*root_value/max(abs(b_z),0.1d0)
-                    else
-                        local_pole=d_value*d_value*pole_value
-                        wave_number=(om/thermal_speed)*sqrt(local_pole)/max(abs(b_z),0.1d0)
-                    endif
-                    if(aimag(wave_number)<0.0d0)wave_number=-wave_number
-                    if(node_iz==1)then
-                        call setTriplet(auxiliary_row,auxiliary_row, &
-                            11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row+1,(-3.0d0,0.0d0),A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row+2,(1.5d0,0.0d0),A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row+3, &
-                            dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
-                    else
-                        call setTriplet(auxiliary_row,auxiliary_row, &
-                            11.0d0/6.0d0-i*dz*wave_number,A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row-1,(-3.0d0,0.0d0),A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row-2,(1.5d0,0.0d0),A_quanbo)
-                        call setTriplet(auxiliary_row,auxiliary_row-3, &
-                            dcmplx(-1.0d0/3.0d0,0.0d0),A_quanbo)
-                    endif
                 else
+                    ! Axis, radial plasma edge and the far PML truncation.  No
+                    ! condition is applied at the physical/PML interface.
                     call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
                 endif
             enddo
@@ -1704,6 +1698,8 @@ subroutine quanbo_assemble_level2_matrix
                     stencil_count,stencil_nodes,stencil_values)
                 do stencil_row=1,stencil_count
                     row_ir=(stencil_nodes(stencil_row)-1)/nz+1
+                    intermediate_iz=stencil_nodes(stencil_row)-nz*(row_ir-1)
+                    if(.not.quanbo_level2_is_interior(row_ir,intermediate_iz))cycle
                     mass_ratio=r(node_ir)/r(row_ir)
                     do stencil_column=1,stencil_count
                         do response_index=1,response_state_count
@@ -1712,7 +1708,7 @@ subroutine quanbo_assemble_level2_matrix
                             auxiliary_column=base_unknowns+(response_index-1)*node_count &
                                 +stencil_nodes(stencil_column)
                             call setTriplet(auxiliary_row,auxiliary_column, &
-                                0.5d0*mass_ratio*dconjg(stencil_values(stencil_row)) &
+                                0.5d0*mass_ratio*stencil_values(stencil_row) &
                                 *stencil_values(stencil_column),A_quanbo)
                         enddo
                     enddo
@@ -1822,6 +1818,7 @@ subroutine quanbo_apply_level2_current_and_power(solution)
     real*8 :: thermal_speed,flow_speed,flow_ratio
     real*8 :: node_power,z_node
     logical, external :: quanbo_level2_is_interior
+    logical, external :: quanbo_pml_physical_node
     integer*4, external :: quanbo_level2_response_state_count
     integer*4, external :: quanbo_level2_states_per_channel
     real*8, external :: quanbo_level2_parallel_flow
@@ -1906,6 +1903,11 @@ subroutine quanbo_apply_level2_current_and_power(solution)
                 *dconjg(e_int(node_ir,node_iz,3))
         enddo
     enddo
+    do node_iz=1,nz
+        if(quanbo_pml_physical_node(node_iz))cycle
+        delta_current(:,node_iz,:)=0.0d0
+        delta_power_component(:,node_iz,:)=0.0d0
+    enddo
 
     jp_m=jp_m+delta_current
     quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(delta_current)))
@@ -1925,6 +1927,7 @@ subroutine quanbo_apply_level2_current_and_power(solution)
 
     n_boundary=nint(0.8d0*nrp)
     do node_iz=1,nz
+        if(.not.quanbo_pml_physical_node(node_iz))cycle
         radial_limit=nrp-1
         if(iswitch_wall_expansion==2)radial_limit=min(nr-1,nr_wall(node_iz))
         do node_ir=1,radial_limit
@@ -1965,7 +1968,7 @@ subroutine quanbo_audit_level2_parallel_spectrum
     complex*16, allocatable :: e_polarized_grid(:,:)
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
     real*8 :: spectral_numerator,spectral_denominator,kappa_rms,out_of_band_bound
-    logical, external :: quanbo_level2_is_interior
+    logical, external :: quanbo_level2_is_interior,quanbo_pml_physical_node
 
     allocate(e_polarized_grid(nr,nz))
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
@@ -1979,6 +1982,7 @@ subroutine quanbo_audit_level2_parallel_spectrum
         do node_ir=2,nr-1
             do node_iz=2,nz-1
                 if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+                if(.not.quanbo_pml_physical_node(node_iz))cycle
                 b_abs=b0_DC(node_ir,node_iz,4)
                 b_r=b0_DC(node_ir,node_iz,1)/b_abs
                 b_z=b0_DC(node_ir,node_iz,3)/b_abs
@@ -1994,6 +1998,7 @@ subroutine quanbo_audit_level2_parallel_spectrum
         do node_ir=2,nr-1
             do node_iz=2,nz-1
                 if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+                if(.not.quanbo_pml_physical_node(node_iz))cycle
                 spectral_denominator=spectral_denominator+r(node_ir) &
                     *abs(e_polarized_grid(node_ir,node_iz))**2
                 do orientation=-1,1,2

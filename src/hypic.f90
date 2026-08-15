@@ -161,8 +161,15 @@ module the_whole_varibles
     ! only after their own causality/passivity gates are implemented.
     integer*4 :: quanboPhysicsLevel=0
     ! 0 keeps the historical axial boundary for exact Level-0 regression.
-    ! 1 applies a symmetric outgoing modal Robin condition at both axial ends.
+    ! 1 extends Maxwell and every kinetic auxiliary PDE into one common
+    !   complex-coordinate perfectly matched layer at both axial ends.
     integer*4 :: quanboOpenBoundary=1
+    ! Axial PML controls.  The layer occupies this many existing grid cells at
+    ! each end; the physical/PML interface is an ordinary interior grid plane.
+    ! s_z=1+i*strength*xi**order, with xi increasing from zero at the interface
+    ! to one at the outer truncation.  No modal wave number enters this map.
+    integer*4 :: quanboPmlCells=12,quanboPmlOrder=3
+    real*8 :: quanboPmlStrength=6.0d0
     ! Level-1 coefficients are generated offline by fit_quanbo_response.py.
     ! The first kinetic implementation is deliberately restricted to a
     ! uniform, axial, no-flow background so every matrix block can be checked

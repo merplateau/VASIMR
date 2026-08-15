@@ -45,6 +45,8 @@ def check_selector_contract() -> None:
         re.search(r"namelist\s*/fdfdConfig/[\s\S]*?solverType", fdfd, re.I),
         "solverType is not exposed through fdfdConfig",
     )
+    for token in ("quanboPmlCells", "quanboPmlOrder", "quanboPmlStrength"):
+        require(token in variables and token in fdfd, f"PML control is missing {token}")
     require(
         re.search(r"integer\*4\s*::\s*iswitch_kinetic_Eminus\s*=\s*0", variables, re.I),
         "kinetic Eminus must be backward-compatible and default to zero",
@@ -66,14 +68,6 @@ def check_selector_contract() -> None:
         "unvalidated kinetic levels above Level 2 are not fail-closed",
     )
     require(
-        re.search(r"switch_z_boundary\s*==\s*3\s*\.or\.\s*switch_z_boundary\s*==\s*4", fdfd, re.I),
-        "the right axial boundary does not admit the QuanBO two-sided port token",
-    )
-    require(
-        len(re.findall(r"switch_z_boundary\s*==\s*4", fdfd, re.I)) >= 5,
-        "the left axial boundary is not assembled for all material-interface regions",
-    )
-    require(
         re.search(
             r"requested_dielectric\s*=\s*iswitch_dielectric[\s\S]*?"
             r"iswitch_dielectric\s*=\s*1[\s\S]*?call\s+maxwell_FDFD[\s\S]*?"
@@ -86,7 +80,7 @@ def check_selector_contract() -> None:
     require(
         re.search(
             r"requested_z_boundary\s*=\s*switch_z_boundary[\s\S]*?"
-            r"switch_z_boundary\s*=\s*4[\s\S]*?call\s+maxwell_FDFD[\s\S]*?"
+            r"switch_z_boundary\s*=\s*1[\s\S]*?call\s+maxwell_FDFD[\s\S]*?"
             r"switch_z_boundary\s*=\s*requested_z_boundary",
             quanbo,
             re.I,
@@ -102,7 +96,7 @@ def check_selector_contract() -> None:
         "quanbo_validate_level1_background",
         "quanbo_assemble_level1_matrix",
         "quanbo_apply_level1_current_and_power",
-        "2.0d0*kappa_grid-quanbo_fit_pole",
+        "kappa_grid*pml_q_node*(pml_q_lower+pml_q_upper)",
         "compact response failed runtime accuracy/passivity audit",
         "fit failed the k_parallel=0 cold-limit audit",
         "quanbo_assemble_level2_matrix",
@@ -211,36 +205,40 @@ def check_even_physical_branch_contract() -> None:
         require(gate in fitter, f"response fitter is missing the {gate} gate")
 
 
-def check_two_sided_robin_signs() -> None:
-    # With exp(-i*omega*t), a left-going wave at the left port is exp(-ikz),
-    # and a right-going wave at the right port has the same samples when read
-    # inward from that boundary.  Both mirrored rows therefore have the same
-    # algebraic coefficients used in set_A.
-    phase_step = 0.05
-    outgoing = tuple(cmath.exp(-1.0j * phase_step * index) for index in range(4))
-    incoming = tuple(cmath.exp(+1.0j * phase_step * index) for index in range(4))
+def check_unified_pml_continuation() -> None:
+    # With exp(-i*omega*t), the same s=1+i*sigma damps +z waves in the right
+    # layer and -z waves in the left layer.  At sigma=0 both the field and its
+    # stretched logarithmic derivative match the physical outgoing wave.
+    wave_number = 7.0
+    distance = 0.4
+    sigma = 3.0
+    right = cmath.exp(1.0j * wave_number * (distance + 1.0j * sigma * distance))
+    left = cmath.exp(-1.0j * wave_number * (-distance - 1.0j * sigma * distance))
+    expected_decay = math.exp(-wave_number * sigma * distance)
+    require(abs(abs(right) - expected_decay) < 1.0e-15, "right PML branch grows")
+    require(abs(abs(left) - expected_decay) < 1.0e-15, "left PML branch grows")
 
-    def theta_row(values: tuple[complex, ...]) -> complex:
-        return (
-            (11.0 / 6.0 - 1.0j * phase_step) * values[0]
-            - 3.0 * values[1]
-            + 1.5 * values[2]
-            - values[3] / 3.0
-        )
-
-    def radial_half_row(values: tuple[complex, ...]) -> complex:
-        return (
-            (23.0 / 24.0 - 0.5j * phase_step) * values[0]
-            + (-7.0 / 8.0 - 0.5j * phase_step) * values[1]
-            - values[2] / 8.0
-            + values[3] / 24.0
-        )
-
-    require(abs(theta_row(outgoing)) < 2.0e-6, "theta Robin row rejects outgoing wave")
-    require(abs(radial_half_row(outgoing)) < 2.0e-5, "radial Robin row rejects outgoing wave")
+    fdfd = (ROOT / "fun_fdfd.f90").read_text(encoding="utf-8")
+    quanbo = (ROOT / "fun_quanbo_cyl.f90").read_text(encoding="utf-8")
+    for token in (
+        "quanbo_pml_stretch",
+        "pml_q_node*(pml_q_lower+pml_q_upper)",
+        "pml_q_upper/dz*(e_m(ir,iz+1,1)-e_m(ir,iz,1))",
+        "1quanbo_pml_profile.dat",
+        "quanbo_validate_pml_source_support",
+        "RF source overlaps the nonphysical QuanBO PML buffer",
+    ):
+        require(token in fdfd, f"Maxwell PML continuation is missing {token}")
+    for token in (
+        "quanbo_pml_inverse_stretch",
+        "pml_q_face",
+        "analytic transpose",
+        "far PML truncation",
+    ):
+        require(token.lower() in quanbo.lower(), f"auxiliary PML is missing {token}")
     require(
-        abs(theta_row(incoming)) > 1.0e4 * abs(theta_row(outgoing)),
-        "left/right Robin sign no longer distinguishes the incoming branch",
+        "11.0d0/6.0d0-i*dz*wave_number" not in quanbo,
+        "an auxiliary modal-Robin row survived the PML conversion",
     )
 
 
@@ -407,14 +405,15 @@ def main() -> int:
     check_selector_contract()
     check_jpole_pair_algebra_and_causality_gate()
     check_even_physical_branch_contract()
-    check_two_sided_robin_signs()
+    check_unified_pml_continuation()
     check_level2_parallel_symbol()
     check_level2_uniform_flow_symbol()
     check_level2_runtime_contract()
     print(
         "PASS QuanBO-CYL selector compatibility, validated-level gates, "
         "Level-1/2 monolithic blocks, J=8 moments, quadratic-pair algebra, "
-        "bidirectional-causality gates, checkerboard-free Level-2 symbol, "
+        "bidirectional-causality gates, unified Maxwell/auxiliary PML, "
+        "checkerboard-free Level-2 symbol, "
         "uniform-flow odd-k Doppler symbol, "
         "block-GMRES, and fitted-band spectral gate"
     )

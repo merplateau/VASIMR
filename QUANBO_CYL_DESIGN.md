@@ -13,6 +13,9 @@
     solverType = 1
     quanboPhysicsLevel = 2
     quanboOpenBoundary = 1
+    quanboPmlCells = 12
+    quanboPmlOrder = 3
+    quanboPmlStrength = 6.0d0
     quanboFitFile = 'D:\Data\quanbo_bank.dat'
     quanboAssumeZeroParallelFlow = 0
     iswitch_kinetic_Eminus = 0
@@ -35,8 +38,9 @@
   热响应；使用覆盖失谐区间的 V2 共享响应库。
 - `quanboLinearSolver=0`：Level 1 选直接 PARDISO，Level 2 选块预条件 GMRES；
   `1` 强制直接参考解，`2` 强制迭代解。
-- `quanboOpenBoundary=1`：两端 Maxwell 与辅助场使用当前局域模态 Robin。
-  这是中间开放边界，不是完整多波支 PML。
+- `quanboOpenBoundary=1`：Maxwell 与所有已实现辅助 PDE 共用两端复坐标 PML；
+  `quanboPmlCells`、`quanboPmlOrder` 和 `quanboPmlStrength` 分别控制每侧层数、
+  多项式阶数和外端最大虚伸缩。`quanboOpenBoundary=0` 仅保留旧边界供回归。
 - `quanboAssumeZeroParallelFlow=1` 保留已验证的零流矩阵路径；设为 `0` 时，当前
   Level 2 要求 `iswitch_v_closure_type=1`，并使用全局 `vl_in_FDFD` 作为常数
   `U_parallel`。统计流速闭合仍然失败关闭。
@@ -279,9 +283,22 @@ E_Z           = O(R^|m|).
 沿用现有 plasma/vacuum 与金属壁区域编码。螺旋天线当前沿用逐 `m` 的有限厚度
 体电流源。
 
-`quanboOpenBoundary=1` 在左右端镜像使用三阶单向模态 Robin；辅助极点根据局域
-复波数使用同向 Robin。两端对 RF 都是开放端，与粒子入流/出流方向无关。
-目前没有声称该边界能同时匹配所有快波、慢波和辅助分支。
+`quanboOpenBoundary=1` 使用左右对称的复坐标 PML。取时间因子 `exp(-i omega t)`，
+在每侧吸收层内定义
+
+```text
+s_Z = 1 + i sigma_max xi^p,       D_Z = s_Z^-1 d_Z,
+```
+
+其中 `xi` 从物理/PML 接口的 0 平滑增加到外截断面的 1。Maxwell 的所有轴向
+一阶导数以及有序二阶项 `D_Z(D_Z E)` 都使用同一伸缩；Level 1/2 辅助算子的
+平行偶次项与流速产生的奇次 `K_parallel` 项也使用完全相同的伸缩。物理/PML
+接口是普通内部网格面，不施加 Robin 或端口波数；只在已经衰减后的远端截断面
+施加齐次闭合。因此它不需要预先选择快波、慢波或辅助分支的 `k_parallel`。
+
+PML 单元是非物理缓冲区。沉积、逐物种功率、谱审计和物理积分全部屏蔽这些
+单元；生产网格必须把 PML 留在天线、共振区和粒子诊断域之外。程序另写
+`1quanbo_pml_profile.dat`，记录每个轴向网格点的伸缩和物理域掩码。
 
 响应域的非轴向 plasma/vacuum 边缘目前由能量模板自然截断为零法向辅助通量。
 这在直柱和近似磁通面边界上是可控的制造条件，但对穿过径向边界的场线还需要
@@ -322,7 +339,6 @@ Level 2 另写 `1quanbo_level2_health_history.dat`，记录响应盒、状态数
 当前 Level 2 是一个经过门控的“工作离子基频热响应”里程碑，不是完整 TORIC
 SCK-FLR。以下项目仍然明确未实现：
 
-- Maxwell、所有辅助场和后续 FLR/MP/MX 共用的复坐标 PML；
 - 场线穿过径向 plasma/vacuum 边缘时的辅助场出射条件；
 - 粒子统计/空间变系数 `U_parallel(R,Z)`、`T_i_parallel(R,Z)` 的守恒排序、
   梯度低阶项和联合响应盒审计；当前只实现全局常数流速和温度；
@@ -334,7 +350,7 @@ SCK-FLR。以下项目仍然明确未实现：
 
 在这些项目完成前，不应把 `quanboPhysicsLevel=2` 的常数流速试算用作真实
 VASIMR 设计定量结论。安全的下一步是先完成 `U=0,1e4,2e4 m/s` 的均匀色散、
-正负传播与功率回归，再接入统计流速/温度、统一 PML 和 TORIC 其余通道。
+正负传播与功率回归，再接入统计流速/温度和 TORIC 其余通道。
 
 ## 9. 可选的动理学 Eminus 通道
 

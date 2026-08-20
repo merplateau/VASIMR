@@ -57,3 +57,47 @@ For the uniform-flow closure, configure
 The runtime expands the required detuning interval by
 `abs(U_parallel/v_ti)*kappa_max` and refuses to extrapolate. This example is a
 constant-flow Doppler study, not a statistical-flow VASIMR production model.
+
+## Optional collisional electron Landau channel
+
+`electron_landau_te3ev_560khz_bank_v1.dat` closes only the field-aligned
+electron susceptibility.  Enable it at QuanBO-CYL Level 2 with
+
+```fortran
+&fdfdConfig
+    iswitch_kinetic_Eminus = 0
+    iswitch_electron_landau = 1
+    quanboElectronLandauFitFile = &
+      '...\electron_landau_te3ev_560khz_bank_v1.dat'
+    quanboElectronCollisionFractionOverride = -1.0d0
+/
+```
+
+The collision fraction is not a fitted constant.  At every plasma node the
+runtime evaluates the same electron-neutral plus electron-ion collision rate
+used by the cold tensor and inserts it in
+
+```text
+zeta_e = (omega + i*nu_e - k_parallel*U_parallel)
+         / (|k_parallel|*v_te).
+```
+
+For controlled collision/Landau separation studies, set
+`quanboElectronCollisionFractionOverride >= 0` to replace the physical rate
+by a spatially constant `nu_e/omega`.  The default `-1` retains the physical
+rate.  The selected fit bank must cover the override value; this is checked
+before matrix assembly.
+
+The bank covers `0.1 <= Re(d_e) <= 1.9`, `0.15 <= nu_e/omega <= 1000`, and
+`0 <= |k_parallel| v_te/omega <= 80`.  Eight second-order auxiliary fields
+give peak-relative susceptibility error `5.234609e-5`; the dense
+audit of the actual collisional susceptibility remains passive.  Regenerate
+it with
+
+```powershell
+python src\fit_quanbo_electron_landau.py `
+  --output examples\quanbo\electron_landau_te3ev_560khz_bank_v1.dat
+```
+
+Both Maxwell and these auxiliary equations use the same axial PML.  No local
+wave number or auxiliary-field Robin condition is supplied at an open end.

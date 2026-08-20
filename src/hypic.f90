@@ -185,6 +185,14 @@ module the_whole_varibles
     ! 1: also replace the cold ion E- circular channel by an independent
     !    auxiliary-field kinetic closure with d_-=1+Omega_i/omega+i*nu/omega.
     integer*4 :: iswitch_kinetic_Eminus=0
+    ! 0: retain the cold collisional electron parallel susceptibility.
+    ! 1: replace only that parallel channel by a collisional Maxwellian
+    !    Landau closure assembled from local second-order auxiliary PDEs.
+    integer*4 :: iswitch_electron_landau=0
+    character*512 :: quanboElectronLandauFitFile=''
+    ! -1: evaluate the physical electron-neutral plus electron-ion rate.
+    ! >=0: use this constant nu_e/omega for controlled damping studies.
+    real*8 :: quanboElectronCollisionFractionOverride=-1.0d0
     ! 0: automatic (Level 1 direct, Level 2 restarted GMRES); 1: direct
     ! PARDISO reference; 2: restarted block-preconditioned GMRES.
     integer*4 :: quanboLinearSolver=0
@@ -199,6 +207,8 @@ module the_whole_varibles
     real*8 :: quanbo_preconditioned_residual=0.0d0
     real*8 :: quanbo_kappa_rms_max=0.0d0
     real*8 :: quanbo_out_of_band_energy_bound_max=0.0d0
+    real*8 :: quanbo_electron_kappa_rms_max=0.0d0
+    real*8 :: quanbo_electron_out_of_band_energy_bound_max=0.0d0
     integer*4 :: quanbo_fit_schema=0
     integer*4 :: quanbo_fit_state_count=0
     real*8 :: quanbo_fit_detuning=0.0d0,quanbo_fit_kappa_min=0.0d0
@@ -208,6 +218,16 @@ module the_whole_varibles
     real*8 :: quanbo_fit_collision_fraction=0.0d0
     complex*16 :: quanbo_fit_direct=(0.0d0,0.0d0)
     complex*16, allocatable :: quanbo_fit_pole(:),quanbo_fit_residue(:)
+    integer*4 :: quanbo_electron_fit_state_count=0
+    real*8 :: quanbo_electron_fit_detuning_min=0.0d0
+    real*8 :: quanbo_electron_fit_detuning_max=0.0d0
+    real*8 :: quanbo_electron_fit_collision_min=0.0d0
+    real*8 :: quanbo_electron_fit_collision_max=0.0d0
+    real*8 :: quanbo_electron_fit_kappa_max=0.0d0
+    real*8 :: quanbo_electron_fit_max_error=0.0d0
+    real*8 :: quanbo_electron_fit_passivity_margin=0.0d0
+    complex*16, allocatable :: quanbo_electron_fit_pole(:)
+    complex*16, allocatable :: quanbo_electron_fit_residue(:)
     type(sparse_complex) :: A_quanbo
     real*8 :: quanbo_auxiliary_peak=0.0d0,quanbo_delta_current_peak=0.0d0
     integer*4 :: diagnostic_interval_periods=10, power_window_periods=10
@@ -397,6 +417,7 @@ module the_whole_varibles
     character(len=64)  :: kap_resource_sha256=''
     character(len=64)  :: plasma_load_resource_sha256=''
     character(len=64)  :: quanbo_fit_resource_sha256=''
+    character(len=64)  :: quanbo_electron_fit_resource_sha256=''
     character(len=64)  :: dev_fdfd_density_snapshot_sha256=''
     character(len=64)  :: dev_fdfd_temperature_snapshot_sha256=''
     character(len=64)  :: dev_fdfd_velocity_snapshot_sha256=''

@@ -261,29 +261,78 @@ def svg_header(title: str, description: str, width: int, height: int) -> list[st
     ]
 
 
+def nice_ticks(vmin: float, vmax: float, target: int = 6, expand: bool = False) -> tuple[float, float, float, list[float]]:
+    """Return readable linear-axis bounds, step, and ticks."""
+    if not math.isfinite(vmin) or not math.isfinite(vmax):
+        raise ValueError("axis bounds must be finite")
+    if vmax < vmin:
+        vmin, vmax = vmax, vmin
+    if vmax == vmin:
+        delta = max(abs(vmin), 1.0)
+        vmin, vmax = vmin - 0.5 * delta, vmax + 0.5 * delta
+    rough = (vmax - vmin) / max(target - 1, 1)
+    magnitude = 10.0 ** math.floor(math.log10(rough))
+    fraction = rough / magnitude
+    factor = next((candidate for candidate in (1.0, 2.0, 2.5, 5.0, 10.0) if fraction <= candidate), 10.0)
+    step = factor * magnitude
+    tolerance = 1.0e-10 * step
+    if expand:
+        axis_min = math.floor((vmin + tolerance) / step) * step
+        axis_max = math.ceil((vmax - tolerance) / step) * step
+    else:
+        axis_min, axis_max = vmin, vmax
+    tick_start = math.ceil((axis_min - tolerance) / step) * step
+    tick_end = math.floor((axis_max + tolerance) / step) * step
+    count = max(0, int(round((tick_end - tick_start) / step)) + 1)
+    ticks = [tick_start + index * step for index in range(count)]
+    return axis_min, axis_max, step, ticks
+
+
+def tick_label(value: float, step: float) -> str:
+    if abs(value) < abs(step) * 1.0e-9:
+        value = 0.0
+    scale = max(abs(value), abs(step))
+    if scale >= 1.0e4 or (0.0 < scale < 1.0e-3):
+        return f"{value:.2e}"
+    decimals = max(0, min(6, -math.floor(math.log10(abs(step))) if step != 0.0 else 0))
+    return f"{value:.{decimals}f}"
+
+
 def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[float]], snapshot: int) -> None:
     width, height = 900, 520
-    left, right, top, bottom = 85, 24, 48, 72
+    left, right, top, bottom = 96, 24, 48, 78
     plot_w, plot_h = width - left - right, height - top - bottom
     values = [value for curve in curves.values() for value in curve]
     ymin, ymax = min(values), max(values)
     if ymin == ymax:
         ymin -= 1.0
         ymax += 1.0
-    margin = 0.06 * (ymax - ymin)
-    ymin, ymax = ymin - margin, ymax + margin
+    margin = 0.04 * (ymax - ymin)
+    ymin, ymax, ystep, yticks = nice_ticks(ymin - margin, ymax + margin, target=8, expand=True)
     zmin, zmax = min(z), max(z)
+    _, _, zstep, zticks = nice_ticks(zmin, zmax, target=7)
     colors = {"plasma_total_W_per_m": "#202020", "ion_W_per_m": "#d95f02", "electron_W_per_m": "#1b75bb"}
+    labels = {"plasma_total_W_per_m": "total", "ion_W_per_m": "ion", "electron_W_per_m": "electron"}
     lines = svg_header(
         "Axial signed RF power deposition",
         f"Snapshot {snapshot}; radial trapezoid of q_2pi times r. Negative values are retained.",
         width,
         height,
     )
-    lines.append(f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="#fafafa" stroke="#333"/>')
+    lines.append(f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="#fafafa"/>')
+    for tick in zticks:
+        x = left + (tick - zmin) / (zmax - zmin) * plot_w
+        lines.append(f'<line x1="{x:.2f}" y1="{top}" x2="{x:.2f}" y2="{top+plot_h}" stroke="#e1e1e1"/>')
+        lines.append(f'<line x1="{x:.2f}" y1="{top+plot_h}" x2="{x:.2f}" y2="{top+plot_h+6}" stroke="#222"/>')
+        lines.append(f'<text x="{x:.2f}" y="{top+plot_h+23}" text-anchor="middle" font-family="sans-serif" font-size="12">{tick_label(tick, zstep)}</text>')
+    for tick in yticks:
+        y = top + (ymax - tick) / (ymax - ymin) * plot_h
+        lines.append(f'<line x1="{left}" y1="{y:.2f}" x2="{left+plot_w}" y2="{y:.2f}" stroke="#e1e1e1"/>')
+        lines.append(f'<line x1="{left-6}" y1="{y:.2f}" x2="{left}" y2="{y:.2f}" stroke="#222"/>')
+        lines.append(f'<text x="{left-10}" y="{y+4:.2f}" text-anchor="end" font-family="sans-serif" font-size="12">{tick_label(tick, ystep)}</text>')
     if ymin < 0.0 < ymax:
         yzero = top + (ymax / (ymax - ymin)) * plot_h
-        lines.append(f'<line x1="{left}" y1="{yzero:.2f}" x2="{left+plot_w}" y2="{yzero:.2f}" stroke="#999" stroke-dasharray="5 4"/>')
+        lines.append(f'<line x1="{left}" y1="{yzero:.2f}" x2="{left+plot_w}" y2="{yzero:.2f}" stroke="#777" stroke-width="1.2"/>')
     for name, curve in curves.items():
         points = []
         for coordinate, value in zip(z, curve):
@@ -292,7 +341,8 @@ def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[
             points.append(f"{x:.2f},{y:.2f}")
         lines.append(f'<polyline points="{" ".join(points)}" fill="none" stroke="{colors[name]}" stroke-width="2"/>')
     lines.extend([
-        f'<text x="{left + plot_w/2:.1f}" y="{height-22}" text-anchor="middle" font-family="sans-serif" font-size="15">z [m]</text>',
+        f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#222"/>',
+        f'<text x="{left + plot_w/2:.1f}" y="{height-18}" text-anchor="middle" font-family="sans-serif" font-size="15">z [m]</text>',
         f'<text x="22" y="{top + plot_h/2:.1f}" transform="rotate(-90 22 {top + plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">Axial deposition [W/m]</text>',
         f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">Axial signed RF power deposition — snapshot {snapshot}</text>',
     ])
@@ -300,7 +350,7 @@ def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[
     for index, name in enumerate(curves):
         y = top + 22 + 22 * index
         lines.append(f'<line x1="{legend_x}" y1="{y}" x2="{legend_x+25}" y2="{y}" stroke="{colors[name]}" stroke-width="3"/>')
-        lines.append(f'<text x="{legend_x+33}" y="{y+5}" font-family="sans-serif" font-size="13">{escape(name)}</text>')
+        lines.append(f'<text x="{legend_x+33}" y="{y+5}" font-family="sans-serif" font-size="13">{labels[name]}</text>')
     lines.append("</svg>")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -322,8 +372,12 @@ def render_heatmap_svg(
     z: Sequence[float],
 ) -> dict[str, int]:
     nz, nr = len(field), len(field[0])
-    stride = max(1, math.ceil(math.sqrt(nr * nz / MAX_HEATMAP_CELLS)))
-    irs = list(range(0, nr, stride))
+    active_radial_indices = [
+        ir for ir in range(nr) if any(region[iz][ir] > 0.5 for iz in range(nz))
+    ]
+    radial_stop = max(active_radial_indices) + 1 if active_radial_indices else nr
+    stride = max(1, math.ceil(math.sqrt(radial_stop * nz / MAX_HEATMAP_CELLS)))
+    irs = list(range(0, radial_stop, stride))
     izs = list(range(0, nz, stride))
     finite = [
         field[iz][ir]
@@ -333,14 +387,28 @@ def render_heatmap_svg(
     ]
     scale = max((abs(value) for value in finite), default=1.0)
     width, height = 900, 510
-    left, right, top, bottom = 90, 115, 50, 65
+    left, right, top, bottom = 92, 158, 50, 76
     plot_w, plot_h = width - left - right, height - top - bottom
+    zmin, zmax = z[0], z[-1]
+    rmin, rmax = r[irs[0]], r[radial_stop - 1]
+    _, _, zstep, zticks = nice_ticks(zmin, zmax, target=7)
+    _, _, rstep, rticks = nice_ticks(rmin, rmax, target=6)
+    gradient_id = "signed-power-gradient"
     lines = svg_header(
         title,
         "Signed power density; red is positive, blue is negative, grey is outside the plasma region. Cells are sampled without interpolation.",
         width,
         height,
     )
+    lines.extend([
+        "<defs>",
+        f'<linearGradient id="{gradient_id}" x1="0" y1="1" x2="0" y2="0">',
+        '<stop offset="0%" stop-color="rgb(65,65,255)"/>',
+        '<stop offset="50%" stop-color="rgb(255,255,255)"/>',
+        '<stop offset="100%" stop-color="rgb(255,65,65)"/>',
+        "</linearGradient>",
+        "</defs>",
+    ])
     # The disk matrix is [z row][r column], but the physical plot uses z on
     # the horizontal axis and r on the vertical axis.
     cw, ch = plot_w / len(izs), plot_h / len(irs)
@@ -350,16 +418,31 @@ def render_heatmap_svg(
             x = left + i * cw
             y = top + (len(irs) - 1 - j) * ch
             lines.append(f'<rect x="{x:.2f}" y="{y:.2f}" width="{cw+0.15:.2f}" height="{ch+0.15:.2f}" fill="{fill}"/>')
+    for tick in zticks:
+        x = left + (tick - zmin) / (zmax - zmin) * plot_w
+        lines.append(f'<line x1="{x:.2f}" y1="{top}" x2="{x:.2f}" y2="{top+plot_h}" stroke="#ffffff" stroke-opacity="0.36"/>')
+        lines.append(f'<line x1="{x:.2f}" y1="{top+plot_h}" x2="{x:.2f}" y2="{top+plot_h+6}" stroke="#222"/>')
+        lines.append(f'<text x="{x:.2f}" y="{top+plot_h+23}" text-anchor="middle" font-family="sans-serif" font-size="12">{tick_label(tick, zstep)}</text>')
+    for tick in rticks:
+        y = top + (rmax - tick) / (rmax - rmin) * plot_h if rmax > rmin else top + plot_h / 2
+        lines.append(f'<line x1="{left}" y1="{y:.2f}" x2="{left+plot_w}" y2="{y:.2f}" stroke="#ffffff" stroke-opacity="0.36"/>')
+        lines.append(f'<line x1="{left-6}" y1="{y:.2f}" x2="{left}" y2="{y:.2f}" stroke="#222"/>')
+        lines.append(f'<text x="{left-10}" y="{y+4:.2f}" text-anchor="end" font-family="sans-serif" font-size="12">{tick_label(tick, rstep)}</text>')
+    colorbar_x, colorbar_y, colorbar_w, colorbar_h = left + plot_w + 30, top + 42, 24, 210
     lines.extend([
         f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#222"/>',
-        f'<text x="{left+plot_w/2:.1f}" y="{height-20}" text-anchor="middle" font-family="sans-serif" font-size="15">z [{z[0]:.4g}, {z[-1]:.4g}] m</text>',
-        f'<text x="25" y="{top+plot_h/2:.1f}" transform="rotate(-90 25 {top+plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">r [{r[0]:.4g}, {r[-1]:.4g}] m</text>',
+        f'<text x="{left+plot_w/2:.1f}" y="{height-18}" text-anchor="middle" font-family="sans-serif" font-size="15">z [m]</text>',
+        f'<text x="22" y="{top+plot_h/2:.1f}" transform="rotate(-90 22 {top+plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">r [m]</text>',
         f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">{escape(title)}</text>',
-        f'<text x="{left+plot_w+18}" y="{top+20}" font-family="sans-serif" font-size="12">symmetric scale</text>',
-        f'<text x="{left+plot_w+18}" y="{top+40}" font-family="sans-serif" font-size="12">±{scale:.4g} W/m³</text>',
-        f'<rect x="{left+plot_w+18}" y="{top+58}" width="24" height="18" fill="{color(scale, scale)}"/><text x="{left+plot_w+48}" y="{top+72}" font-family="sans-serif" font-size="12">positive</text>',
-        f'<rect x="{left+plot_w+18}" y="{top+84}" width="24" height="18" fill="{color(-scale, scale)}"/><text x="{left+plot_w+48}" y="{top+98}" font-family="sans-serif" font-size="12">negative</text>',
-        f'<rect x="{left+plot_w+18}" y="{top+110}" width="24" height="18" fill="#d8d8d8"/><text x="{left+plot_w+48}" y="{top+124}" font-family="sans-serif" font-size="12">outside</text>',
+        f'<text x="{colorbar_x-10}" y="{top+18}" font-family="sans-serif" font-size="12">signed power</text>',
+        f'<text x="{colorbar_x-10}" y="{top+34}" font-family="sans-serif" font-size="12">density [W/m³]</text>',
+        f'<rect x="{colorbar_x}" y="{colorbar_y}" width="{colorbar_w}" height="{colorbar_h}" fill="url(#{gradient_id})" stroke="#555"/>',
+        f'<line x1="{colorbar_x+colorbar_w}" y1="{colorbar_y}" x2="{colorbar_x+colorbar_w+5}" y2="{colorbar_y}" stroke="#222"/><text x="{colorbar_x+colorbar_w+9}" y="{colorbar_y+4}" font-family="sans-serif" font-size="11">{scale:.2e}</text>',
+        f'<line x1="{colorbar_x+colorbar_w}" y1="{colorbar_y+colorbar_h/4:.1f}" x2="{colorbar_x+colorbar_w+5}" y2="{colorbar_y+colorbar_h/4:.1f}" stroke="#222"/><text x="{colorbar_x+colorbar_w+9}" y="{colorbar_y+colorbar_h/4+4:.1f}" font-family="sans-serif" font-size="11">{0.5*scale:.2e}</text>',
+        f'<line x1="{colorbar_x+colorbar_w}" y1="{colorbar_y+colorbar_h/2:.1f}" x2="{colorbar_x+colorbar_w+5}" y2="{colorbar_y+colorbar_h/2:.1f}" stroke="#222"/><text x="{colorbar_x+colorbar_w+9}" y="{colorbar_y+colorbar_h/2+4:.1f}" font-family="sans-serif" font-size="11">0</text>',
+        f'<line x1="{colorbar_x+colorbar_w}" y1="{colorbar_y+3*colorbar_h/4:.1f}" x2="{colorbar_x+colorbar_w+5}" y2="{colorbar_y+3*colorbar_h/4:.1f}" stroke="#222"/><text x="{colorbar_x+colorbar_w+9}" y="{colorbar_y+3*colorbar_h/4+4:.1f}" font-family="sans-serif" font-size="11">{-0.5*scale:.2e}</text>',
+        f'<line x1="{colorbar_x+colorbar_w}" y1="{colorbar_y+colorbar_h}" x2="{colorbar_x+colorbar_w+5}" y2="{colorbar_y+colorbar_h}" stroke="#222"/><text x="{colorbar_x+colorbar_w+9}" y="{colorbar_y+colorbar_h+4}" font-family="sans-serif" font-size="11">{-scale:.2e}</text>',
+        f'<rect x="{colorbar_x}" y="{colorbar_y+colorbar_h+24}" width="18" height="16" fill="#d8d8d8" stroke="#aaa"/><text x="{colorbar_x+24}" y="{colorbar_y+colorbar_h+37}" font-family="sans-serif" font-size="11">outside plasma</text>',
         "</svg>",
     ])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

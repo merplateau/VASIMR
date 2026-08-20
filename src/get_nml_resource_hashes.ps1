@@ -156,6 +156,26 @@ try {
         $fitHash = (Get-FileHash -LiteralPath $resolvedFit -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Output "HYPIC_QUANBO_FIT_SHA256=$fitHash"
     }
+    $electronLandau = 0
+    $electronMatches = [regex]::Matches(
+        $cleanText,
+        '(?im)\biswitch_electron_landau\b\s*=\s*([+-]?\d+)'
+    )
+    if ($electronMatches.Count -gt 1) {
+        throw 'Expected at most one iswitch_electron_landau assignment.'
+    }
+    if ($electronMatches.Count -eq 1) {
+        $electronLandau = [int]$electronMatches[0].Groups[1].Value
+    }
+    if ($solverType -eq 1 -and $physicsLevel -eq 2 -and $electronLandau -eq 1) {
+        $electronFitPath = Get-SingleNmlPathValue -Text $cleanText -Key 'quanboElectronLandauFitFile'
+        $resolvedElectronFit = (Resolve-Path -LiteralPath $electronFitPath).Path
+        if (-not (Test-Path -LiteralPath $resolvedElectronFit -PathType Leaf)) {
+            throw "quanboElectronLandauFitFile is not a regular file: $resolvedElectronFit"
+        }
+        $electronFitHash = (Get-FileHash -LiteralPath $resolvedElectronFit -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Output "HYPIC_QUANBO_ELECTRON_FIT_SHA256=$electronFitHash"
+    }
     $overrideMatches = [regex]::Matches(
         $cleanText,
         '(?im)\bdev_fdfd_moment_override\b\s*=\s*([+-]?\d+)'

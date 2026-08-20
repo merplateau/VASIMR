@@ -87,6 +87,65 @@ h = e_theta
 E_plus = (E_g + i E_theta)/sqrt(2).
 ```
 
+## Optional electron-parallel Landau closure
+
+Level 2 exposes the backward-compatible switch `iswitch_electron_landau`.
+Zero (or omission) keeps the existing cold collisional electron tensor.  One
+replaces only its field-aligned projection; the perpendicular electron tensor
+and the cold ion `E_minus` channel are unchanged unless their own switches are
+enabled.
+
+With `v_te=sqrt(2 e T_e_parallel/m_e)`, define the ordered operators
+
+```text
+K_e = (v_te/omega) k_parallel_hat
+A_e = 1 + i nu_e/omega - (U_parallel/v_te) K_e
+y   = (K_e/A_e)^2
+```
+
+and the Maxwellian response
+
+```text
+G(y) = 2 [1 + zeta_e Z(zeta_e)]/y,
+zeta_e = (omega + i nu_e - k_parallel U_parallel)
+         / (|k_parallel| v_te).
+```
+
+For the direct-current (Krook) moment used by the code,
+
+```text
+chi_e_parallel = (omega_pe^2/omega^2) G(y)/A_e.
+```
+
+The rational bank `G(y)=sum_l R_l/(y-P_l)` therefore becomes the sparse local
+system
+
+```text
+[K_e^2 - P_l A_e A_e] psi_l = E_parallel,
+chi_e_parallel E_parallel =
+    (omega_pe^2/omega^2) sum_l R_l A_e psi_l.
+```
+
+The order `A_e A_e` in the auxiliary block and `A_e psi_l` in the output is
+part of the model.  It must not be commuted through nonuniform collision,
+flow, field-line, or PML coefficients.  This order also recovers the same
+cold collisional limit `-omega_pe^2/[omega(omega+i nu_e)]` as the tensor being
+replaced.  The electron-neutral and electron-ion rates are evaluated with the
+same closure and formula as that tensor.
+
+`quanboElectronCollisionFractionOverride=-1` selects those physical rates.
+A nonnegative value instead supplies a constant `nu_e/omega`, intended for
+controlled collision-versus-Landau studies.  It does not modify density,
+temperature, flow, or the cold tensor that is explicitly subtracted.  The
+runtime fitted-domain gate requires the chosen value to lie inside the
+electron response bank.
+
+All electron auxiliary states occupy the same physical and PML domain as the
+ion states.  The physical/PML interface has no boundary condition; the far
+truncation is applied after complex-coordinate attenuation.  Runtime gates
+check the local collision/detuning box and the a-posteriori electron
+`kappa_rms` out-of-band bound.
+
 `E_R` 与 `E_Z` 从各自半网格共轭一致地插值到节点；从 `E_plus` 回写 Maxwell
 行时使用该插值/旋转的共轭转置。这一顺序保证非均匀几何中的源与输出耦合
 互为离散伴随。

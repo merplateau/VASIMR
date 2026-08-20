@@ -56,6 +56,14 @@ def check_selector_contract() -> None:
         "iswitch_kinetic_Eminus is not exposed through fdfdConfig",
     )
     require(
+        re.search(r"integer\*4\s*::\s*iswitch_electron_landau\s*=\s*0", variables, re.I),
+        "electron Landau closure must default to the cold parallel response",
+    )
+    require(
+        re.search(r"namelist\s*/fdfdConfig/[\s\S]*?iswitch_electron_landau", fdfd, re.I),
+        "iswitch_electron_landau is not exposed through fdfdConfig",
+    )
+    require(
         re.search(r"case\s*\(\s*0\s*\)[\s\S]*?call\s+maxwell_FDFD", quanbo, re.I),
         "solverType=0 no longer dispatches to the historical FDFD solver",
     )
@@ -117,6 +125,15 @@ def check_selector_contract() -> None:
     require(
         "HYPIC_QUANBO_FIT_SHA256" in resource_gate,
         "the launch preflight does not hash the Level-1 fit resource",
+    )
+    for token in (
+        "HYPIC_QUANBO_ELECTRON_FIT_SHA256",
+        "quanbo_electron_fit_resource_sha256",
+    ):
+        require(token in initializer, f"electron-fit provenance is missing {token}")
+    require(
+        "HYPIC_QUANBO_ELECTRON_FIT_SHA256" in resource_gate,
+        "the launch preflight does not hash the electron Landau fit resource",
     )
 
 
@@ -359,6 +376,7 @@ def check_level2_runtime_contract() -> None:
     fdfd = (ROOT / "fun_fdfd.f90").read_text(encoding="utf-8")
     quanbo = (ROOT / "fun_quanbo_cyl.f90").read_text(encoding="utf-8")
     bank_fitter = (ROOT / "fit_quanbo_response_bank.py").read_text(encoding="utf-8")
+    electron_fitter = (ROOT / "fit_quanbo_electron_landau.py").read_text(encoding="utf-8")
 
     for token in (
         "subroutine build_block_preconditioner",
@@ -377,6 +395,15 @@ def check_level2_runtime_contract() -> None:
         "1+iswitch_kinetic_Eminus",
         "dble(polarization)*q_mass_i*b_abs/om",
         "dble(polarization)*i*inverse_sqrt_two",
+        "quanbo_read_electron_landau_fit_file",
+        "quanbo_level2_electron_doppler_stencil",
+        "quanbo_apply_level2_electron_current_and_power",
+        "quanboElectronCollisionFractionOverride*om",
+        "A_e*A_e",
+        "G(y)/d",
+        "right_preconditioning=iswitch_electron_landau==1",
+        "Approximate block-LDU inverse",
+        "cold_field_csr",
     ):
         require(token in quanbo, f"Level-2 runtime contract is missing {token}")
     require(
@@ -392,6 +419,14 @@ def check_level2_runtime_contract() -> None:
         "zero_limit_relative_error",
     ):
         require(token in bank_fitter, f"Level-2 response-bank fitter is missing {token}")
+    for token in (
+        "QUANBO_ELECTRON_LANDAU_FIT_V1",
+        "1 + i*nu_e/omega",
+        "G(y)/d_e",
+        "A_e psi_l",
+        "minimum_imaginary",
+    ):
+        require(token in electron_fitter, f"electron response fitter is missing {token}")
 
     # Markov's inequality for the spectral measure of positive Kappa^2:
     # energy(lambda > kappa_max^2) / energy <= <Kappa^2>/kappa_max^2.

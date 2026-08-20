@@ -1013,6 +1013,7 @@ subroutine record_physical_configuration(z_requested)
     endif
     write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
     write(iu,'(a,i0)') 'quanbo_kinetic_Eminus=',iswitch_kinetic_Eminus
+    write(iu,'(a,i0)') 'quanbo_electron_landau=',iswitch_electron_landau
     write(iu,'(a,i0)') 'quanbo_linear_solver=',quanboLinearSolver
     write(iu,'(a,i0)') 'quanbo_gmres_restart=',quanboGmresRestart
     write(iu,'(a,i0)') 'quanbo_gmres_max_iterations=',quanboGmresMaxIterations
@@ -1062,6 +1063,11 @@ subroutine record_physical_configuration(z_requested)
     if(solverType==1 .and. quanboPhysicsLevel>=1)then
         write(iu,'(a)') 'quanbo_fit_input_path='//trim(quanboFitFile)
         write(iu,'(a)') 'quanbo_fit_input_sha256='//trim(quanbo_fit_resource_sha256)
+    endif
+    if(solverType==1 .and. quanboPhysicsLevel==2 .and. iswitch_electron_landau==1)then
+        write(iu,'(a)') 'quanbo_electron_fit_input_path='//trim(quanboElectronLandauFitFile)
+        write(iu,'(a)') 'quanbo_electron_fit_input_sha256='// &
+            trim(quanbo_electron_fit_resource_sha256)
     endif
     write(iu,'(a,i0)') 'b0_scaling_mode_requested=',b0_scaling_mode
     write(iu,'(a,i0)') 'b0_scaling_mode_effective=',scaling_mode_effective
@@ -2128,6 +2134,10 @@ subroutine load_and_validate_build_provenance
     if(solverType==1 .and. quanboPhysicsLevel>=1)then
         call get_required_environment('HYPIC_QUANBO_FIT_SHA256',quanbo_fit_resource_sha256,112)
     endif
+    if(solverType==1 .and. quanboPhysicsLevel==2 .and. iswitch_electron_landau==1)then
+        call get_required_environment('HYPIC_QUANBO_ELECTRON_FIT_SHA256', &
+            quanbo_electron_fit_resource_sha256,113)
+    endif
     if(dev_fdfd_moment_override==1)then
         call get_required_environment('HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256', &
             dev_fdfd_density_snapshot_sha256,109)
@@ -2180,6 +2190,9 @@ subroutine load_and_validate_build_provenance
         .not.is_hex_identity(plasma_load_resource_sha256,64) .or. &
         (solverType==1 .and. quanboPhysicsLevel>=1 .and. &
             .not.is_hex_identity(quanbo_fit_resource_sha256,64)) .or. &
+        (solverType==1 .and. quanboPhysicsLevel==2 .and. &
+            iswitch_electron_landau==1 .and. &
+            .not.is_hex_identity(quanbo_electron_fit_resource_sha256,64)) .or. &
         (dev_fdfd_moment_override==1 .and. &
             (.not.is_hex_identity(dev_fdfd_density_snapshot_sha256,64) .or. &
              .not.is_hex_identity(dev_fdfd_temperature_snapshot_sha256,64) .or. &
@@ -2329,6 +2342,14 @@ subroutine record_build_provenance
         if(write_status/=0)goto 900
         write(provenance_unit,'(a)',iostat=write_status) &
             'quanbo_fit_resource_sha256='//trim(quanbo_fit_resource_sha256)
+        if(write_status/=0)goto 900
+    endif
+    if(solverType==1 .and. quanboPhysicsLevel==2 .and. iswitch_electron_landau==1)then
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'quanbo_electron_fit_resource_path='//trim(quanboElectronLandauFitFile)
+        if(write_status/=0)goto 900
+        write(provenance_unit,'(a)',iostat=write_status) &
+            'quanbo_electron_fit_resource_sha256='//trim(quanbo_electron_fit_resource_sha256)
         if(write_status/=0)goto 900
     endif
     if(dev_fdfd_moment_override==1)then

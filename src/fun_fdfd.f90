@@ -19,6 +19,9 @@ subroutine fdfd_ini
         & quanboUniformTolerance, &
         & quanboAssumeZeroParallelFlow, &
         & iswitch_kinetic_Eminus, &
+        & iswitch_electron_landau, &
+        & quanboElectronLandauFitFile, &
+        & quanboElectronCollisionFractionOverride, &
         & quanboLinearSolver, &
         & quanboGmresRestart, &
         & quanboGmresMaxIterations, &
@@ -45,6 +48,9 @@ subroutine fdfd_ini
     quanboUniformTolerance=1.0d-6
     quanboAssumeZeroParallelFlow=0
     iswitch_kinetic_Eminus=0
+    iswitch_electron_landau=0
+    quanboElectronLandauFitFile=''
+    quanboElectronCollisionFractionOverride=-1.0d0
     quanboLinearSolver=0
     quanboGmresRestart=40
     quanboGmresMaxIterations=400
@@ -132,11 +138,29 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: kinetic Eminus is implemented only for QuanBO-CYL Level 2.'
         error stop 64
     endif
+    if(iswitch_electron_landau<0 .or. iswitch_electron_landau>1)then
+        write(*,*) 'FATAL ERROR: iswitch_electron_landau must be 0 or 1.'
+        error stop 66
+    endif
+    if(iswitch_electron_landau==1 .and. &
+        .not.(solverType==1 .and. quanboPhysicsLevel==2))then
+        write(*,*) 'FATAL ERROR: electron Landau closure is implemented only for QuanBO-CYL Level 2.'
+        error stop 67
+    endif
+    if(iswitch_electron_landau==1 .and. len_trim(quanboElectronLandauFitFile)==0)then
+        write(*,*) 'FATAL ERROR: electron Landau closure requires quanboElectronLandauFitFile.'
+        error stop 68
+    endif
+    if(quanboElectronCollisionFractionOverride<0.0d0 .and. &
+        abs(quanboElectronCollisionFractionOverride+1.0d0)>1.0d-12)then
+        write(*,*) 'FATAL ERROR: quanboElectronCollisionFractionOverride must be -1 or nonnegative.'
+        error stop 69
+    endif
     if(quanboLinearSolver<0 .or. quanboLinearSolver>2)then
         write(*,*) 'FATAL ERROR: quanboLinearSolver must be 0, 1, or 2.'
         error stop 60
     endif
-    if(quanboGmresRestart<5 .or. quanboGmresRestart>200 .or. &
+    if(quanboGmresRestart<5 .or. quanboGmresRestart>400 .or. &
         quanboGmresMaxIterations<quanboGmresRestart .or. &
         quanboGmresTolerance<=0.0d0 .or. quanboGmresTolerance>=1.0d0)then
         write(*,*) 'FATAL ERROR: invalid QuanBO-CYL GMRES controls.'

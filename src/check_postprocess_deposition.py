@@ -53,9 +53,11 @@ def main() -> int:
         case.mkdir()
         nr, nz = 3, 3
         # The file has r=[0,1,2], but Fortran integrates only nrp=2 nodes,
-        # r=[0,1].  With z=[0,1,2], integral(constant q)=q.
+        # r=[0,1].  The matching finite-volume r*dr weights sum to 1/2;
+        # with z=[0,1,2], integral(constant q)=q.
         region = constant(nz, nr, 1.0)
-        region[2][2] = 0.0
+        for row in region:
+            row[2] = 0.0
         density = constant(nz, nr, 1.0e19)
         temperature = constant(nz, nr, 5.0)
         ion_mminus1 = constant(nz, nr, 2.0)
@@ -122,6 +124,71 @@ def main() -> int:
         # q is already azimuth-integrated.  A repeated 2*pi would make this 4.5*pi.
         if math.isclose(report["power"]["plasma_total"]["net_W"], 4.5 * math.pi):
             raise AssertionError("power was multiplied by 2*pi again")
+
+        # A stepped expansion must use the active wall radius at each z rather
+        # than truncating every row at the inlet plasma radius.  For q=2 and
+        # active radii [1,3,3], the axial powers are [1,9,9] W/m and the z
+        # trapezoid is 14 W.
+        expansion = root / "finite-volume-expansion"
+        expansion.mkdir()
+        expansion_nr = 4
+        expansion_region = [
+            [1.0, 1.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+        ]
+        expansion_ion = constant(nz, expansion_nr, 2.0)
+        expansion_electron = constant(nz, expansion_nr, 0.0)
+        write(
+            expansion / "1profile_schema.dat",
+            (
+                "schema=1\nnr=4\nnz=3\nr_start_m=0\ndr_m=1\n"
+                "plasma_radius_m=1\nplasma_radial_node_count=2\n"
+                "z_start_m=0\ndz_m=1\n"
+                "text_row_axis=z\ntext_column_axis=r\n"
+                "plasma_block_count=4\nplasma_block_4=medium_power_2pi_W_m-3\n"
+                "power_integration_radial_policy=plasma_region_finite_volume_nodes\n"
+                "deposition_species_count=2\n"
+                "deposition_m_start=0\ndeposition_m_end=0\ndeposition_m_delta=1\n"
+                "deposition_mode_count=1\ndeposition_block_order=species_outer_m_inner\n"
+                "deposition_power_field=species_power_2pi_W_m-3\n"
+            ),
+        )
+        expansion_density = constant(nz, expansion_nr, 1.0e19)
+        expansion_temperature = constant(nz, expansion_nr, 5.0)
+        write(
+            expansion / "plasma_3.dat",
+            matrix_rows(
+                [expansion_region, expansion_density, expansion_temperature, expansion_ion]
+            ),
+        )
+        write(
+            expansion / "deposition_3.dat",
+            matrix_rows([expansion_ion, expansion_electron]),
+        )
+        expansion_report = run(script, expansion, root / "expansion-analysis", "3")
+        close(expansion_report["power"]["ion"]["net_W"], 14.0)
+        close(expansion_report["power"]["electron"]["net_W"], 0.0)
+        close(expansion_report["power"]["plasma_total"]["net_W"], 14.0)
+
+        # A PML buffer may contain recorded zeros next to a nonzero physical
+        # interface node.  Integrating the zero extension would incorrectly
+        # give that interface a full rather than half trapezoid weight.
+        pml_case = root / "pml-physical-interval"
+        pml_case.mkdir()
+        pml_schema = (case / "1profile_schema.dat").read_text(encoding="utf-8")
+        pml_schema += (
+            "power_integration_z_policy=physical_domain_nodes\n"
+            "power_integration_z_first_node=2\n"
+            "power_integration_z_last_node=3\n"
+        )
+        write(pml_case / "1profile_schema.dat", pml_schema)
+        write(pml_case / "plasma_2.dat", (case / "plasma_2.dat").read_text(encoding="utf-8"))
+        write(pml_case / "deposition_2.dat", (case / "deposition_2.dat").read_text(encoding="utf-8"))
+        pml_report = run(script, pml_case, root / "pml-analysis", "2")
+        close(pml_report["power"]["ion"]["net_W"], 0.75)
+        close(pml_report["power"]["electron"]["net_W"], 0.375)
+        close(pml_report["power"]["plasma_total"]["net_W"], 1.125)
         for output in (
             "deposition_2_axial.svg",
             "deposition_2_total_2d.svg",

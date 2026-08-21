@@ -516,6 +516,7 @@ subroutine initialize
     t_rec_trajectory=trf/200.0d0
 
     call grid_ini
+    call quanbo_configure_pml_grid
     if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
     call configure_injection_plane_grid
     ! This call establishes antenna geometry and grid indices only.  No Fourier
@@ -1003,15 +1004,20 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'fdfd_m_delta=',m_delta
     write(iu,'(a,i0)') 'rf_field_solver_type=',solverType
     write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
+    write(iu,'(a,i0)') 'quanbo_full_access=',quanboFullAccess
     write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
-    write(iu,'(a,i0)') 'quanbo_pml_cells_per_side=',quanboPmlCells
+    write(iu,'(a,i0)') 'quanbo_pml_requested_cells_per_side=',quanboPmlCells
+    write(iu,'(a,i0)') 'quanbo_pml_cells_per_side=',quanboPmlEffectiveCells
+    write(iu,'(a,es25.17)') 'quanbo_pml_max_physical_thickness_m=',quanboPmlMaxThickness
     write(iu,'(a,i0)') 'quanbo_pml_polynomial_order=',quanboPmlOrder
     write(iu,'(a,es25.17)') 'quanbo_pml_max_imaginary_stretch=',quanboPmlStrength
     if(solverType==1 .and. quanboOpenBoundary==1)then
-        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_min_m=',z(quanboPmlCells+1)
-        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_max_m=',z(nz-quanboPmlCells)
+        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_min_m=',z(quanboPmlEffectiveCells+1)
+        write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_max_m=',z(nz-quanboPmlEffectiveCells)
     endif
     write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
+    write(iu,'(a,i0)') 'quanbo_require_statistical_ion_closure=', &
+        quanboRequireStatisticalIonClosure
     write(iu,'(a,i0)') 'quanbo_kinetic_Eminus=',iswitch_kinetic_Eminus
     write(iu,'(a,i0)') 'quanbo_electron_landau=',iswitch_electron_landau
     write(iu,'(a,i0)') 'quanbo_linear_solver=',quanboLinearSolver

@@ -160,16 +160,22 @@ module the_whole_varibles
     ! cold-plasma cylindrical Maxwell reference; higher levels are admitted
     ! only after their own causality/passivity gates are implemented.
     integer*4 :: quanboPhysicsLevel=0
+    ! 1 permits explicitly requested extrapolation outside the certified
+    ! detuning and kappa boxes.  It never disables fit/passivity/pole or
+    ! linear-solve audits, and every extrapolated solve is marked in health.
+    integer*4 :: quanboFullAccess=0
     ! 0 keeps the historical axial boundary for exact Level-0 regression.
     ! 1 extends Maxwell and every kinetic auxiliary PDE into one common
     !   complex-coordinate perfectly matched layer at both axial ends.
     integer*4 :: quanboOpenBoundary=1
-    ! Axial PML controls.  The layer occupies this many existing grid cells at
-    ! each end; the physical/PML interface is an ordinary interior grid plane.
+    ! Axial PML controls.  quanboPmlCells is an upper grid-cell count while
+    ! quanboPmlMaxThickness keeps the layer's physical thickness invariant
+    ! under axial grid refinement.  The effective count is configured after
+    ! grid_ini and is recorded explicitly in the run schema.
     ! s_z=1+i*strength*xi**order, with xi increasing from zero at the interface
     ! to one at the outer truncation.  No modal wave number enters this map.
-    integer*4 :: quanboPmlCells=12,quanboPmlOrder=3
-    real*8 :: quanboPmlStrength=6.0d0
+    integer*4 :: quanboPmlCells=12,quanboPmlEffectiveCells=0,quanboPmlOrder=3
+    real*8 :: quanboPmlMaxThickness=4.0d-2,quanboPmlStrength=6.0d0
     ! Level-1 coefficients are generated offline by fit_quanbo_response.py.
     ! The first kinetic implementation is deliberately restricted to a
     ! uniform, axial, no-flow background so every matrix block can be checked
@@ -203,12 +209,23 @@ module the_whole_varibles
     ! kappa band.  This conservative Markov bound makes an undersized response
     ! bank fail closed; a deck may select a stricter value after convergence.
     real*8 :: quanboMaxOutOfBandEnergyFraction=0.6d0
+    ! Require Level-2 ion closure moments from PIC before applying RF.  The
+    ! moments are reduced to density-volume-weighted global scalars so the
+    ! released uniform-coefficient auxiliary-PDE ordering remains unchanged.
+    integer*4 :: quanboRequireStatisticalIonClosure=0
+    integer*4 :: quanbo_ion_closure_from_statistics=0
+    integer(kind=8) :: quanbo_ion_closure_node_count=0_8
+    real*8 :: quanbo_ion_closure_parallel_flow=0.0d0
+    real*8 :: quanbo_ion_closure_parallel_temperature=1.0d0
+    real*8 :: quanbo_ion_closure_statistical_weight=0.0d0
     integer*4 :: quanbo_linear_iterations=0
     real*8 :: quanbo_preconditioned_residual=0.0d0
     real*8 :: quanbo_kappa_rms_max=0.0d0
     real*8 :: quanbo_out_of_band_energy_bound_max=0.0d0
     real*8 :: quanbo_electron_kappa_rms_max=0.0d0
     real*8 :: quanbo_electron_out_of_band_energy_bound_max=0.0d0
+    integer*4 :: quanbo_detuning_outside_fit=0,quanbo_kappa_outside_fit=0
+    real*8 :: quanbo_actual_detuning_min=0.0d0,quanbo_actual_detuning_max=0.0d0
     integer*4 :: quanbo_fit_schema=0
     integer*4 :: quanbo_fit_state_count=0
     real*8 :: quanbo_fit_detuning=0.0d0,quanbo_fit_kappa_min=0.0d0
@@ -642,6 +659,9 @@ Program hypic
         state_power_on_off=0.0d0
         if(iswitch_rf_solver==1 .and. it>rf_power_on_step .and. &
             it<=rf_power_end_step)state_power_on_off=1.0d0
+        if(solverType==1 .and. quanboPhysicsLevel==2 .and. &
+            quanboRequireStatisticalIonClosure==1 .and. &
+            quanbo_ion_closure_from_statistics/=1)state_power_on_off=0.0d0
 
         call escape_and_inject
         call mover

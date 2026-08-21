@@ -12,8 +12,10 @@
 &fdfdConfig
     solverType = 1
     quanboPhysicsLevel = 2
+    quanboFullAccess = 0
     quanboOpenBoundary = 1
     quanboPmlCells = 12
+    quanboPmlMaxThickness = 4.0d-2
     quanboPmlOrder = 3
     quanboPmlStrength = 6.0d0
     quanboFitFile = 'D:\Data\quanbo_bank.dat'
@@ -39,8 +41,14 @@
 - `quanboLinearSolver=0`：Level 1 选直接 PARDISO，Level 2 选块预条件 GMRES；
   `1` 强制直接参考解，`2` 强制迭代解。
 - `quanboOpenBoundary=1`：Maxwell 与所有已实现辅助 PDE 共用两端复坐标 PML；
-  `quanboPmlCells`、`quanboPmlOrder` 和 `quanboPmlStrength` 分别控制每侧层数、
-  多项式阶数和外端最大虚伸缩。`quanboOpenBoundary=0` 仅保留旧边界供回归。
+  `quanboPmlCells` 是每侧层数上限，`quanboPmlMaxThickness` 是实际物理厚度上限，
+  有效层数为二者与当前 `dz` 换算后的较小者。`quanboPmlOrder` 和
+  `quanboPmlStrength` 分别控制多项式阶数和外端最大虚伸缩。
+  `quanboOpenBoundary=0` 仅保留旧边界供回归。
+- `quanboFullAccess=1`：把 Level 2 的失谐盒和求解后 `kappa` 带外能量停止条件
+  降为显式警告，允许有理响应外推；缺省 `0` 仍失败关闭。该模式不取消响应库
+  内部误差、被动性、极点、碰撞范围和线性残差审计。health 文件记录模式、
+  两个越界标志以及实际失谐范围，因此 full-access 结果不属于已认证参数盒结果。
 - `quanboAssumeZeroParallelFlow=1` 保留已验证的零流矩阵路径；设为 `0` 时，当前
   Level 2 要求 `iswitch_v_closure_type=1`，并使用全局 `vl_in_FDFD` 作为常数
   `U_parallel`。统计流速闭合仍然失败关闭。
@@ -358,6 +366,21 @@ s_Z = 1 + i sigma_max xi^p,       D_Z = s_Z^-1 d_Z,
 PML 单元是非物理缓冲区。沉积、逐物种功率、谱审计和物理积分全部屏蔽这些
 单元；生产网格必须把 PML 留在天线、共振区和粒子诊断域之外。程序另写
 `1quanbo_pml_profile.dat`，记录每个轴向网格点的伸缩和物理域掩码。
+
+PML 的有效层数还受 `quanboPmlMaxThickness` 限制：
+
+```text
+effective_cells = min(quanboPmlCells,
+                      max(4, nint(quanboPmlMaxThickness/dz))).
+```
+
+这条约束只固定复坐标缓冲层的物理厚度，不修改介电张量或响应系数。旧实现中
+同一个 12 层设置在 301 点网格上是 0.04 m，在 101 点网格上却变成 0.12 m，
+使粗网格 PML 接口进入仍有显著响应的羽流段。对 61 x 101、m=-1、560 kHz 的
+冻结 PIC 介质回归中，冷 FDFD、手工 4 层 PML、以及修正后“请求 12 层、有效
+4 层”的共同物理区电子吸收分别为 33.398、33.112、33.112 kW；下游占比分别为
+2.602%、2.470%、2.470%，峰值都在 z=0.13 m。修正后的复场和沉积与手工 4 层
+结果逐字节一致。运行记录同时保存请求/有效层数和实际 PML 接口，供收敛审计。
 
 响应域的非轴向 plasma/vacuum 边缘目前由能量模板自然截断为零法向辅助通量。
 这在直柱和近似磁通面边界上是可控的制造条件，但对穿过径向边界的场线还需要

@@ -11,8 +11,10 @@ subroutine fdfd_ini
         & iswitch_vacum_dielectric_type, &
         & solverType, &
         & quanboPhysicsLevel, &
+        & quanboFullAccess, &
         & quanboOpenBoundary, &
         & quanboPmlCells, &
+        & quanboPmlMaxThickness, &
         & quanboPmlOrder, &
         & quanboPmlStrength, &
         & quanboFitFile, &
@@ -26,7 +28,8 @@ subroutine fdfd_ini
         & quanboGmresRestart, &
         & quanboGmresMaxIterations, &
         & quanboGmresTolerance, &
-        & quanboMaxOutOfBandEnergyFraction
+        & quanboMaxOutOfBandEnergyFraction, &
+        & quanboRequireStatisticalIonClosure
     
     namelist /boundaryConfig/ &
         & switch_plasma_vacuum_boundary, &
@@ -40,8 +43,10 @@ subroutine fdfd_ini
     ! path exactly.
     solverType=0
     quanboPhysicsLevel=0
+    quanboFullAccess=0
     quanboOpenBoundary=1
     quanboPmlCells=12
+    quanboPmlMaxThickness=4.0d-2
     quanboPmlOrder=3
     quanboPmlStrength=6.0d0
     quanboFitFile=''
@@ -56,6 +61,7 @@ subroutine fdfd_ini
     quanboGmresMaxIterations=400
     quanboGmresTolerance=1.0d-10
     quanboMaxOutOfBandEnergyFraction=0.6d0
+    quanboRequireStatisticalIonClosure=0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=fdfdConfig)
@@ -107,14 +113,24 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: validated QuanBO-CYL physics levels are 0, 1, and 2.'
         error stop 55
     endif
+    if(quanboFullAccess<0 .or. quanboFullAccess>1)then
+        write(*,*) 'FATAL ERROR: quanboFullAccess must be 0 or 1.'
+        error stop 72
+    endif
+    if(quanboFullAccess==1 .and. &
+        .not.(solverType==1 .and. quanboPhysicsLevel==2))then
+        write(*,*) 'FATAL ERROR: quanboFullAccess is defined only for QuanBO-CYL Level 2.'
+        error stop 73
+    endif
     if(quanboOpenBoundary<0 .or. quanboOpenBoundary>1)then
         write(*,*) 'FATAL ERROR: quanboOpenBoundary must be 0 (legacy) or 1 (two-sided PML).'
         error stop 56
     endif
     if(solverType==1 .and. quanboOpenBoundary==1 .and. &
-        (quanboPmlCells<4 .or. quanboPmlOrder<1 .or. &
+        (quanboPmlCells<4 .or. quanboPmlMaxThickness<=0.0d0 .or. &
+        quanboPmlOrder<1 .or. &
         quanboPmlStrength<=0.0d0))then
-        write(*,*) 'FATAL ERROR: PML requires cells>=4, order>=1 and positive strength.'
+        write(*,*) 'FATAL ERROR: PML requires cells>=4, positive max thickness/strength, and order>=1.'
         error stop 65
     endif
     if(.not.(quanboUniformTolerance>0.0d0))then
@@ -170,6 +186,18 @@ subroutine fdfd_ini
         quanboMaxOutOfBandEnergyFraction>1.0d0)then
         write(*,*) 'FATAL ERROR: quanboMaxOutOfBandEnergyFraction must be in (0,1].'
         error stop 62
+    endif
+    if(quanboRequireStatisticalIonClosure<0 .or. &
+        quanboRequireStatisticalIonClosure>1)then
+        write(*,*) 'FATAL ERROR: quanboRequireStatisticalIonClosure must be 0 or 1.'
+        error stop 70
+    endif
+    if(quanboRequireStatisticalIonClosure==1 .and. &
+        .not.(solverType==1 .and. quanboPhysicsLevel==2 .and. &
+        iswitch_v_closure_type==2 .and. iswitch_T_closure_type==2 .and. &
+        quanboAssumeZeroParallelFlow==0))then
+        write(*,*) 'FATAL ERROR: required PIC ion closure needs Level 2, statistical U/T, and flow enabled.'
+        error stop 71
     endif
 
     !switch_plasma_vacuum_boundary=43 !switch boundary of plasma-vacuum rp; 0:nothing more; 1:tangent continuous ;2:tangent continuous + Div(E)=0(vacuum);
@@ -891,6 +919,7 @@ contains
     end subroutine set_species_si
 end subroutine find_Dielectric_tensor
 
+
 subroutine set_0
     use the_whole_varibles
     implicit none
@@ -1012,6 +1041,36 @@ logical function quanbo_pml_enabled()
 end function quanbo_pml_enabled
 
 
+subroutine quanbo_configure_pml_grid
+    use the_whole_varibles
+    implicit none
+    integer*4 :: thickness_limited_cells
+
+    quanboPmlEffectiveCells=quanboPmlCells
+    if(.not.(solverType==1 .and. quanboOpenBoundary==1))return
+    if(dz<=0.0d0)then
+        write(*,*) 'FATAL ERROR: axial grid spacing is unavailable while configuring PML.'
+        error stop 169
+    endif
+
+    ! A cell count alone changes the physical location of the PML interface
+    ! when nz changes.  That was the source of the coarse-grid outlet gain:
+    ! 12 cells meant 0.04 m on the 301-point grid but 0.12 m on the 101-point
+    ! grid, so the layer swallowed a still-active part of the plasma column.
+    ! Keep the requested count as an upper bound and preserve the independently
+    ! specified physical thickness.  This changes only the complex-coordinate
+    ! buffer; material coefficients and every physical-domain equation remain
+    ! untouched.
+    thickness_limited_cells=max(4,nint(quanboPmlMaxThickness/dz))
+    quanboPmlEffectiveCells=min(quanboPmlCells,thickness_limited_cells)
+    if(2*quanboPmlEffectiveCells+7>nz)then
+        write(*,*) 'FATAL ERROR: axial grid is too short for two configured PML layers.'
+        write(*,*) 'nz, effective PML cells per side = ',nz,quanboPmlEffectiveCells
+        error stop 166
+    endif
+end subroutine quanbo_configure_pml_grid
+
+
 complex*16 function quanbo_pml_stretch(grid_coordinate)
     use the_whole_varibles
     implicit none
@@ -1021,13 +1080,13 @@ complex*16 function quanbo_pml_stretch(grid_coordinate)
 
     quanbo_pml_stretch=(1.0d0,0.0d0)
     if(.not.quanbo_pml_enabled())return
-    left_interface=1.0d0+dble(quanboPmlCells)
-    right_interface=dble(nz-quanboPmlCells)
+    left_interface=1.0d0+dble(quanboPmlEffectiveCells)
+    right_interface=dble(nz-quanboPmlEffectiveCells)
     depth=0.0d0
     if(grid_coordinate<left_interface)then
-        depth=(left_interface-grid_coordinate)/dble(quanboPmlCells)
+        depth=(left_interface-grid_coordinate)/dble(quanboPmlEffectiveCells)
     elseif(grid_coordinate>right_interface)then
-        depth=(grid_coordinate-right_interface)/dble(quanboPmlCells)
+        depth=(grid_coordinate-right_interface)/dble(quanboPmlEffectiveCells)
     endif
     depth=max(0.0d0,min(1.0d0,depth))
     sigma=quanboPmlStrength*depth**quanboPmlOrder
@@ -1052,8 +1111,8 @@ logical function quanbo_pml_physical_node(node_iz)
 
     quanbo_pml_physical_node=.true.
     if(quanbo_pml_enabled())then
-        quanbo_pml_physical_node=node_iz>=quanboPmlCells+1 .and. &
-            node_iz<=nz-quanboPmlCells
+        quanbo_pml_physical_node=node_iz>=quanboPmlEffectiveCells+1 .and. &
+            node_iz<=nz-quanboPmlEffectiveCells
     endif
 end function quanbo_pml_physical_node
 
@@ -1066,8 +1125,8 @@ logical function quanbo_pml_physical_cell(cell_iz)
 
     quanbo_pml_physical_cell=.true.
     if(quanbo_pml_enabled())then
-        quanbo_pml_physical_cell=cell_iz>=quanboPmlCells+1 .and. &
-            cell_iz<=nz-quanboPmlCells-1
+        quanbo_pml_physical_cell=cell_iz>=quanboPmlEffectiveCells+1 .and. &
+            cell_iz<=nz-quanboPmlEffectiveCells-1
     endif
 end function quanbo_pml_physical_cell
 
@@ -1081,9 +1140,9 @@ subroutine quanbo_validate_and_record_pml
     logical, external :: quanbo_pml_enabled,quanbo_pml_physical_node
 
     if(.not.quanbo_pml_enabled())return
-    if(2*quanboPmlCells+7>nz)then
+    if(2*quanboPmlEffectiveCells+7>nz)then
         write(*,*) 'FATAL ERROR: axial grid is too short for two PML layers.'
-        write(*,*) 'nz, PML cells per side = ',nz,quanboPmlCells
+        write(*,*) 'nz, effective PML cells per side = ',nz,quanboPmlEffectiveCells
         error stop 166
     endif
     if(maxwellcount/=0)return

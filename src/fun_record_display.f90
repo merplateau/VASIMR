@@ -1188,11 +1188,17 @@ end subroutine record_profile_plasma
 subroutine record_profile_schema
     USE the_whole_varibles
     implicit none
-    integer*4 :: schema_unit,schema_status,mode_count
+    integer*4 :: schema_unit,schema_status,mode_count,power_z_first_node,power_z_last_node
 
     ! rec_deposition writes every integer m slot, including unsolved zero
     ! slots when the field solver uses m_delta > 1.
     mode_count=1+m_end-m_start
+    power_z_first_node=1
+    power_z_last_node=nz
+    if(solverType==1 .and. quanboOpenBoundary==1)then
+        power_z_first_node=quanboPmlEffectiveCells+1
+        power_z_last_node=nz-quanboPmlEffectiveCells
+    endif
     open(newunit=schema_unit,file=trim(outputDir)//'1profile_schema.dat', &
         status='replace',action='write',iostat=schema_status)
     if(schema_status/=0)return
@@ -1209,6 +1215,9 @@ subroutine record_profile_schema
     write(schema_unit,'(a,i0)') 'plasma_radial_node_count=',nrp
     write(schema_unit,'(a,es26.17e3)') 'z_start_m=',zs
     write(schema_unit,'(a,es26.17e3)') 'dz_m=',dz
+    write(schema_unit,'(a)') 'power_integration_z_policy=physical_domain_nodes'
+    write(schema_unit,'(a,i0)') 'power_integration_z_first_node=',power_z_first_node
+    write(schema_unit,'(a,i0)') 'power_integration_z_last_node=',power_z_last_node
     write(schema_unit,'(a)') 'text_row_axis=z'
     write(schema_unit,'(a)') 'text_column_axis=r'
     write(schema_unit,'(a,i0)') 'plasma_block_count=',4
@@ -1216,7 +1225,10 @@ subroutine record_profile_schema
     write(schema_unit,'(a)') 'plasma_block_2=ion_density_m-3'
     write(schema_unit,'(a)') 'plasma_block_3=electron_temperature_eV'
     write(schema_unit,'(a)') 'plasma_block_4=medium_power_2pi_W_m-3'
-    write(schema_unit,'(a)') 'plasma_power_integral=trapezoid_over_r_z_of_q_times_r'
+    write(schema_unit,'(a)') &
+        'plasma_power_integral=finite_volume_r_then_trapezoid_z_of_q_times_r'
+    write(schema_unit,'(a)') &
+        'power_integration_radial_policy=plasma_region_finite_volume_nodes'
     write(schema_unit,'(a,i0)') 'deposition_species_count=',2
     write(schema_unit,'(a)') 'deposition_species_1=ion'
     write(schema_unit,'(a)') 'deposition_species_2=electron'
@@ -1229,7 +1241,8 @@ subroutine record_profile_schema
     write(schema_unit,'(a,i0)') 'deposition_block_count=',2*mode_count
     write(schema_unit,'(a)') 'deposition_block_order=species_outer_m_inner'
     write(schema_unit,'(a)') 'deposition_power_field=species_power_2pi_W_m-3'
-    write(schema_unit,'(a)') 'deposition_power_integral=trapezoid_over_r_z_of_q_times_r'
+    write(schema_unit,'(a)') &
+        'deposition_power_integral=finite_volume_r_then_trapezoid_z_of_q_times_r'
     write(schema_unit,'(a,i0)') 'record_plasma_enabled=',rec_plasma
     write(schema_unit,'(a,i0)') 'record_deposition_enabled=',rec_deposition
     close(schema_unit)

@@ -28,8 +28,12 @@ subroutine maxwell_quanbo_cyl
     call quanbo_validate_and_record_pml
     if(maxwellcount==0 .and. quanboOpenBoundary==1)then
         write(*,'(a,i0,a,i0,a,es10.3)') 'QuanBO-CYL: unified two-sided axial PML: ', &
-            quanboPmlCells,' cells, polynomial order ',quanboPmlOrder, &
+            quanboPmlEffectiveCells,' cells, polynomial order ',quanboPmlOrder, &
             ', max Im(s_z)=',quanboPmlStrength
+        if(quanboPmlEffectiveCells/=quanboPmlCells)then
+            write(*,'(a,i0,a,es10.3,a)') 'QuanBO-CYL: requested ',quanboPmlCells, &
+                ' cells capped by max physical thickness ',quanboPmlMaxThickness,' m.'
+        endif
     endif
 
     select case(quanboPhysicsLevel)
@@ -132,6 +136,7 @@ subroutine maxwell_quanbo_cyl_level1
     else
         fdfd_axis_regularity_relative_error=0.0d0
     endif
+    call quanbo_rebuild_power_ledger
     call update_and_calculate
     call record_antenna_source_history
     maxwellcount=maxwellcount+1
@@ -162,9 +167,14 @@ subroutine maxwell_quanbo_cyl_level2
 
     if(dev_Only4CalE==1)call dev_FDFD_pre
     call find_Dielectric_tensor
+    call quanbo_prepare_level2_ion_closure
     call set_0
     call quanbo_read_fit_bank_file
     if(iswitch_electron_landau==1)call quanbo_read_electron_landau_fit_file
+    quanbo_detuning_outside_fit=0
+    quanbo_kappa_outside_fit=0
+    quanbo_actual_detuning_min=0.0d0
+    quanbo_actual_detuning_max=0.0d0
     call quanbo_validate_level2_background
     response_state_count=quanbo_level2_response_state_count()
 
@@ -187,6 +197,10 @@ subroutine maxwell_quanbo_cyl_level2
         else
             write(*,'(a)') 'QuanBO-CYL: electron parallel response remains cold and collisional.'
         endif
+        if(quanboFullAccess==1)then
+            write(*,'(a)') 'QuanBO-CYL: FULL_ACCESS extrapolation mode is enabled.'
+            write(*,'(a)') 'QuanBO-CYL: detuning/kappa box stops become warnings; all other gates remain active.'
+        endif
         write(*,'(a,3es12.4)') 'QuanBO-CYL: Delta_min,Delta_max,nu/omega = ', &
             quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
             quanbo_fit_collision_fraction
@@ -194,9 +208,15 @@ subroutine maxwell_quanbo_cyl_level2
             quanbo_fit_kappa_max
         if(quanboAssumeZeroParallelFlow==1)then
             write(*,'(a)') 'QuanBO-CYL: Level 2 uses the exact legacy U_parallel=0 path.'
+        elseif(quanbo_ion_closure_from_statistics==1)then
+            write(*,'(a,i0,2(a,es12.4))') 'QuanBO-CYL: PIC-weighted ion closure from ', &
+                quanbo_ion_closure_node_count,' nodes, U_parallel=', &
+                quanbo_ion_closure_parallel_flow,' m/s, Ti_parallel=', &
+                quanbo_ion_closure_parallel_temperature
         else
-            write(*,'(a,es12.4,a,es12.4)') 'QuanBO-CYL: uniform U_parallel=', &
-                vl_in_FDFD,' m/s, uniform Ti_parallel=',till_uni
+            write(*,'(a,es12.4,a,es12.4)') 'QuanBO-CYL: startup/fallback U_parallel=', &
+                quanbo_ion_closure_parallel_flow,' m/s, Ti_parallel=', &
+                quanbo_ion_closure_parallel_temperature
         endif
     endif
 
@@ -254,28 +274,175 @@ subroutine maxwell_quanbo_cyl_level2
     endif
     if(quanbo_out_of_band_energy_bound_max> &
         quanboMaxOutOfBandEnergyFraction)then
-        write(*,*) 'FATAL ERROR: Level-2 solution exceeds the fitted kappa-band energy gate.'
+        quanbo_kappa_outside_fit=1
+        if(quanboFullAccess==1)then
+            write(*,*) 'WARNING: full_access accepts ion kappa-band extrapolation.'
+        else
+            write(*,*) 'FATAL ERROR: Level-2 solution exceeds the fitted kappa-band energy gate.'
+        endif
         write(*,*) 'upper bound, allowed fraction = ', &
             quanbo_out_of_band_energy_bound_max,quanboMaxOutOfBandEnergyFraction
-        error stop 150
+        if(quanboFullAccess/=1)error stop 150
     endif
     if(quanbo_electron_out_of_band_energy_bound_max> &
         quanboMaxOutOfBandEnergyFraction)then
-        write(*,*) 'FATAL ERROR: electron solution exceeds the fitted kappa-band energy gate.'
+        quanbo_kappa_outside_fit=1
+        if(quanboFullAccess==1)then
+            write(*,*) 'WARNING: full_access accepts electron kappa-band extrapolation.'
+        else
+            write(*,*) 'FATAL ERROR: electron solution exceeds the fitted kappa-band energy gate.'
+        endif
         write(*,*) 'upper bound, allowed fraction = ', &
             quanbo_electron_out_of_band_energy_bound_max, &
             quanboMaxOutOfBandEnergyFraction
-        error stop 167
+        if(quanboFullAccess/=1)error stop 167
     endif
+    call quanbo_rebuild_power_ledger
     call update_and_calculate
     call record_antenna_source_history
     maxwellcount=maxwellcount+1
     call record_loading_history(2)
     call record_dielectric_health_history
     call quanbo_record_level2_health_history
+    call quanbo_record_ion_closure_history
     if(dev_Only4CalE==1)call dev_FDFD_post
     call find_func_cputime_2_of_2(func_time(9))
 end subroutine maxwell_quanbo_cyl_level2
+
+
+subroutine quanbo_rebuild_power_ledger
+    use the_whole_varibles
+    implicit none
+    integer*4 :: mode_index,species_index,node_ir,node_iz,n_boundary,local_boundary
+    real*8 :: species_cell_power,positive_cell_power,negative_cell_power
+    real*8 :: medium_cell_power,z_cell,node_weight,z_width
+    logical, external :: quanbo_pml_physical_node,quanbo_pml_physical_cell
+
+    ! The cold tensor and the QuanBO kinetic corrections are both part of the
+    ! same Maxwell-domain current.  Rebuild every reported RF power from the
+    ! final deposition fields so a PIC inlet cannot accidentally become an
+    ! internal boundary for only the kinetic correction.
+    ptotal=0.0d0
+    ptotal_applied=0.0d0
+    ptotal_inside=0.0d0
+    ptotal_boundary=0.0d0
+    ptotal_species=0.0d0
+    ptotal_species_applied=0.0d0
+    ptotal_species_positive=0.0d0
+    ptotal_species_negative=0.0d0
+    ptotal_m=0.0d0
+
+    if(iswitch_wall_expansion==2)then
+        do node_iz=1,nz
+            if(.not.quanbo_pml_physical_node(node_iz))cycle
+            z_width=0.0d0
+            if(node_iz>1)then
+                if(quanbo_pml_physical_cell(node_iz-1))z_width=z_width+0.5d0*dz
+            endif
+            if(node_iz<nz)then
+                if(quanbo_pml_physical_cell(node_iz))z_width=z_width+0.5d0*dz
+            endif
+            if(z_width<=0.0d0)cycle
+            local_boundary=max(2,nint(0.8d0*real(nr_wall(node_iz)-1,8))+1)
+            do node_ir=1,nr_wall(node_iz)
+                if(.not.plasma_active_mask(node_ir,node_iz))cycle
+                node_weight=plasma_node_area(node_ir,node_iz)*z_width/(2.0d0*pi)
+                medium_cell_power=real(power_depo_2D(node_ir,node_iz),8)*node_weight
+                ptotal=ptotal+medium_cell_power
+                if(iswitch_cancel_Erf_before_peak==0 .or. &
+                    z(node_iz)>=zBPeak+1.0d-3)ptotal_applied=ptotal_applied+medium_cell_power
+                if(node_ir<local_boundary)then
+                    ptotal_inside=ptotal_inside+medium_cell_power
+                else
+                    ptotal_boundary=ptotal_boundary+medium_cell_power
+                endif
+                do species_index=1,2
+                    do mode_index=m_start,m_end
+                        species_cell_power=power_depo_species_m(node_ir,node_iz, &
+                            species_index,mode_index)*node_weight
+                        ptotal_species(species_index)=ptotal_species(species_index) &
+                            +species_cell_power
+                        ptotal_species_positive(species_index)= &
+                            ptotal_species_positive(species_index)+max(species_cell_power,0.0d0)
+                        ptotal_species_negative(species_index)= &
+                            ptotal_species_negative(species_index)+min(species_cell_power,0.0d0)
+                        if(iswitch_cancel_Erf_before_peak==0 .or. &
+                            z(node_iz)>=zBPeak+1.0d-3)then
+                            ptotal_species_applied(species_index)= &
+                                ptotal_species_applied(species_index)+species_cell_power
+                        endif
+                        ptotal_m(mode_index)=ptotal_m(mode_index)+species_cell_power
+                    enddo
+                enddo
+            enddo
+        enddo
+    else
+        n_boundary=nint(0.8d0*nrp)
+        do node_ir=1,nrp-1
+            do node_iz=1,nz-1
+                if(.not.quanbo_pml_physical_cell(node_iz))cycle
+                z_cell=0.5d0*(z(node_iz)+z(node_iz+1))
+                medium_cell_power=ds/4.0d0*real( &
+                    power_depo_2D(node_ir,node_iz)*r(node_ir) &
+                    +power_depo_2D(node_ir+1,node_iz)*r(node_ir+1) &
+                    +power_depo_2D(node_ir,node_iz+1)*r(node_ir) &
+                    +power_depo_2D(node_ir+1,node_iz+1)*r(node_ir+1),8)
+                ptotal=ptotal+medium_cell_power
+                if(iswitch_cancel_Erf_before_peak==0 .or. &
+                    z_cell>=zBPeak+1.0d-3)ptotal_applied=ptotal_applied+medium_cell_power
+                if(node_ir<n_boundary)then
+                    ptotal_inside=ptotal_inside+medium_cell_power
+                else
+                    ptotal_boundary=ptotal_boundary+medium_cell_power
+                endif
+                do species_index=1,2
+                    do mode_index=m_start,m_end
+                        species_cell_power=ds/4.0d0*( &
+                            power_depo_species_m(node_ir,node_iz,species_index,mode_index) &
+                                *r(node_ir) &
+                            +power_depo_species_m(node_ir+1,node_iz,species_index,mode_index) &
+                                *r(node_ir+1) &
+                            +power_depo_species_m(node_ir,node_iz+1,species_index,mode_index) &
+                                *r(node_ir) &
+                            +power_depo_species_m(node_ir+1,node_iz+1,species_index,mode_index) &
+                                *r(node_ir+1))
+                        positive_cell_power=ds/4.0d0*( &
+                            max(power_depo_species_m(node_ir,node_iz,species_index,mode_index),0.0d0) &
+                                *r(node_ir) &
+                            +max(power_depo_species_m(node_ir+1,node_iz,species_index,mode_index),0.0d0) &
+                                *r(node_ir+1) &
+                            +max(power_depo_species_m(node_ir,node_iz+1,species_index,mode_index),0.0d0) &
+                                *r(node_ir) &
+                            +max(power_depo_species_m(node_ir+1,node_iz+1,species_index,mode_index),0.0d0) &
+                                *r(node_ir+1))
+                        negative_cell_power=ds/4.0d0*( &
+                            min(power_depo_species_m(node_ir,node_iz,species_index,mode_index),0.0d0) &
+                                *r(node_ir) &
+                            +min(power_depo_species_m(node_ir+1,node_iz,species_index,mode_index),0.0d0) &
+                                *r(node_ir+1) &
+                            +min(power_depo_species_m(node_ir,node_iz+1,species_index,mode_index),0.0d0) &
+                                *r(node_ir) &
+                            +min(power_depo_species_m(node_ir+1,node_iz+1,species_index,mode_index),0.0d0) &
+                                *r(node_ir+1))
+                        ptotal_species(species_index)=ptotal_species(species_index) &
+                            +species_cell_power
+                        ptotal_species_positive(species_index)= &
+                            ptotal_species_positive(species_index)+positive_cell_power
+                        ptotal_species_negative(species_index)= &
+                            ptotal_species_negative(species_index)+negative_cell_power
+                        if(iswitch_cancel_Erf_before_peak==0 .or. &
+                            z_cell>=zBPeak+1.0d-3)then
+                            ptotal_species_applied(species_index)= &
+                                ptotal_species_applied(species_index)+species_cell_power
+                        endif
+                        ptotal_m(mode_index)=ptotal_m(mode_index)+species_cell_power
+                    enddo
+                enddo
+            enddo
+        enddo
+    endif
+    ptotal_unattributed_material=ptotal-sum(ptotal_species)
+end subroutine quanbo_rebuild_power_ledger
 
 
 subroutine quanbo_solve_linear_system(A,x_value,rhs_value)
@@ -1527,39 +1694,120 @@ real*8 function quanbo_electron_auxiliary_scale()
 end function quanbo_electron_auxiliary_scale
 
 
+subroutine quanbo_prepare_level2_ion_closure
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4 :: node_ir,node_iz
+    integer(kind=8) :: valid_node_count
+    real*8 :: node_volume,node_weight,total_weight
+    real*8 :: weighted_flow,weighted_temperature
+    real*8 :: flow_sample,temperature_sample
+
+    quanbo_ion_closure_parallel_flow=vl_in_FDFD
+    if(quanboAssumeZeroParallelFlow==1)quanbo_ion_closure_parallel_flow=0.0d0
+    quanbo_ion_closure_parallel_temperature=till_uni
+    quanbo_ion_closure_from_statistics=0
+    quanbo_ion_closure_node_count=0_8
+    quanbo_ion_closure_statistical_weight=0.0d0
+
+    if(iswitch_v_closure_type/=2 .and. iswitch_T_closure_type/=2)return
+    if(statistic_ready/=1)then
+        if(quanboRequireStatisticalIonClosure==1 .and. maxwellcount>0)then
+            write(*,*) 'FATAL ERROR: PIC ion closure was required but no completed statistic window exists.'
+            error stop 170
+        endif
+        return
+    endif
+
+    total_weight=0.0d0
+    weighted_flow=0.0d0
+    weighted_temperature=0.0d0
+    valid_node_count=0_8
+    do node_iz=max(1,iz_inject_plane+1),nz
+        do node_ir=1,nr
+            if(.not.plasma_active_mask(node_ir,node_iz))cycle
+            if(n_eff_depo(node_ir,node_iz)<closure_min_effective_particles)cycle
+            if(n_depo(node_ir,node_iz)<=1.0d-10)cycle
+            ! Use the completed PIC window itself.  The dielectric work arrays
+            ! apply alpha_v smoothing and a temperature floor; neither is an
+            ! actual particle moment and neither may define this closure.
+            flow_sample=nu_depo(node_ir,node_iz,6)
+            temperature_sample=t_depo(node_ir,node_iz,1)
+            if(.not.ieee_is_finite(flow_sample) .or. &
+                .not.ieee_is_finite(temperature_sample) .or. &
+                temperature_sample<=0.0d0)cycle
+            node_volume=plasma_node_volume(node_ir,node_iz)
+            node_weight=n_depo(node_ir,node_iz)*node_volume
+            if(.not.ieee_is_finite(node_weight) .or. node_weight<=0.0d0)cycle
+            total_weight=total_weight+node_weight
+            weighted_flow=weighted_flow+node_weight*flow_sample
+            weighted_temperature=weighted_temperature+node_weight*temperature_sample
+            valid_node_count=valid_node_count+1_8
+        enddo
+    enddo
+
+    if(total_weight>tiny(1.0d0) .and. valid_node_count>0_8)then
+        if(iswitch_v_closure_type==2)then
+            quanbo_ion_closure_parallel_flow=weighted_flow/total_weight
+        endif
+        if(iswitch_T_closure_type==2)then
+            quanbo_ion_closure_parallel_temperature=weighted_temperature/total_weight
+        endif
+        quanbo_ion_closure_from_statistics=1
+        quanbo_ion_closure_node_count=valid_node_count
+        quanbo_ion_closure_statistical_weight=total_weight
+    elseif(quanboRequireStatisticalIonClosure==1 .and. maxwellcount>0)then
+        write(*,*) 'FATAL ERROR: PIC ion closure has no statistically valid weighted nodes.'
+        error stop 171
+    endif
+
+    if(quanbo_ion_closure_from_statistics==1)then
+        write(*,'(a,i0,2(a,es12.4))') 'QuanBO-CYL PIC ion closure: nodes=', &
+            quanbo_ion_closure_node_count,', U_parallel=', &
+            quanbo_ion_closure_parallel_flow,', Ti_parallel=', &
+            quanbo_ion_closure_parallel_temperature
+    endif
+end subroutine quanbo_prepare_level2_ion_closure
+
+
 subroutine quanbo_validate_level2_background
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
+    real*8, parameter :: direct_remote_pole=4.0d6
     real*8 :: b_min,b_max,detuning_min_actual,detuning_max_actual
     real*8 :: detuning_minus_min,detuning_minus_max
-    real*8 :: thermal_speed,flow_speed,flow_ratio,doppler_span,remote_pole_error
+    real*8 :: parallel_temperature,thermal_speed,flow_speed,flow_ratio
+    real*8 :: doppler_span,remote_pole_error
     real*8 :: electron_thermal_speed,electron_flow_ratio,electron_doppler_span
     real*8 :: electron_collision_min_actual,electron_collision_max_actual
     real*8 :: electron_collision,node_collision
     integer*4 :: node_ir,node_iz
     real*8, external :: quanbo_level2_parallel_flow
+    real*8, external :: quanbo_level2_parallel_temperature
     real*8, external :: quanbo_electron_collision_frequency
 
-    if(iswitch_T_closure_type/=1)then
-        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 2 currently requires uniform Ti (closure 1).'
+    if(iswitch_T_closure_type/=1 .and. iswitch_T_closure_type/=2)then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL Level 2 requires preset or statistical Ti.'
         error stop 144
     endif
-    if(.not.ieee_is_finite(till_uni) .or. till_uni<=0.0d0)then
-        write(*,*) 'FATAL ERROR: Level-2 uniform Ti_parallel must be finite and positive.'
+    parallel_temperature=quanbo_level2_parallel_temperature()
+    if(.not.ieee_is_finite(parallel_temperature) .or. parallel_temperature<=0.0d0)then
+        write(*,*) 'FATAL ERROR: Level-2 effective Ti_parallel must be finite and positive.'
         error stop 146
     endif
-    if(quanboAssumeZeroParallelFlow/=1 .and. iswitch_v_closure_type/=1)then
-        write(*,*) 'FATAL ERROR: finite-flow Level 2 currently requires uniform velocity closure 1.'
-        write(*,*) 'Statistical U_parallel is reserved for the variable-coefficient release.'
+    if(quanboAssumeZeroParallelFlow/=1 .and. &
+        iswitch_v_closure_type/=1 .and. iswitch_v_closure_type/=2)then
+        write(*,*) 'FATAL ERROR: finite-flow Level 2 requires preset or statistical velocity.'
         error stop 145
     endif
     flow_speed=quanbo_level2_parallel_flow()
     if(.not.ieee_is_finite(flow_speed))then
-        write(*,*) 'FATAL ERROR: Level-2 uniform U_parallel must be finite.'
+        write(*,*) 'FATAL ERROR: Level-2 effective U_parallel must be finite.'
         error stop 145
     endif
-    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    thermal_speed=sqrt(2.0d0*qe_abs*parallel_temperature/mi)
     flow_ratio=flow_speed/thermal_speed
     if(.not.any(plasma_active_mask))then
         write(*,*) 'FATAL ERROR: Level 2 found no active plasma nodes.'
@@ -1582,16 +1830,24 @@ subroutine quanbo_validate_level2_background
         detuning_min_actual=min(detuning_min_actual,detuning_minus_min)
         detuning_max_actual=max(detuning_max_actual,detuning_minus_max)
     endif
+    quanbo_actual_detuning_min=detuning_min_actual
+    quanbo_actual_detuning_max=detuning_max_actual
     if(detuning_min_actual<quanbo_fit_detuning_min-quanboUniformTolerance .or. &
         detuning_max_actual>quanbo_fit_detuning_max+quanboUniformTolerance)then
-        write(*,*) 'FATAL ERROR: Level-2 local detuning exits the fitted response bank.'
+        quanbo_detuning_outside_fit=1
+        if(quanboFullAccess==1)then
+            write(*,*) 'WARNING: full_access accepts ion detuning extrapolation.'
+        else
+            write(*,*) 'FATAL ERROR: Level-2 local detuning exits the fitted response bank.'
+        endif
         write(*,*) 'actual min,max = ',detuning_min_actual,detuning_max_actual
         write(*,*) 'bank min,max   = ',quanbo_fit_detuning_min,quanbo_fit_detuning_max
-        error stop 148
+        if(quanboFullAccess/=1)error stop 148
     endif
     if(abs(flow_speed)>quanboUniformTolerance)then
         remote_pole_error=(quanbo_fit_kappa_max/ &
-            max(quanbo_fit_collision_fraction,sqrt(epsilon(1.0d0))))**2/1.0d6
+            max(quanbo_fit_collision_fraction,sqrt(epsilon(1.0d0))))**2 &
+            /direct_remote_pole
         if(remote_pole_error>0.1d0*max(quanbo_fit_max_error,1.0d-8))then
             write(*,*) 'FATAL ERROR: flowed direct-term remote pole is not accurate enough.'
             write(*,*) 'estimated error, fit error = ',remote_pole_error,quanbo_fit_max_error
@@ -1610,10 +1866,15 @@ subroutine quanbo_validate_level2_background
             quanbo_electron_fit_detuning_min-quanboUniformTolerance .or. &
             1.0d0+electron_doppler_span> &
             quanbo_electron_fit_detuning_max+quanboUniformTolerance)then
-            write(*,*) 'FATAL ERROR: electron Doppler detuning exits its fitted response bank.'
+            quanbo_detuning_outside_fit=1
+            if(quanboFullAccess==1)then
+                write(*,*) 'WARNING: full_access accepts electron detuning extrapolation.'
+            else
+                write(*,*) 'FATAL ERROR: electron Doppler detuning exits its fitted response bank.'
+            endif
             write(*,*) 'actual min,max = ',1.0d0-electron_doppler_span, &
                 1.0d0+electron_doppler_span
-            error stop 164
+            if(quanboFullAccess/=1)error stop 164
         endif
         electron_collision_min_actual=huge(1.0d0)
         electron_collision_max_actual=0.0d0
@@ -1684,6 +1945,7 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
     complex*16 :: center_coefficient,pml_q_face
     complex*16, external :: quanbo_pml_inverse_stretch
     logical, external :: quanbo_level2_is_auxiliary_domain_node
+    real*8, external :: quanbo_level2_parallel_temperature
 
     stencil_count=0
     stencil_nodes=0
@@ -1693,7 +1955,7 @@ subroutine quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count
     b_abs=b0_DC(node_ir,node_iz,4)
     b_r=b0_DC(node_ir,node_iz,1)/b_abs
     b_z=b0_DC(node_ir,node_iz,3)/b_abs
-    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    thermal_speed=sqrt(2.0d0*qe_abs*quanbo_level2_parallel_temperature()/mi)
     normalization=thermal_speed/om
 
     node_index=nz*(node_ir-1)+node_iz
@@ -1732,9 +1994,18 @@ real*8 function quanbo_level2_parallel_flow()
     if(quanboAssumeZeroParallelFlow==1)then
         quanbo_level2_parallel_flow=0.0d0
     else
-        quanbo_level2_parallel_flow=vl_in_FDFD
+        quanbo_level2_parallel_flow=quanbo_ion_closure_parallel_flow
     endif
 end function quanbo_level2_parallel_flow
+
+
+real*8 function quanbo_level2_parallel_temperature()
+    use the_whole_varibles
+    implicit none
+
+    quanbo_level2_parallel_temperature= &
+        quanbo_ion_closure_parallel_temperature
+end function quanbo_level2_parallel_temperature
 
 
 integer*4 function quanbo_level2_states_per_channel()
@@ -1819,7 +2090,7 @@ subroutine quanbo_level2_state_coefficients(state_index,pole_value,residue_value
     integer*4, intent(in) :: state_index
     integer*4 :: local_state_index,channel_index,polarization
     complex*16, intent(out) :: pole_value,residue_value
-    real*8, parameter :: direct_remote_pole=1.0d6
+    real*8, parameter :: direct_remote_pole=4.0d6
 
     call quanbo_level2_state_channel(state_index,local_state_index,channel_index, &
         polarization)
@@ -1953,10 +2224,11 @@ subroutine quanbo_level2_electron_kappa_stencil(node_ir,node_iz,orientation, &
     integer*4, intent(out) :: stencil_count,stencil_nodes(4)
     complex*16, intent(out) :: stencil_values(4)
     real*8 :: ion_thermal_speed,electron_thermal_speed,scale
+    real*8, external :: quanbo_level2_parallel_temperature
 
     call quanbo_level2_kappa_stencil(node_ir,node_iz,orientation,stencil_count, &
         stencil_nodes,stencil_values)
-    ion_thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    ion_thermal_speed=sqrt(2.0d0*qe_abs*quanbo_level2_parallel_temperature()/mi)
     electron_thermal_speed=sqrt(2.0d0*qe_abs*tell_uni/me)
     scale=electron_thermal_speed/ion_thermal_speed
     stencil_values(1:stencil_count)=scale*stencil_values(1:stencil_count)
@@ -1971,10 +2243,11 @@ subroutine quanbo_level2_electron_signed_k_stencil(node_ir,node_iz,stencil_count
     integer*4, intent(out) :: stencil_count,stencil_nodes(8)
     complex*16, intent(out) :: stencil_values(8)
     real*8 :: ion_thermal_speed,electron_thermal_speed,scale
+    real*8, external :: quanbo_level2_parallel_temperature
 
     call quanbo_level2_signed_k_stencil(node_ir,node_iz,stencil_count,stencil_nodes, &
         stencil_values)
-    ion_thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    ion_thermal_speed=sqrt(2.0d0*qe_abs*quanbo_level2_parallel_temperature()/mi)
     electron_thermal_speed=sqrt(2.0d0*qe_abs*tell_uni/me)
     scale=electron_thermal_speed/ion_thermal_speed
     stencil_values(1:stencil_count)=scale*stencil_values(1:stencil_count)
@@ -2042,6 +2315,7 @@ subroutine quanbo_assemble_level2_matrix
     integer*4, external :: quanbo_level2_ion_response_state_count
     integer*4, external :: quanbo_level2_states_per_channel
     real*8, external :: quanbo_level2_parallel_flow
+    real*8, external :: quanbo_level2_parallel_temperature
     real*8, external :: quanbo_electron_auxiliary_scale
 
     base_unknowns=3*nr*nz
@@ -2063,7 +2337,7 @@ subroutine quanbo_assemble_level2_matrix
     A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
 
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
-    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    thermal_speed=sqrt(2.0d0*qe_abs*quanbo_level2_parallel_temperature()/mi)
     flow_speed=quanbo_level2_parallel_flow()
     flow_ratio=flow_speed/thermal_speed
     electron_thermal_speed=sqrt(2.0d0*qe_abs*tell_uni/me)
@@ -2401,12 +2675,13 @@ subroutine quanbo_apply_level2_current_and_power(solution)
     integer*4, external :: quanbo_level2_response_state_count
     integer*4, external :: quanbo_level2_states_per_channel
     real*8, external :: quanbo_level2_parallel_flow
+    real*8, external :: quanbo_level2_parallel_temperature
 
     base_unknowns=3*nr*nz
     node_count=nr*nz
     response_state_count=quanbo_level2_response_state_count()
     states_per_channel=quanbo_level2_states_per_channel()
-    thermal_speed=sqrt(2.0d0*qe_abs*till_uni/mi)
+    thermal_speed=sqrt(2.0d0*qe_abs*quanbo_level2_parallel_temperature()/mi)
     flow_speed=quanbo_level2_parallel_flow()
     flow_ratio=flow_speed/thermal_speed
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
@@ -2812,6 +3087,7 @@ subroutine quanbo_record_level2_health_history
     logical :: health_exists
     character*512 :: health_path
     real*8, external :: quanbo_level2_parallel_flow
+    real*8, external :: quanbo_level2_parallel_temperature
     integer*4, external :: quanbo_level2_response_state_count
 
     if(iswitch_log/=1)return
@@ -2827,7 +3103,9 @@ subroutine quanbo_record_level2_health_history
     if(.not.health_exists .or. health_size==0_8)then
         write(health_unit,'(a)') '# QuanBO-CYL Level-2 nonuniform auxiliary-field health.'
         write(health_unit,'(a)') '# t_s maxwellcount level states linear_solver iterations ' // &
+            'full_access detuning_outside_fit kappa_outside_fit ' // &
             'detuning_min detuning_max ' // &
+            'actual_detuning_min actual_detuning_max ' // &
             'collision_fraction kappa_max fit_max_error fit_passivity_margin ' // &
             'linear_relative_residual scaled_relative_residual axis_relative_error max_auxiliary ' // &
             'max_delta_ion_current_Apm2 ion_power_W electron_power_W ' // &
@@ -2835,10 +3113,12 @@ subroutine quanbo_record_level2_health_history
             'electron_kappa_rms_max electron_out_of_band_energy_upper_bound ' // &
             'parallel_flow_mps ion_parallel_temperature_eV'
     endif
-    write(health_unit,'(es24.16e3,1x,5(i12,1x),19(es24.16e3,1x))') &
+    write(health_unit,'(es24.16e3,1x,8(i12,1x),21(es24.16e3,1x))') &
         t,maxwellcount,quanboPhysicsLevel,response_state_count, &
         health_solver,quanbo_linear_iterations, &
+        quanboFullAccess,quanbo_detuning_outside_fit,quanbo_kappa_outside_fit, &
         quanbo_fit_detuning_min,quanbo_fit_detuning_max, &
+        quanbo_actual_detuning_min,quanbo_actual_detuning_max, &
         quanbo_fit_collision_fraction,quanbo_fit_kappa_max, &
         quanbo_fit_max_error,quanbo_fit_passivity_margin, &
         fdfd_relative_residual_max,quanbo_preconditioned_residual, &
@@ -2848,6 +3128,34 @@ subroutine quanbo_record_level2_health_history
         quanbo_kappa_rms_max,quanbo_out_of_band_energy_bound_max, &
         quanbo_electron_kappa_rms_max, &
         quanbo_electron_out_of_band_energy_bound_max, &
-        quanbo_level2_parallel_flow(),till_uni
+        quanbo_level2_parallel_flow(),quanbo_level2_parallel_temperature()
     close(health_unit)
 end subroutine quanbo_record_level2_health_history
+
+
+subroutine quanbo_record_ion_closure_history
+    use the_whole_varibles
+    implicit none
+    integer*4 :: closure_unit,closure_status
+    integer(kind=8) :: closure_size
+    logical :: closure_exists
+    character*512 :: closure_path
+
+    if(iswitch_log/=1)return
+    closure_path=trim(outputDir)//'1quanbo_ion_closure_history.dat'
+    closure_size=0_8
+    inquire(file=trim(closure_path),exist=closure_exists,size=closure_size)
+    open(newunit=closure_unit,file=trim(closure_path),status='unknown', &
+        position='append',action='write',iostat=closure_status)
+    if(closure_status/=0)return
+    if(.not.closure_exists .or. closure_size==0_8)then
+        write(closure_unit,'(a)') '# t_s maxwellcount from_pic valid_nodes ' // &
+            'density_volume_weight U_parallel_mps Ti_parallel_eV'
+    endif
+    write(closure_unit,'(es24.16e3,1x,3(i12,1x),3(es24.16e3,1x))') &
+        t,maxwellcount,quanbo_ion_closure_from_statistics, &
+        quanbo_ion_closure_node_count,quanbo_ion_closure_statistical_weight, &
+        quanbo_ion_closure_parallel_flow, &
+        quanbo_ion_closure_parallel_temperature
+    close(closure_unit)
+end subroutine quanbo_record_ion_closure_history

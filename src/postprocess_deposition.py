@@ -3,8 +3,10 @@
 
 The reader opens only ``1profile_schema.dat`` (or legacy ``1parameter.dat``),
 ``plasma_N.dat`` and ``deposition_N.dat``.  It never reads replay output.
-Power-density fields already include the azimuthal 2*pi factor, so the volume
-integral used here is exactly ``trapz_z(trapz_r(q*r))``.
+Power-density fields already include the azimuthal 2*pi factor.  New-schema
+profiles are integrated with the same per-z radial finite-volume node weights
+as the field solver, followed by a trapezoid over the declared physical axial
+interval.  PML buffers are plotted but not integrated.
 """
 
 from __future__ import annotations
@@ -69,6 +71,15 @@ def require_float(values: dict[str, str], key: str) -> float:
     return value
 
 
+def optional_int(values: dict[str, str], key: str, default: int) -> int:
+    if key not in values:
+        return default
+    value = parse_number(values[key])
+    if not math.isfinite(value) or value != int(value):
+        raise ValueError(f"schema {key} must be an integer")
+    return int(value)
+
+
 def numeric_rows(text: str, nr: int, path: Path) -> list[list[float]]:
     rows: list[list[float]] = []
     for line_number, line in enumerate(text.splitlines(), start=1):
@@ -105,12 +116,62 @@ def trapz(values: Sequence[float], spacing: float) -> float:
     )
 
 
-def axial_power(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float) -> list[float]:
-    return [trapz([q * r for q, r in zip(row, radii)], dr) for row in field]
+def finite_volume_radial_weights(
+    region: Sequence[Sequence[float]], radii: Sequence[float]
+) -> list[list[float]]:
+    """Return solver-equivalent r*dr weights from each row's active wall nodes."""
+    if len(radii) < 2 or abs(radii[0]) > 1.0e-12:
+        raise ValueError("finite-volume radial integration requires an r=0 axis")
+    result: list[list[float]] = []
+    for iz, region_row in enumerate(region):
+        active = [index for index, value in enumerate(region_row) if value > 0.5]
+        weights = [0.0 for _ in radii]
+        if not active:
+            result.append(weights)
+            continue
+        last = active[-1]
+        if active != list(range(last + 1)):
+            raise ValueError(f"plasma region row {iz + 1} is not axis-connected")
+        if last < 1:
+            raise ValueError(f"plasma region row {iz + 1} has fewer than two radial nodes")
+        for index in range(last + 1):
+            lower = 0.0 if index == 0 else 0.5 * (radii[index - 1] + radii[index])
+            upper = radii[last] if index == last else 0.5 * (radii[index] + radii[index + 1])
+            weights[index] = 0.5 * (upper * upper - lower * lower)
+        result.append(weights)
+    return result
 
 
-def integrate(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float, dz: float) -> float:
-    return trapz(axial_power(field, radii, dr), dz)
+def trapezoid_radial_weights(
+    nz: int, radii: Sequence[float], count: int, dr: float
+) -> list[list[float]]:
+    """Legacy fixed-radius r*dr trapezoid weights."""
+    if count < 2 or count > len(radii):
+        raise ValueError("plasma_radial_node_count must satisfy 2 <= nrp <= nr")
+    row = [0.0 for _ in radii]
+    for index in range(count):
+        endpoint = 0.5 if index in (0, count - 1) else 1.0
+        row[index] = endpoint * radii[index] * dr
+    return [list(row) for _ in range(nz)]
+
+
+def axial_power(
+    field: Sequence[Sequence[float]], radial_weights: Sequence[Sequence[float]]
+) -> list[float]:
+    if len(field) != len(radial_weights):
+        raise ValueError("field and radial-weight row counts differ")
+    return [
+        math.fsum(value * weight for value, weight in zip(row, weights))
+        for row, weights in zip(field, radial_weights)
+    ]
+
+
+def integrate(
+    field: Sequence[Sequence[float]],
+    radial_weights: Sequence[Sequence[float]],
+    dz: float,
+) -> float:
+    return trapz(axial_power(field, radial_weights), dz)
 
 
 def add_fields(fields: Iterable[Sequence[Sequence[float]]], nz: int, nr: int) -> list[list[float]]:
@@ -128,11 +189,15 @@ def clipped(field: Sequence[Sequence[float]], positive: bool) -> list[list[float
     return [[min(value, 0.0) for value in row] for row in field]
 
 
-def power_summary(field: Sequence[Sequence[float]], radii: Sequence[float], dr: float, dz: float) -> dict[str, float]:
-    positive = integrate(clipped(field, True), radii, dr, dz)
-    negative = integrate(clipped(field, False), radii, dr, dz)
+def power_summary(
+    field: Sequence[Sequence[float]],
+    radial_weights: Sequence[Sequence[float]],
+    dz: float,
+) -> dict[str, float]:
+    positive = integrate(clipped(field, True), radial_weights, dz)
+    negative = integrate(clipped(field, False), radial_weights, dz)
     return {
-        "net_W": integrate(field, radii, dr, dz),
+        "net_W": integrate(field, radial_weights, dz),
         "positive_W": positive,
         "negative_W": negative,
         "absolute_W": positive - negative,
@@ -182,10 +247,15 @@ def load_layout(
             raise ValueError("schema deposition_species_count must be two")
         if "2pi" not in values.get("deposition_power_field", "").lower():
             raise ValueError("schema does not identify deposition as a 2*pi field")
+        nz = require_int(values, "nz")
+        power_z_first_node = optional_int(values, "power_integration_z_first_node", 1)
+        power_z_last_node = optional_int(values, "power_integration_z_last_node", nz)
+        if not (1 <= power_z_first_node < power_z_last_node <= nz):
+            raise ValueError("schema power integration z-node interval is invalid")
         return {
             "source": "profile_schema",
             "nr": require_int(values, "nr"),
-            "nz": require_int(values, "nz"),
+            "nz": nz,
             "r_start_m": require_float(values, "r_start_m"),
             "dr_m": require_float(values, "dr_m"),
             "plasma_radius_m": require_float(values, "plasma_radius_m"),
@@ -194,6 +264,12 @@ def load_layout(
             ),
             "z_start_m": require_float(values, "z_start_m"),
             "dz_m": require_float(values, "dz_m"),
+            "power_integration_z_first_node": power_z_first_node,
+            "power_integration_z_last_node": power_z_last_node,
+            "radial_integration_policy": values.get(
+                "power_integration_radial_policy",
+                "plasma_region_finite_volume_nodes",
+            ).lower(),
             "m_start": require_int(values, "deposition_m_start"),
             "m_end": require_int(values, "deposition_m_end"),
             "m_delta": require_int(values, "deposition_m_delta"),
@@ -235,6 +311,9 @@ def load_layout(
         "plasma_radial_node_count": plasma_radial_node_count,
         "z_start_m": values[7],
         "dz_m": values[8],
+        "power_integration_z_first_node": 1,
+        "power_integration_z_last_node": nz,
+        "radial_integration_policy": "fixed_radius_trapezoid_legacy",
         "m_start": m_end - mode_count + 1,
         "m_end": m_end,
         "m_delta": None,
@@ -298,7 +377,13 @@ def tick_label(value: float, step: float) -> str:
     return f"{value:.{decimals}f}"
 
 
-def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[float]], snapshot: int) -> None:
+def render_axial_svg(
+    path: Path,
+    z: Sequence[float],
+    curves: dict[str, Sequence[float]],
+    snapshot: int,
+    radial_policy: str,
+) -> None:
     width, height = 900, 520
     left, right, top, bottom = 96, 24, 48, 78
     plot_w, plot_h = width - left - right, height - top - bottom
@@ -315,7 +400,7 @@ def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[
     labels = {"plasma_total_W_per_m": "total", "ion_W_per_m": "ion", "electron_W_per_m": "electron"}
     lines = svg_header(
         "Axial signed RF power deposition",
-        f"Snapshot {snapshot}; radial trapezoid of q_2pi times r. Negative values are retained.",
+        f"Snapshot {snapshot}; radial policy {radial_policy}. Negative values are retained.",
         width,
         height,
     )
@@ -344,7 +429,7 @@ def render_axial_svg(path: Path, z: Sequence[float], curves: dict[str, Sequence[
         f'<rect x="{left}" y="{top}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#222"/>',
         f'<text x="{left + plot_w/2:.1f}" y="{height-18}" text-anchor="middle" font-family="sans-serif" font-size="15">z [m]</text>',
         f'<text x="22" y="{top + plot_h/2:.1f}" transform="rotate(-90 22 {top + plot_h/2:.1f})" text-anchor="middle" font-family="sans-serif" font-size="15">Axial deposition [W/m]</text>',
-        f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">Axial signed RF power deposition — snapshot {snapshot}</text>',
+        f'<text x="{left}" y="30" font-family="sans-serif" font-size="18" font-weight="600">Axial signed RF power deposition - snapshot {snapshot}</text>',
     ])
     legend_x = left + 12
     for index, name in enumerate(curves):
@@ -488,7 +573,6 @@ def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
     radius_tolerance = max(1.0e-12, 1.0e-8 * max(abs(expected_radius), dr))
     if abs(expected_radius - float(layout["plasma_radius_m"])) > radius_tolerance:
         raise ValueError("plasma radius is not aligned with plasma_radial_node_count")
-    r_integrated = r[:integration_nr]
     region, _density, _temperature, plasma_total = plasma
     ion_modes = deposition[:mode_count]
     electron_modes = deposition[mode_count:]
@@ -496,21 +580,37 @@ def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
     electron = add_fields(electron_modes, nz, nr)
     species_total = add_fields((ion, electron), nz, nr)
     difference = add_fields((species_total, [[-value for value in row] for row in plasma_total]), nz, nr)
-    plasma_integrated = [row[:integration_nr] for row in plasma_total]
-    ion_integrated = [row[:integration_nr] for row in ion]
-    electron_integrated = [row[:integration_nr] for row in electron]
-    species_integrated = [row[:integration_nr] for row in species_total]
-    difference_integrated = [row[:integration_nr] for row in difference]
+    radial_policy = str(layout["radial_integration_policy"])
+    if radial_policy == "plasma_region_finite_volume_nodes":
+        radial_weights = finite_volume_radial_weights(region, r)
+    elif radial_policy == "fixed_radius_trapezoid_legacy":
+        radial_weights = trapezoid_radial_weights(nz, r, integration_nr, dr)
+    else:
+        raise ValueError(f"unsupported radial integration policy: {radial_policy}")
+    integration_iz_start = int(layout["power_integration_z_first_node"]) - 1
+    integration_iz_stop = int(layout["power_integration_z_last_node"])
 
+    def physical_z(field: Sequence[Sequence[float]]) -> list[list[float]]:
+        return [list(row) for row in field[integration_iz_start:integration_iz_stop]]
+
+    plasma_integrated_physical = physical_z(plasma_total)
+    ion_integrated_physical = physical_z(ion)
+    electron_integrated_physical = physical_z(electron)
+    species_integrated_physical = physical_z(species_total)
+    difference_integrated_physical = physical_z(difference)
+    radial_weights_physical = physical_z(radial_weights)
+
+    z_physical = z[integration_iz_start:integration_iz_stop]
+    region_physical = physical_z(region)
     curves = {
-        "plasma_total_W_per_m": axial_power(plasma_integrated, r_integrated, dr),
-        "ion_W_per_m": axial_power(ion_integrated, r_integrated, dr),
-        "electron_W_per_m": axial_power(electron_integrated, r_integrated, dr),
+        "plasma_total_W_per_m": axial_power(plasma_integrated_physical, radial_weights_physical),
+        "ion_W_per_m": axial_power(ion_integrated_physical, radial_weights_physical),
+        "electron_W_per_m": axial_power(electron_integrated_physical, radial_weights_physical),
     }
     csv_path = out / f"deposition_{snapshot}_axial.csv"
     axial_svg = out / f"deposition_{snapshot}_axial.svg"
-    write_axial_csv(csv_path, z, curves)
-    render_axial_svg(axial_svg, z, curves, snapshot)
+    write_axial_csv(csv_path, z_physical, curves)
+    render_axial_svg(axial_svg, z_physical, curves, snapshot, radial_policy)
     heatmaps: dict[str, object] = {}
     for name, title, field in (
         ("total", "Total medium signed deposition", plasma_total),
@@ -518,24 +618,32 @@ def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
         ("electron", "Electron signed deposition", electron),
     ):
         path = out / f"deposition_{snapshot}_{name}_2d.svg"
-        heatmaps[name] = {"path": str(path), **render_heatmap_svg(path, title, field, region, r, z)}
+        heatmaps[name] = {
+            "path": str(path),
+            **render_heatmap_svg(
+                path,
+                title,
+                physical_z(field),
+                region_physical,
+                r,
+                z_physical,
+            ),
+        }
 
-    plasma_summary = power_summary(plasma_integrated, r_integrated, dr, dz)
-    ion_summary = power_summary(ion_integrated, r_integrated, dr, dz)
-    electron_summary = power_summary(electron_integrated, r_integrated, dr, dz)
-    species_summary = power_summary(species_integrated, r_integrated, dr, dz)
-    delta = integrate(difference_integrated, r_integrated, dr, dz)
+    plasma_summary = power_summary(plasma_integrated_physical, radial_weights_physical, dz)
+    ion_summary = power_summary(ion_integrated_physical, radial_weights_physical, dz)
+    electron_summary = power_summary(electron_integrated_physical, radial_weights_physical, dz)
+    species_summary = power_summary(species_integrated_physical, radial_weights_physical, dz)
+    delta = integrate(difference_integrated_physical, radial_weights_physical, dz)
     closure_scale = max(abs(plasma_summary["net_W"]), abs(species_summary["net_W"]), 1.0e-300)
     l1_difference = integrate(
-        [[abs(value) for value in row] for row in difference_integrated],
-        r_integrated,
-        dr,
+        [[abs(value) for value in row] for row in difference_integrated_physical],
+        radial_weights_physical,
         dz,
     )
     l1_reference = integrate(
-        [[abs(value) for value in row] for row in plasma_integrated],
-        r_integrated,
-        dr,
+        [[abs(value) for value in row] for row in plasma_integrated_physical],
+        radial_weights_physical,
         dz,
     )
     modes = []
@@ -543,9 +651,8 @@ def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
         for offset, field in enumerate(fields):
             m_value = int(layout["m_start"]) + offset
             summary = power_summary(
-                [row[:integration_nr] for row in field],
-                r_integrated,
-                dr,
+                physical_z(field),
+                radial_weights_physical,
                 dz,
             )
             modes.append({"species": species_name, "m": m_value, **summary})
@@ -561,7 +668,10 @@ def analyze(case: Path, out: Path, snapshot_request: str) -> dict[str, object]:
             "replay_read": False,
             "allowed_names": [SCHEMA_FILE, PARAMETER_FILE, plasma_path.name, deposition_path.name],
             "power_field_contains_2pi": True,
-            "integration": "trapz_z(trapz_r(q_2pi * r, dr), dz); no additional 2*pi",
+            "integration": (
+                f"{radial_policy} for q_2pi*r*dr, then trapz_z over schema "
+                "physical nodes; no additional 2*pi"
+            ),
             "visualization_outside_region": "NaN-equivalent grey mask; no interpolation",
         },
         "power": {

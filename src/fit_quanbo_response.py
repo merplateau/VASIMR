@@ -93,25 +93,57 @@ def barycentric_to_partial_fraction(
     support_f: np.ndarray,
     weights: np.ndarray,
 ) -> tuple[complex, np.ndarray, np.ndarray]:
-    """Convert the small barycentric fit to direct term, poles, residues."""
+    """Convert an AAA barycentric fit without forming high-degree polynomials.
 
-    numerator = np.poly1d([0.0j])
-    denominator = np.poly1d([0.0j])
-    for index in range(support_q.size):
-        product = np.poly1d([1.0])
-        for other in range(support_q.size):
-            if other != index:
-                product *= np.poly1d([1.0, -support_q[other]])
-        denominator += weights[index] * product
-        numerator += weights[index] * support_f[index] * product
+    Polynomial coefficient construction is catastrophically ill-conditioned
+    for the 20--24 states needed by a wide ICRH response bank.  The finite
+    poles instead solve the projected generalized eigenproblem
 
-    poles = np.roots(denominator)
-    derivative = np.polyder(denominator)
-    residues = np.asarray([numerator(pole) / derivative(pole) for pole in poles])
-    direct = 0.0j
-    if numerator.order == denominator.order:
-        direct = complex(numerator.c[0] / denominator.c[0])
-    return direct, poles, residues
+        (P^H diag(z) Q) y = pole (P^H Q) y,
+
+    where ``weights.T @ Q = 0`` and ``P^H @ ones = 0``.  Residues then follow
+    directly from numerator(pole)/denominator'(pole) in barycentric form.
+    """
+
+    support_q = np.asarray(support_q, dtype=complex)
+    support_f = np.asarray(support_f, dtype=complex)
+    weights = np.asarray(weights, dtype=complex)
+    support_count = support_q.size
+    if support_count < 2:
+        raise ValueError("a partial-fraction fit requires at least two supports")
+
+    weight_sum = np.sum(weights)
+    weight_scale = max(float(np.linalg.norm(weights)), np.finfo(float).tiny)
+    if abs(weight_sum) <= 100.0 * np.finfo(float).eps * weight_scale:
+        raise ValueError("AAA denominator has an unresolved pole at infinity")
+    direct = complex(np.sum(weights * support_f) / weight_sum)
+
+    # SVD supplies orthonormal null-space bases using the correct complex
+    # transpose conventions: weights.T @ Q = 0 and P.H @ ones = 0.
+    _u_weight, _s_weight, vh_weight = np.linalg.svd(
+        weights[None, :], full_matrices=True
+    )
+    q_basis = vh_weight.conj().T[:, 1:]
+    ones = np.ones(support_count, dtype=complex)
+    _u_one, _s_one, vh_one = np.linalg.svd(
+        ones.conj()[None, :], full_matrices=True
+    )
+    p_basis = vh_one.conj().T[:, 1:]
+    projected_mass = p_basis.conj().T @ q_basis
+    projected_operator = p_basis.conj().T @ (support_q[:, None] * q_basis)
+    if np.linalg.cond(projected_mass) >= 1.0 / math.sqrt(np.finfo(float).eps):
+        raise ValueError("ill-conditioned projected AAA pole pencil")
+    poles = np.linalg.eigvals(np.linalg.solve(projected_mass, projected_operator))
+
+    residues = np.empty(poles.size, dtype=complex)
+    for index, pole in enumerate(poles):
+        separation = pole - support_q
+        numerator = np.sum(weights * support_f / separation)
+        denominator_derivative = -np.sum(weights / separation**2)
+        residues[index] = numerator / denominator_derivative
+
+    order = np.lexsort((poles.imag, poles.real, np.abs(poles)))
+    return direct, poles[order], residues[order]
 
 
 def evaluate_partial_fraction(

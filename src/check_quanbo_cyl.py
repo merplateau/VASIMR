@@ -45,8 +45,31 @@ def check_selector_contract() -> None:
         re.search(r"namelist\s*/fdfdConfig/[\s\S]*?solverType", fdfd, re.I),
         "solverType is not exposed through fdfdConfig",
     )
-    for token in ("quanboPmlCells", "quanboPmlOrder", "quanboPmlStrength"):
+    require(
+        re.search(r"integer\*4\s*::\s*quanboFullAccess\s*=\s*0", variables, re.I),
+        "quanboFullAccess must be explicit and fail-closed by default",
+    )
+    require(
+        re.search(r"namelist\s*/fdfdConfig/[\s\S]*?quanboFullAccess", fdfd, re.I),
+        "quanboFullAccess is not exposed through fdfdConfig",
+    )
+    for token in (
+        "quanboPmlCells",
+        "quanboPmlMaxThickness",
+        "quanboPmlEffectiveCells",
+        "quanboPmlOrder",
+        "quanboPmlStrength",
+    ):
         require(token in variables and token in fdfd, f"PML control is missing {token}")
+    require(
+        re.search(
+            r"quanboPmlEffectiveCells\s*=\s*min\s*\(\s*"
+            r"quanboPmlCells\s*,\s*thickness_limited_cells\s*\)",
+            fdfd,
+            re.I,
+        ),
+        "PML cell count is no longer capped by a grid-invariant physical thickness",
+    )
     require(
         re.search(r"integer\*4\s*::\s*iswitch_kinetic_Eminus\s*=\s*0", variables, re.I),
         "kinetic Eminus must be backward-compatible and default to zero",
@@ -64,6 +87,22 @@ def check_selector_contract() -> None:
         "iswitch_electron_landau is not exposed through fdfdConfig",
     )
     require(
+        re.search(
+            r"integer\*4\s*::\s*quanboRequireStatisticalIonClosure\s*=\s*0",
+            variables,
+            re.I,
+        ),
+        "the required PIC ion closure must be opt-in and default to zero",
+    )
+    require(
+        re.search(
+            r"namelist\s*/fdfdConfig/[\s\S]*?quanboRequireStatisticalIonClosure",
+            fdfd,
+            re.I,
+        ),
+        "quanboRequireStatisticalIonClosure is not exposed through fdfdConfig",
+    )
+    require(
         re.search(r"case\s*\(\s*0\s*\)[\s\S]*?call\s+maxwell_FDFD", quanbo, re.I),
         "solverType=0 no longer dispatches to the historical FDFD solver",
     )
@@ -75,6 +114,14 @@ def check_selector_contract() -> None:
         "quanboPhysicsLevel<0 .or. quanboPhysicsLevel>2" in fdfd,
         "unvalidated kinetic levels above Level 2 are not fail-closed",
     )
+    for token in (
+        "full_access accepts ion detuning extrapolation",
+        "full_access accepts ion kappa-band extrapolation",
+        "if(quanboFullAccess/=1)error stop 148",
+        "if(quanboFullAccess/=1)error stop 150",
+        "detuning_outside_fit kappa_outside_fit",
+    ):
+        require(token in quanbo, f"full_access audit contract is missing {token}")
     require(
         re.search(
             r"requested_dielectric\s*=\s*iswitch_dielectric[\s\S]*?"
@@ -220,6 +267,12 @@ def check_even_physical_branch_contract() -> None:
         "bidirectional_relative_error",
     ):
         require(gate in fitter, f"response fitter is missing the {gate} gate")
+    for token in (
+        "projected generalized eigenproblem",
+        "weights[None, :]",
+        "denominator_derivative",
+    ):
+        require(token in fitter, f"stable AAA partial-fraction conversion is missing {token}")
 
 
 def check_unified_pml_continuation() -> None:
@@ -390,7 +443,13 @@ def check_level2_runtime_contract() -> None:
         "quanbo_level2_signed_k_stencil",
         "quanbo_level2_doppler_stencil",
         "Q_l=Kappa_h^2-P_l*(d-u*K_h)^2",
-        "finite-flow Level 2 currently requires uniform velocity closure 1",
+        "finite-flow Level 2 requires preset or statistical velocity",
+        "quanbo_prepare_level2_ion_closure",
+        "n_depo(node_ir,node_iz)*node_volume",
+        "nu_depo(node_ir,node_iz,6)",
+        "t_depo(node_ir,node_iz,1)",
+        "quanbo_ion_closure_from_statistics",
+        "quanbo_record_ion_closure_history",
         "quanbo_level2_state_channel",
         "1+iswitch_kinetic_Eminus",
         "dble(polarization)*q_mass_i*b_abs/om",
@@ -401,6 +460,7 @@ def check_level2_runtime_contract() -> None:
         "quanboElectronCollisionFractionOverride*om",
         "A_e*A_e",
         "G(y)/d",
+        "direct_remote_pole=4.0d6",
         "right_preconditioning=iswitch_electron_landau==1",
         "Approximate block-LDU inverse",
         "cold_field_csr",
@@ -410,6 +470,15 @@ def check_level2_runtime_contract() -> None:
         "quanboMaxOutOfBandEnergyFraction=0.6d0" in variables
         and "quanboMaxOutOfBandEnergyFraction=0.6d0" in fdfd,
         "the fitted-band energy gate is not fail-closed by default",
+    )
+    require(
+        re.search(
+            r"quanboRequireStatisticalIonClosure==1[\s\S]{0,180}"
+            r"quanbo_ion_closure_from_statistics/=1\)state_power_on_off=0\.0d0",
+            variables,
+            re.I,
+        ),
+        "RF is not gated until an actual PIC ion statistic has reached Level 2",
     )
     for token in (
         "quanbo-cyl-scaled-response-bank-v2",

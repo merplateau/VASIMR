@@ -176,7 +176,7 @@ def main() -> None:
 
     fig.suptitle(
         "VASIMR ICRH — 2-D paper auxiliary-field model\n"
-        rf"J=8, $N_H$=8; residual={residual:.2e}; "
+        rf"grid={nr}$\times${nz}; J=8, $N_H$=8; residual={residual:.2e}; "
         rf"$P_i$={ion_power:.4f} W, $P_e$={electron_power:.4f} W at 1 A; "
         rf"$k_{{L,\rm rms}}$={k_rms:.2f} m$^{{-1}}$, high-k bound={100*high_k_bound:.2f}%",
         fontsize=14,

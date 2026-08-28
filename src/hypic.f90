@@ -248,6 +248,15 @@ module the_whole_varibles
     real*8 :: quanbo_paper_flow_min=0.0d0,quanbo_paper_flow_max=0.0d0
     real*8 :: quanbo_paper_anisotropy_min=0.0d0
     real*8 :: quanbo_paper_anisotropy_max=0.0d0
+    ! Level-3 axis audit.  The axis is a zero-measure continuum boundary, but
+    ! its finite-volume diagnostic node must still use the kinetic E+ limit.
+    real*8 :: quanbo_paper_axis_delta_power=0.0d0
+    real*8 :: quanbo_paper_axis_total_power=0.0d0
+    real*8 :: quanbo_paper_axis_power_min=0.0d0
+    real*8 :: quanbo_paper_axis_power_max=0.0d0
+    real*8 :: quanbo_paper_axis_auxiliary_peak=0.0d0
+    real*8 :: quanbo_paper_axis_auxiliary_regularity_error=0.0d0
+    integer*4 :: quanbo_paper_axis_negative_nodes=0
     integer*4 :: quanbo_electron_fit_state_count=0
     real*8 :: quanbo_electron_fit_detuning_min=0.0d0
     real*8 :: quanbo_electron_fit_detuning_max=0.0d0

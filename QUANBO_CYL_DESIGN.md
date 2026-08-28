@@ -491,6 +491,16 @@ chi_plus Eplus = (omega_pi^2/omega^2)
 平方产生的棋盘格零点。Maxwell、`K_parallel` 和 `L_parallel` 共用同一轴向
 复坐标 PML。
 
+Level 3 在轴线上不回退到冷介质。对 `|m|=1`，若 `m B_Z<0`，可在轴上非零的
+`Eplus`、`Wbar_j` 和 `Phibar_jl` 采用二阶偶正则条件
+`3 f_0-4 f_1+f_2=0`；另一螺旋分量在轴上显式为零。轴线的
+`K_parallel sum_j b_j Wbar_j` 使用前两个非轴节点的同阶平滑极限，随后按与
+非轴节点完全相同的热响应公式回写电流和有符号沉积。径向质量使用控制体的
+真实环面积（轴控制体面积非零），因此 `K_parallel` 的质量伴随关系和
+`L_parallel` 的能量形式在包含轴边界列时仍保持一致。程序把轴线热修正功率、
+总沉积功率、沉积极值、负值节点数及辅助场正则残差写入
+`1quanbo_paper_axis_history.dat`。
+
 系数文件 `examples/quanbo/paper_eplus_j8_h8_k2_250.dat` 含 Xie 的因果 J=8
 极点和 `N_H=8` 的正 Helmholtz 拟合，物理波数带为 `2--250 m^-1`。运行时会
 重新检查极点因果性、三个冷极限矩、正 `alpha/beta` 和拟合误差。每个极点的

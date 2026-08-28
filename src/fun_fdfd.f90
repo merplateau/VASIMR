@@ -1843,7 +1843,13 @@ subroutine totalsolve
     End DO
 
     e_int(2:nr,1:nz,1)=(0.5D0+0.0D0*i)*(e_m(2:nr,1:nz,1)+e_m(1:nr-1,1:nz,1))
-    e_int(1,1:nz,1)=e_m(1,1:nz,1)
+    if(abs(m)==1 .and. nr>=2)then
+        ! Er is radially staggered.  The physical |m|=1 axis value is the
+        ! same second-order extrapolation used by the Maxwell regularity row.
+        e_int(1,1:nz,1)=1.5d0*e_m(1,1:nz,1)-0.5d0*e_m(2,1:nz,1)
+    else
+        e_int(1,1:nz,1)=e_m(1,1:nz,1)
+    endif
 
     e_int(1:nr,1:nz,2)=e_m(1:nr,1:nz,2)
 

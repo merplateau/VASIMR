@@ -3254,6 +3254,13 @@ subroutine maxwell_quanbo_cyl_paper_eplus
     base_unknowns=3*nr*nz
     quanbo_auxiliary_peak=0.0d0
     quanbo_delta_current_peak=0.0d0
+    quanbo_paper_axis_delta_power=0.0d0
+    quanbo_paper_axis_total_power=0.0d0
+    quanbo_paper_axis_power_min=0.0d0
+    quanbo_paper_axis_power_max=0.0d0
+    quanbo_paper_axis_auxiliary_peak=0.0d0
+    quanbo_paper_axis_auxiliary_regularity_error=0.0d0
+    quanbo_paper_axis_negative_nodes=0
     quanbo_linear_iterations=0
     quanbo_preconditioned_residual=0.0d0
     quanbo_kappa_rms_max=0.0d0
@@ -3280,6 +3287,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         call quanbo_solve_linear_system(A_quanbo,quanbo_solution,quanbo_rhs)
         quanbo_auxiliary_peak=max(quanbo_auxiliary_peak, &
             maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n))))
+        call quanbo_audit_paper_axis_auxiliary(quanbo_solution)
         if(maxwellcount==0)then
             write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL paper E+ mode ',m, &
                 ': max|E dof|=',maxval(abs(quanbo_solution(1:base_unknowns))), &
@@ -3312,12 +3320,14 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         if(quanboFullAccess/=1)error stop 181
     endif
     call quanbo_rebuild_power_ledger
+    call quanbo_audit_paper_axis_power
     call update_and_calculate
     call record_antenna_source_history
     maxwellcount=maxwellcount+1
     call record_loading_history(2)
     call record_dielectric_health_history
     call quanbo_record_paper_eplus_health_history
+    call quanbo_record_paper_axis_history
     if(dev_Only4CalE==1)call dev_FDFD_post
     call find_func_cputime_2_of_2(func_time(9))
 end subroutine maxwell_quanbo_cyl_paper_eplus
@@ -3426,6 +3436,7 @@ subroutine quanbo_validate_paper_eplus_background
     implicit none
     integer*4 :: node_ir,node_iz,valid_nodes
     real*8 :: t_parallel,t_perp,flow_speed,anisotropy,scale
+    real*8 :: axis_b_abs,axis_b_r,axis_b_z,axis_b_z_sign
 
     if(iswitch_kinetic_Eminus/=0 .or. iswitch_electron_landau/=0)then
         write(*,*) 'FATAL ERROR: Level 3 permits kinetic ions only in the E+ channel.'
@@ -3439,6 +3450,10 @@ subroutine quanbo_validate_paper_eplus_background
         write(*,*) 'FATAL ERROR: paper E+ run requires a completed PIC moment snapshot.'
         error stop 184
     endif
+    if(nr<3)then
+        write(*,*) 'FATAL ERROR: paper E+ axis closure requires at least three radial nodes.'
+        error stop 193
+    endif
     valid_nodes=0
     quanbo_paper_temperature_parallel_min=huge(1.0d0)
     quanbo_paper_temperature_parallel_max=-huge(1.0d0)
@@ -3448,7 +3463,7 @@ subroutine quanbo_validate_paper_eplus_background
     quanbo_paper_flow_max=-huge(1.0d0)
     quanbo_paper_anisotropy_min=huge(1.0d0)
     quanbo_paper_anisotropy_max=-huge(1.0d0)
-    do node_ir=2,nr-1
+    do node_ir=1,nr-1
         do node_iz=2,nz-1
             ! FindRegion is constructed later by the mode-specific Maxwell
             ! assembly; the geometry mask is already final here.
@@ -3480,6 +3495,28 @@ subroutine quanbo_validate_paper_eplus_background
         write(*,*) 'FATAL ERROR: paper E+ run found no active plasma nodes.'
         error stop 186
     endif
+    axis_b_z_sign=0.0d0
+    do node_iz=2,nz-1
+        if(.not.plasma_active_mask(1,node_iz))cycle
+        axis_b_abs=b0_DC(1,node_iz,4)
+        if(axis_b_abs<=tiny(1.0d0))then
+            write(*,*) 'FATAL ERROR: paper E+ axis intersects a magnetic null at iz=',node_iz
+            error stop 194
+        endif
+        axis_b_r=b0_DC(1,node_iz,1)/axis_b_abs
+        axis_b_z=b0_DC(1,node_iz,3)/axis_b_abs
+        if(abs(axis_b_r)>1.0d-12)then
+            write(*,*) 'FATAL ERROR: paper E+ cylindrical axis requires b_r=0 at iz=',node_iz
+            write(*,*) 'normalized b_r = ',axis_b_r
+            error stop 195
+        endif
+        if(axis_b_z_sign==0.0d0)then
+            axis_b_z_sign=sign(1.0d0,axis_b_z)
+        elseif(axis_b_z*axis_b_z_sign<=0.0d0)then
+            write(*,*) 'FATAL ERROR: paper E+ axis B_z reverses sign inside the response domain.'
+            error stop 196
+        endif
+    enddo
     scale=max(1.0d0,abs(quanbo_paper_temperature_parallel_min), &
         abs(quanbo_paper_temperature_parallel_max))
     if(quanbo_paper_temperature_parallel_max- &
@@ -3526,6 +3563,122 @@ integer*4 function quanbo_paper_state_unknown(state_index,node_index)
 end function quanbo_paper_state_unknown
 
 
+logical function quanbo_paper_axis_mode_active(node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_iz
+    real*8 :: b_abs,b_z
+
+    quanbo_paper_axis_mode_active=.false.
+    if(node_iz<1 .or. node_iz>nz)return
+    if(abs(m)/=1)return
+    b_abs=b0_DC(1,node_iz,4)
+    if(b_abs<=tiny(1.0d0))return
+    b_z=b0_DC(1,node_iz,3)/b_abs
+    ! At r=0, E_theta=i*m*E_r and therefore
+    ! E_plus=(b_z-m)E_r/sqrt(2).  The helicity opposite to B_z is finite;
+    ! the other helicity is a homogeneous Dirichlet auxiliary boundary.
+    quanbo_paper_axis_mode_active=dble(m)*b_z<0.0d0
+end function quanbo_paper_axis_mode_active
+
+
+logical function quanbo_paper_is_interior(node_ir,node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    logical, external :: quanbo_level2_is_interior
+
+    quanbo_paper_is_interior=.false.
+    if(node_ir<1 .or. node_ir>nr .or. node_iz<1 .or. node_iz>nz)return
+    ! The cylindrical axis is a regularity boundary, not a positive-measure
+    ! interior PDE row.  Its finite E+ auxiliary value is supplied by a
+    ! second-order even boundary equation in the Level-3 assembly.
+    quanbo_paper_is_interior=quanbo_level2_is_interior(node_ir,node_iz)
+end function quanbo_paper_is_interior
+
+
+logical function quanbo_paper_is_auxiliary_domain_node(node_ir,node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    logical, external :: quanbo_level2_is_auxiliary_domain_node
+
+    quanbo_paper_is_auxiliary_domain_node=.false.
+    if(node_ir<1 .or. node_ir>nr .or. node_iz<1 .or. node_iz>nz)return
+    if(node_ir>1)then
+        quanbo_paper_is_auxiliary_domain_node= &
+            quanbo_level2_is_auxiliary_domain_node(node_ir,node_iz)
+        return
+    endif
+    ! Keep an explicit zero-valued axis boundary unknown for helicities whose
+    ! regular limit vanishes.  This lets the adjacent L_parallel energy row
+    ! see the correct Dirichlet value instead of an artificial zero flux.
+    if(.not.plasma_active_mask(node_ir,node_iz))return
+    quanbo_paper_is_auxiliary_domain_node=FindRegion(node_ir,node_iz)==1
+end function quanbo_paper_is_auxiliary_domain_node
+
+
+real*8 function quanbo_paper_radial_mass(node_ir,node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+
+    quanbo_paper_radial_mass=plasma_node_area(node_ir,node_iz)
+    if(quanbo_paper_radial_mass<=tiny(1.0d0))then
+        write(*,*) 'FATAL ERROR: nonpositive paper radial mass at ir,iz=', &
+            node_ir,node_iz
+        error stop 191
+    endif
+end function quanbo_paper_radial_mass
+
+
+subroutine quanbo_paper_eplus_source_stencil(node_ir,node_iz,stencil_count, &
+    stencil_columns,stencil_weights)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    integer*4, intent(out) :: stencil_count,stencil_columns(5)
+    complex*16, intent(out) :: stencil_weights(5)
+    integer*4 :: node_index,neighbor_index
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
+    logical, external :: quanbo_paper_is_interior
+
+    stencil_count=0
+    stencil_columns=0
+    stencil_weights=(0.0d0,0.0d0)
+    if(.not.quanbo_paper_is_interior(node_ir,node_iz))return
+    b_abs=b0_DC(node_ir,node_iz,4)
+    if(b_abs<=tiny(1.0d0))return
+    b_r=b0_DC(node_ir,node_iz,1)/b_abs
+    b_z=b0_DC(node_ir,node_iz,3)/b_abs
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    node_index=nz*(node_ir-1)+node_iz
+    if(node_ir==1)then
+        if(nr<2)then
+            write(*,*) 'FATAL ERROR: paper axis projection requires nr>=2.'
+            error stop 192
+        endif
+        ! Er is staggered.  Use Er(0)=3/2 Er_1/2-1/2 Er_3/2, exactly the
+        ! extrapolation in the |m|=1 Maxwell regularity condition.
+        stencil_count=3
+        stencil_columns(1)=3*node_index-2
+        stencil_columns(2)=3*(node_index+nz)-2
+        stencil_columns(3)=3*node_index-1
+        stencil_weights(1)=dcmplx(1.5d0*b_z*inverse_sqrt_two,0.0d0)
+        stencil_weights(2)=dcmplx(-0.5d0*b_z*inverse_sqrt_two,0.0d0)
+        stencil_weights(3)=i*inverse_sqrt_two
+    else
+        neighbor_index=node_index-nz
+        stencil_count=5
+        stencil_columns=(/3*node_index-2,3*neighbor_index-2, &
+            3*node_index-1,3*node_index,3*(node_index-1)/)
+        stencil_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
+        stencil_weights(3)=i*inverse_sqrt_two
+        stencil_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
+    endif
+end subroutine quanbo_paper_eplus_source_stencil
+
+
 subroutine quanbo_paper_d_stencil(node_ir,node_iz,orientation,stencil_count, &
     stencil_nodes,stencil_values)
     use the_whole_varibles
@@ -3537,12 +3690,12 @@ subroutine quanbo_paper_d_stencil(node_ir,node_iz,orientation,stencil_count, &
     real*8 :: b_abs,b_r,b_z
     complex*16 :: center_coefficient,pml_q_face
     complex*16, external :: quanbo_pml_inverse_stretch
-    logical, external :: quanbo_level2_is_auxiliary_domain_node
+    logical, external :: quanbo_paper_is_auxiliary_domain_node
 
     stencil_count=0
     stencil_nodes=0
     stencil_values=(0.0d0,0.0d0)
-    if(.not.quanbo_level2_is_auxiliary_domain_node(node_ir,node_iz))return
+    if(.not.quanbo_paper_is_auxiliary_domain_node(node_ir,node_iz))return
     if(orientation/=1 .and. orientation/=-1)return
     b_abs=b0_DC(node_ir,node_iz,4)
     if(b_abs<=tiny(1.0d0))return
@@ -3553,7 +3706,7 @@ subroutine quanbo_paper_d_stencil(node_ir,node_iz,orientation,stencil_count, &
 
     neighbor_ir=node_ir+orientation
     neighbor_iz=node_iz
-    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
+    if(quanbo_paper_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
         stencil_count=stencil_count+1
         stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
         stencil_values(stencil_count)=dcmplx(orientation*b_r/dr,0.0d0)
@@ -3561,7 +3714,7 @@ subroutine quanbo_paper_d_stencil(node_ir,node_iz,orientation,stencil_count, &
     endif
     neighbor_ir=node_ir
     neighbor_iz=node_iz+orientation
-    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
+    if(quanbo_paper_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
         pml_q_face=quanbo_pml_inverse_stretch( &
             dble(node_iz)+0.5d0*dble(orientation))
         stencil_count=stencil_count+1
@@ -3584,18 +3737,19 @@ subroutine quanbo_paper_signed_k_stencil(node_ir,node_iz,stencil_count, &
     integer*4, intent(in) :: node_ir,node_iz
     integer*4, intent(out) :: stencil_count,stencil_nodes(8)
     complex*16, intent(out) :: stencil_values(8)
-    integer*4 :: local_count,local_nodes(4),candidate_nodes(3)
+    integer*4 :: local_count,local_nodes(4),candidate_nodes(3),candidate_count
     integer*4 :: local_index,candidate_index,candidate_ir,candidate_iz
     integer*4 :: node_index,matched_index
     complex*16 :: local_values(4),coefficient
     real*8 :: mass_ratio
-    logical, external :: quanbo_level2_is_interior
-    logical, external :: quanbo_level2_is_auxiliary_domain_node
+    real*8, external :: quanbo_paper_radial_mass
+    logical, external :: quanbo_paper_is_interior
+    logical, external :: quanbo_paper_is_auxiliary_domain_node
 
     stencil_count=0
     stencil_nodes=0
     stencil_values=(0.0d0,0.0d0)
-    if(.not.quanbo_level2_is_interior(node_ir,node_iz))return
+    if(.not.quanbo_paper_is_interior(node_ir,node_iz))return
     node_index=nz*(node_ir-1)+node_iz
 
     ! K_h=-i/2(D_+-D_+^dagger_M), exactly Eq. (rz_discrete_parallel_operators).
@@ -3604,16 +3758,26 @@ subroutine quanbo_paper_signed_k_stencil(node_ir,node_iz,stencil_count, &
         coefficient=-0.5d0*i*local_values(local_index)
         call add_value(local_nodes(local_index),coefficient)
     enddo
-    candidate_nodes=(/node_index,nz*(node_ir-2)+node_iz,node_index-1/)
-    do candidate_index=1,3
+    candidate_count=1
+    candidate_nodes(1)=node_index
+    if(node_ir>1)then
+        candidate_count=candidate_count+1
+        candidate_nodes(candidate_count)=node_index-nz
+    endif
+    if(node_iz>1)then
+        candidate_count=candidate_count+1
+        candidate_nodes(candidate_count)=node_index-1
+    endif
+    do candidate_index=1,candidate_count
         candidate_ir=(candidate_nodes(candidate_index)-1)/nz+1
         candidate_iz=candidate_nodes(candidate_index)-nz*(candidate_ir-1)
-        if(.not.quanbo_level2_is_auxiliary_domain_node(candidate_ir,candidate_iz))cycle
+        if(.not.quanbo_paper_is_auxiliary_domain_node(candidate_ir,candidate_iz))cycle
         call quanbo_paper_d_stencil(candidate_ir,candidate_iz,1,local_count, &
             local_nodes,local_values)
         do local_index=1,local_count
             if(local_nodes(local_index)/=node_index)cycle
-            mass_ratio=r(candidate_ir)/r(node_ir)
+            mass_ratio=quanbo_paper_radial_mass(candidate_ir,candidate_iz) &
+                /quanbo_paper_radial_mass(node_ir,node_iz)
             ! Analytic transpose preserves the complex-coordinate PML map.
             coefficient=0.5d0*i*mass_ratio*local_values(local_index)
             call add_value(candidate_nodes(candidate_index),coefficient)
@@ -3642,17 +3806,53 @@ contains
 end subroutine quanbo_paper_signed_k_stencil
 
 
+subroutine quanbo_paper_axis_signed_sum_w(solution,node_iz,signed_sum_w)
+    use the_whole_varibles
+    implicit none
+    complex*16, intent(in) :: solution(A_quanbo.n)
+    integer*4, intent(in) :: node_iz
+    complex*16, intent(out) :: signed_sum_w
+    integer*4 :: sample_ir,signed_count,signed_nodes(8),signed_index
+    integer*4 :: jpole_index,w_state
+    real*8 :: extrapolation_weight
+    complex*16 :: signed_values(8),sample_value
+    integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
+
+    signed_sum_w=(0.0d0,0.0d0)
+    do sample_ir=2,3
+        if(sample_ir==2)then
+            extrapolation_weight=4.0d0/3.0d0
+        else
+            extrapolation_weight=-1.0d0/3.0d0
+        endif
+        call quanbo_paper_signed_k_stencil(sample_ir,node_iz,signed_count, &
+            signed_nodes,signed_values)
+        sample_value=(0.0d0,0.0d0)
+        do signed_index=1,signed_count
+            do jpole_index=1,quanbo_fit_state_count
+                w_state=quanbo_paper_w_state(jpole_index)
+                sample_value=sample_value+signed_values(signed_index) &
+                    *quanbo_fit_residue(jpole_index) &
+                    *solution(quanbo_paper_state_unknown(w_state, &
+                        signed_nodes(signed_index)))
+            enddo
+        enddo
+        signed_sum_w=signed_sum_w+extrapolation_weight*sample_value
+    enddo
+end subroutine quanbo_paper_axis_signed_sum_w
+
+
 subroutine quanbo_assemble_paper_eplus_matrix
     use the_whole_varibles
     implicit none
     integer*4 :: base_unknowns,node_count,total_states,total_unknowns,capacity
     integer*4 :: node_ir,node_iz,node_index,neighbor_index
     integer*4 :: jpole_index,helmholtz_index,w_state,phi_state
-    integer*4 :: auxiliary_row,auxiliary_column,source_index,output_index
+    integer*4 :: auxiliary_row,auxiliary_column,source_index,output_index,source_count
     integer*4 :: source_columns(5),output_rows(5)
     integer*4 :: signed_count,signed_nodes(8),signed_index
     integer*4 :: d_count,d_nodes(4),d_row,d_column,row_ir,row_iz,orientation
-    integer(kind=8) :: interior_count,capacity_estimate
+    integer(kind=8) :: interior_count,axis_regularity_count,capacity_estimate
     complex*16 :: source_weights(5),output_weights(5),signed_values(8)
     complex*16 :: d_values(4),pole_value,residue_value
     complex*16 :: chi_cold,field_line_theta_current,coupling,operator_value
@@ -3660,7 +3860,9 @@ subroutine quanbo_assemble_paper_eplus_matrix
     real*8 :: t_parallel,t_perp,thermal_speed,flow_speed,anisotropy
     real*8 :: alpha_sum,omega_pi_squared,response_scale,c0,mass_ratio
     logical :: output_active(5)
-    logical, external :: quanbo_level2_is_interior
+    logical, external :: quanbo_level2_is_interior,quanbo_paper_is_interior
+    logical, external :: quanbo_paper_axis_mode_active
+    real*8, external :: quanbo_paper_radial_mass
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_phi_state
     integer*4, external :: quanbo_paper_state_unknown
 
@@ -3669,12 +3871,20 @@ subroutine quanbo_assemble_paper_eplus_matrix
     total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
     total_unknowns=base_unknowns+total_states*node_count
     interior_count=0_8
+    axis_regularity_count=0_8
     do node_ir=1,nr
         do node_iz=1,nz
-            if(quanbo_level2_is_interior(node_ir,node_iz))interior_count=interior_count+1_8
+            if(quanbo_paper_is_interior(node_ir,node_iz))interior_count=interior_count+1_8
+            if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
+                plasma_active_mask(node_ir,node_iz) .and. &
+                FindRegion(node_ir,node_iz)==1 .and. &
+                quanbo_paper_axis_mode_active(node_iz))then
+                axis_regularity_count=axis_regularity_count+1_8
+            endif
         enddo
     enddo
     capacity_estimate=int(A_helicon.nzmax,8)+int(total_states,8)*int(node_count,8) &
+        +2_8*int(total_states,8)*axis_regularity_count &
         +interior_count*(64_8+72_8*int(quanbo_fit_state_count,8) &
         +26_8*int(quanbo_fit_state_count,8)*int(quanbo_paper_helmholtz_count,8))
     if(capacity_estimate>int(huge(capacity),8))then
@@ -3704,8 +3914,27 @@ subroutine quanbo_assemble_paper_eplus_matrix
             do node_iz=1,nz
                 node_index=nz*(node_ir-1)+node_iz
                 auxiliary_row=quanbo_paper_state_unknown(w_state,node_index)
-                if(.not.quanbo_level2_is_interior(node_ir,node_iz))then
-                    call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                if(.not.quanbo_paper_is_interior(node_ir,node_iz))then
+                    if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
+                        plasma_active_mask(node_ir,node_iz) .and. &
+                        FindRegion(node_ir,node_iz)==1 .and. &
+                        quanbo_paper_axis_mode_active(node_iz))then
+                        ! Even finite helicity: d_r W=0 with a second-order
+                        ! one-sided axis row, 3 W_0-4 W_1+W_2=0.
+                        call setTriplet(auxiliary_row,auxiliary_row, &
+                            (3.0d0,0.0d0),A_quanbo)
+                        auxiliary_column=quanbo_paper_state_unknown(w_state, &
+                            node_index+nz)
+                        call setTriplet(auxiliary_row,auxiliary_column, &
+                            (-4.0d0,0.0d0),A_quanbo)
+                        auxiliary_column=quanbo_paper_state_unknown(w_state, &
+                            node_index+2*nz)
+                        call setTriplet(auxiliary_row,auxiliary_column, &
+                            (1.0d0,0.0d0),A_quanbo)
+                    else
+                        call setTriplet(auxiliary_row,auxiliary_row, &
+                            (1.0d0,0.0d0),A_quanbo)
+                    endif
                     cycle
                 endif
                 b_abs=b0_DC(node_ir,node_iz,4)
@@ -3734,13 +3963,9 @@ subroutine quanbo_assemble_paper_eplus_matrix
                         *quanbo_paper_beta(helmholtz_index)**2
                     call setTriplet(auxiliary_row,auxiliary_column,coupling,A_quanbo)
                 enddo
-                neighbor_index=node_index-nz
-                source_columns=(/3*node_index-2,3*neighbor_index-2, &
-                    3*node_index-1,3*node_index,3*(node_index-1)/)
-                source_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
-                source_weights(3)=i*inverse_sqrt_two
-                source_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
-                do source_index=1,5
+                call quanbo_paper_eplus_source_stencil(node_ir,node_iz,source_count, &
+                    source_columns,source_weights)
+                do source_index=1,source_count
                     call setTriplet(auxiliary_row,source_columns(source_index), &
                         -source_weights(source_index),A_quanbo)
                 enddo
@@ -3757,7 +3982,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
                 do node_iz=1,nz
                     node_index=nz*(node_ir-1)+node_iz
                     auxiliary_row=quanbo_paper_state_unknown(phi_state,node_index)
-                    if(quanbo_level2_is_interior(node_ir,node_iz))then
+                    if(quanbo_paper_is_interior(node_ir,node_iz))then
                         call setTriplet(auxiliary_row,auxiliary_row, &
                             dcmplx(quanbo_paper_beta(helmholtz_index)**2,0.0d0), &
                             A_quanbo)
@@ -3765,7 +3990,24 @@ subroutine quanbo_assemble_paper_eplus_matrix
                         call setTriplet(auxiliary_row,auxiliary_column,(-1.0d0,0.0d0), &
                             A_quanbo)
                     else
-                        call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                        if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
+                            plasma_active_mask(node_ir,node_iz) .and. &
+                            FindRegion(node_ir,node_iz)==1 .and. &
+                            quanbo_paper_axis_mode_active(node_iz))then
+                            call setTriplet(auxiliary_row,auxiliary_row, &
+                                (3.0d0,0.0d0),A_quanbo)
+                            auxiliary_column=quanbo_paper_state_unknown(phi_state, &
+                                node_index+nz)
+                            call setTriplet(auxiliary_row,auxiliary_column, &
+                                (-4.0d0,0.0d0),A_quanbo)
+                            auxiliary_column=quanbo_paper_state_unknown(phi_state, &
+                                node_index+2*nz)
+                            call setTriplet(auxiliary_row,auxiliary_column, &
+                                (1.0d0,0.0d0),A_quanbo)
+                        else
+                            call setTriplet(auxiliary_row,auxiliary_row, &
+                                (1.0d0,0.0d0),A_quanbo)
+                        endif
                     endif
                 enddo
             enddo
@@ -3775,15 +4017,16 @@ subroutine quanbo_assemble_paper_eplus_matrix
     ! Independent nonnegative L_parallel.  It deliberately is not K_h^dag K_h.
     do node_ir=2,nr-1
         do node_iz=2,nz-1
-            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(.not.quanbo_paper_is_interior(node_ir,node_iz))cycle
             do orientation=-1,1,2
                 call quanbo_paper_d_stencil(node_ir,node_iz,orientation,d_count, &
                     d_nodes,d_values)
                 do d_row=1,d_count
                     row_ir=(d_nodes(d_row)-1)/nz+1
                     row_iz=d_nodes(d_row)-nz*(row_ir-1)
-                    if(.not.quanbo_level2_is_interior(row_ir,row_iz))cycle
-                    mass_ratio=r(node_ir)/r(row_ir)
+                    if(.not.quanbo_paper_is_interior(row_ir,row_iz))cycle
+                    mass_ratio=quanbo_paper_radial_mass(node_ir,node_iz) &
+                        /quanbo_paper_radial_mass(row_ir,row_iz)
                     do d_column=1,d_count
                         operator_value=0.5d0*mass_ratio*d_values(d_row)*d_values(d_column)
                         do jpole_index=1,quanbo_fit_state_count
@@ -3888,16 +4131,23 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,t_parallel,t_perp
     real*8 :: anisotropy,flow_speed,c0,omega_pi_squared,response_scale
     real*8 :: node_power,z_node
-    logical, external :: quanbo_level2_is_interior,quanbo_pml_physical_node
+    logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
+    logical, external :: quanbo_paper_axis_mode_active
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
 
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
     allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
     delta_current=(0.0d0,0.0d0)
     delta_power_component=(0.0d0,0.0d0)
-    do node_ir=2,nr-1
+    do node_ir=1,nr-1
         do node_iz=2,nz-1
-            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(node_ir==1)then
+                if(.not.plasma_active_mask(node_ir,node_iz))cycle
+                if(FindRegion(node_ir,node_iz)/=1)cycle
+                if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
+            elseif(.not.quanbo_paper_is_interior(node_ir,node_iz))then
+                cycle
+            endif
             node_index=nz*(node_ir-1)+node_iz
             b_abs=b0_DC(node_ir,node_iz,4)
             b_r=b0_DC(node_ir,node_iz,1)/b_abs
@@ -3915,18 +4165,22 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
                 sum_w=sum_w+quanbo_fit_residue(jpole_index) &
                     *solution(quanbo_paper_state_unknown(w_state,node_index))
             enddo
-            call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
-                signed_nodes,signed_values)
-            signed_sum_w=(0.0d0,0.0d0)
-            do signed_index=1,signed_count
-                do jpole_index=1,quanbo_fit_state_count
-                    w_state=quanbo_paper_w_state(jpole_index)
-                    signed_sum_w=signed_sum_w+signed_values(signed_index) &
-                        *quanbo_fit_residue(jpole_index) &
-                        *solution(quanbo_paper_state_unknown(w_state, &
-                            signed_nodes(signed_index)))
+            if(node_ir==1)then
+                call quanbo_paper_axis_signed_sum_w(solution,node_iz,signed_sum_w)
+            else
+                call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
+                    signed_nodes,signed_values)
+                signed_sum_w=(0.0d0,0.0d0)
+                do signed_index=1,signed_count
+                    do jpole_index=1,quanbo_fit_state_count
+                        w_state=quanbo_paper_w_state(jpole_index)
+                        signed_sum_w=signed_sum_w+signed_values(signed_index) &
+                            *quanbo_fit_residue(jpole_index) &
+                            *solution(quanbo_paper_state_unknown(w_state, &
+                                signed_nodes(signed_index)))
+                    enddo
                 enddo
-            enddo
+            endif
             omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
             response_scale=omega_pi_squared/(om*om)
             c0=anisotropy+(1.0d0-anisotropy)*q_mass_i*b_abs/om
@@ -3982,6 +4236,9 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
             if(.not.plasma_active_mask(node_ir,node_iz))cycle
             node_power=real(sum(delta_power_component(node_ir,node_iz,:)),kind=8) &
                 *plasma_node_rz_weight(node_ir,node_iz)
+            if(node_ir==1)then
+                quanbo_paper_axis_delta_power=quanbo_paper_axis_delta_power+node_power
+            endif
             ptotal=ptotal+node_power
             ptotal_species(1)=ptotal_species(1)+node_power
             if(node_power>=0.0d0)then
@@ -4013,16 +4270,17 @@ subroutine quanbo_audit_paper_parallel_spectrum
     integer*4 :: d_ir,d_iz
     complex*16 :: d_values(4),directional_value,e_g
     complex*16, allocatable :: e_plus_grid(:,:)
-    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,radial_mass
     real*8 :: spectral_numerator,spectral_denominator,k_rms,out_of_band_bound
-    logical, external :: quanbo_level2_is_interior,quanbo_pml_physical_node
+    logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
+    real*8, external :: quanbo_paper_radial_mass
 
     allocate(e_plus_grid(nr,nz))
     e_plus_grid=(0.0d0,0.0d0)
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
     do node_ir=2,nr-1
         do node_iz=2,nz-1
-            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(.not.quanbo_paper_is_interior(node_ir,node_iz))cycle
             if(.not.quanbo_pml_physical_node(node_iz))cycle
             b_abs=b0_DC(node_ir,node_iz,4)
             b_r=b0_DC(node_ir,node_iz,1)/b_abs
@@ -4036,9 +4294,10 @@ subroutine quanbo_audit_paper_parallel_spectrum
     spectral_denominator=0.0d0
     do node_ir=2,nr-1
         do node_iz=2,nz-1
-            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(.not.quanbo_paper_is_interior(node_ir,node_iz))cycle
             if(.not.quanbo_pml_physical_node(node_iz))cycle
-            spectral_denominator=spectral_denominator+r(node_ir) &
+            radial_mass=quanbo_paper_radial_mass(node_ir,node_iz)
+            spectral_denominator=spectral_denominator+radial_mass &
                 *abs(e_plus_grid(node_ir,node_iz))**2
             do orientation=-1,1,2
                 call quanbo_paper_d_stencil(node_ir,node_iz,orientation,d_count, &
@@ -4050,7 +4309,7 @@ subroutine quanbo_audit_paper_parallel_spectrum
                     directional_value=directional_value+d_values(d_index) &
                         *e_plus_grid(d_ir,d_iz)
                 enddo
-                spectral_numerator=spectral_numerator+0.5d0*r(node_ir) &
+                spectral_numerator=spectral_numerator+0.5d0*radial_mass &
                     *abs(directional_value)**2
             enddo
         enddo
@@ -4070,6 +4329,133 @@ subroutine quanbo_audit_paper_parallel_spectrum
     endif
     deallocate(e_plus_grid)
 end subroutine quanbo_audit_paper_parallel_spectrum
+
+
+subroutine quanbo_audit_paper_axis_auxiliary(solution)
+    use the_whole_varibles
+    implicit none
+    complex*16, intent(in) :: solution(A_quanbo.n)
+    integer*4 :: node_iz,node_index,state_index,total_states,unknown_index
+    complex*16 :: axis_value,radial_value_1,radial_value_2,regularity_residual
+    real*8 :: regularity_numerator,regularity_denominator
+    logical, external :: quanbo_paper_axis_mode_active
+
+    total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
+    regularity_numerator=0.0d0
+    regularity_denominator=0.0d0
+    do node_iz=2,nz-1
+        if(.not.plasma_active_mask(1,node_iz))cycle
+        if(FindRegion(1,node_iz)/=1)cycle
+        if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
+        node_index=node_iz
+        do state_index=1,total_states
+            unknown_index=3*nr*nz+(state_index-1)*nr*nz+node_index
+            axis_value=solution(unknown_index)
+            radial_value_1=solution(unknown_index+nz)
+            radial_value_2=solution(unknown_index+2*nz)
+            regularity_residual=3.0d0*axis_value-4.0d0*radial_value_1 &
+                +radial_value_2
+            regularity_numerator=regularity_numerator+abs(regularity_residual)**2
+            regularity_denominator=regularity_denominator+9.0d0*abs(axis_value)**2 &
+                +16.0d0*abs(radial_value_1)**2+abs(radial_value_2)**2
+            quanbo_paper_axis_auxiliary_peak=max( &
+                quanbo_paper_axis_auxiliary_peak,abs(axis_value))
+        enddo
+    enddo
+    if(regularity_denominator>tiny(1.0d0))then
+        quanbo_paper_axis_auxiliary_regularity_error=max( &
+            quanbo_paper_axis_auxiliary_regularity_error, &
+            sqrt(regularity_numerator/regularity_denominator))
+    endif
+end subroutine quanbo_audit_paper_axis_auxiliary
+
+
+subroutine quanbo_audit_paper_axis_power
+    use the_whole_varibles
+    implicit none
+    integer*4 :: node_iz,mode_index,valid_nodes
+    real*8 :: axis_power_density
+    logical, external :: quanbo_pml_physical_node
+
+    quanbo_paper_axis_total_power=0.0d0
+    quanbo_paper_axis_power_min=huge(1.0d0)
+    quanbo_paper_axis_power_max=-huge(1.0d0)
+    quanbo_paper_axis_negative_nodes=0
+    valid_nodes=0
+    do node_iz=1,nz
+        if(.not.quanbo_pml_physical_node(node_iz))cycle
+        if(.not.plasma_active_mask(1,node_iz))cycle
+        axis_power_density=0.0d0
+        do mode_index=m_start,m_end,m_delta
+            axis_power_density=axis_power_density+real( &
+                power_depo_species_m(1,node_iz,1,mode_index),kind=8)
+        enddo
+        quanbo_paper_axis_total_power=quanbo_paper_axis_total_power &
+            +axis_power_density*plasma_node_rz_weight(1,node_iz)
+        quanbo_paper_axis_power_min=min(quanbo_paper_axis_power_min,axis_power_density)
+        quanbo_paper_axis_power_max=max(quanbo_paper_axis_power_max,axis_power_density)
+        if(axis_power_density<0.0d0)then
+            quanbo_paper_axis_negative_nodes=quanbo_paper_axis_negative_nodes+1
+        endif
+        valid_nodes=valid_nodes+1
+    enddo
+    if(valid_nodes==0)then
+        quanbo_paper_axis_power_min=0.0d0
+        quanbo_paper_axis_power_max=0.0d0
+    endif
+    if(maxwellcount==0)then
+        write(*,'(a,4(a,es12.4),a,i0)') 'QuanBO-CYL paper E+ axis:', &
+            ' delta power [W]=',quanbo_paper_axis_delta_power, &
+            ', total power [W]=',quanbo_paper_axis_total_power, &
+            ', q_min=',quanbo_paper_axis_power_min, &
+            ', q_max=',quanbo_paper_axis_power_max, &
+            ', negative nodes=',quanbo_paper_axis_negative_nodes
+        write(*,'(a,2(a,es12.4))') 'QuanBO-CYL paper E+ axis auxiliary:', &
+            ' max|aux|=',quanbo_paper_axis_auxiliary_peak, &
+            ', regularity error=',quanbo_paper_axis_auxiliary_regularity_error
+    endif
+end subroutine quanbo_audit_paper_axis_power
+
+
+subroutine quanbo_record_paper_axis_history
+    use the_whole_varibles
+    implicit none
+    integer*4 :: axis_unit,axis_status,axis_mode,node_iz
+    integer(kind=8) :: axis_size
+    logical :: axis_exists
+    character*512 :: axis_path
+    real*8 :: b_abs,b_z
+
+    if(iswitch_log/=1)return
+    axis_mode=0
+    do node_iz=2,nz-1
+        b_abs=b0_DC(1,node_iz,4)
+        if(b_abs<=tiny(1.0d0))cycle
+        b_z=b0_DC(1,node_iz,3)/b_abs
+        axis_mode=-nint(sign(1.0d0,b_z))
+        exit
+    enddo
+    axis_path=trim(outputDir)//'1quanbo_paper_axis_history.dat'
+    axis_size=0_8
+    inquire(file=trim(axis_path),exist=axis_exists,size=axis_size)
+    open(newunit=axis_unit,file=trim(axis_path),status='unknown', &
+        position='append',action='write',iostat=axis_status)
+    if(axis_status/=0)return
+    if(.not.axis_exists .or. axis_size==0_8)then
+        write(axis_unit,'(a)') '# Level-3 E+ cylindrical-axis audit.'
+        write(axis_unit,'(a)') '# t_s maxwellcount active_axis_mode negative_nodes ' // &
+            'kinetic_minus_cold_axis_power_W total_axis_ion_power_W ' // &
+            'axis_q_min_Wm3 axis_q_max_Wm3 max_axis_auxiliary ' // &
+            'axis_auxiliary_regularity_error'
+    endif
+    write(axis_unit,'(es24.16e3,1x,3(i12,1x),6(es24.16e3,1x))') &
+        t,maxwellcount,axis_mode,quanbo_paper_axis_negative_nodes, &
+        quanbo_paper_axis_delta_power,quanbo_paper_axis_total_power, &
+        quanbo_paper_axis_power_min,quanbo_paper_axis_power_max, &
+        quanbo_paper_axis_auxiliary_peak, &
+        quanbo_paper_axis_auxiliary_regularity_error
+    close(axis_unit)
+end subroutine quanbo_record_paper_axis_history
 
 
 subroutine quanbo_record_paper_eplus_health_history

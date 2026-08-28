@@ -3437,6 +3437,7 @@ subroutine quanbo_validate_paper_eplus_background
     integer*4 :: node_ir,node_iz,valid_nodes
     real*8 :: t_parallel,t_perp,flow_speed,anisotropy,scale
     real*8 :: axis_b_abs,axis_b_r,axis_b_z,axis_b_z_sign
+    logical, external :: quanbo_paper_axis_is_plasma
 
     if(iswitch_kinetic_Eminus/=0 .or. iswitch_electron_landau/=0)then
         write(*,*) 'FATAL ERROR: Level 3 permits kinetic ions only in the E+ channel.'
@@ -3497,7 +3498,7 @@ subroutine quanbo_validate_paper_eplus_background
     endif
     axis_b_z_sign=0.0d0
     do node_iz=2,nz-1
-        if(.not.plasma_active_mask(1,node_iz))cycle
+        if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
         axis_b_abs=b0_DC(1,node_iz,4)
         if(axis_b_abs<=tiny(1.0d0))then
             write(*,*) 'FATAL ERROR: paper E+ axis intersects a magnetic null at iz=',node_iz
@@ -3563,6 +3564,20 @@ integer*4 function quanbo_paper_state_unknown(state_index,node_index)
 end function quanbo_paper_state_unknown
 
 
+logical function quanbo_paper_axis_is_plasma(node_iz)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_iz
+
+    quanbo_paper_axis_is_plasma=.false.
+    if(nr<2 .or. node_iz<2 .or. node_iz>nz-1)return
+    ! plasma_active_mask intentionally excludes the cylindrical axis because
+    ! it is a boundary row.  The first positive-radius control volume defines
+    ! whether that boundary belongs to the plasma response domain.
+    quanbo_paper_axis_is_plasma=plasma_active_mask(2,node_iz)
+end function quanbo_paper_axis_is_plasma
+
+
 logical function quanbo_paper_axis_mode_active(node_iz)
     use the_whole_varibles
     implicit none
@@ -3602,6 +3617,7 @@ logical function quanbo_paper_is_auxiliary_domain_node(node_ir,node_iz)
     implicit none
     integer*4, intent(in) :: node_ir,node_iz
     logical, external :: quanbo_level2_is_auxiliary_domain_node
+    logical, external :: quanbo_paper_axis_is_plasma
 
     quanbo_paper_is_auxiliary_domain_node=.false.
     if(node_ir<1 .or. node_ir>nr .or. node_iz<1 .or. node_iz>nz)return
@@ -3613,8 +3629,7 @@ logical function quanbo_paper_is_auxiliary_domain_node(node_ir,node_iz)
     ! Keep an explicit zero-valued axis boundary unknown for helicities whose
     ! regular limit vanishes.  This lets the adjacent L_parallel energy row
     ! see the correct Dirichlet value instead of an artificial zero flux.
-    if(.not.plasma_active_mask(node_ir,node_iz))return
-    quanbo_paper_is_auxiliary_domain_node=FindRegion(node_ir,node_iz)==1
+    quanbo_paper_is_auxiliary_domain_node=quanbo_paper_axis_is_plasma(node_iz)
 end function quanbo_paper_is_auxiliary_domain_node
 
 
@@ -3861,7 +3876,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     real*8 :: alpha_sum,omega_pi_squared,response_scale,c0,mass_ratio
     logical :: output_active(5)
     logical, external :: quanbo_level2_is_interior,quanbo_paper_is_interior
-    logical, external :: quanbo_paper_axis_mode_active
+    logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     real*8, external :: quanbo_paper_radial_mass
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_phi_state
     integer*4, external :: quanbo_paper_state_unknown
@@ -3875,9 +3890,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     do node_ir=1,nr
         do node_iz=1,nz
             if(quanbo_paper_is_interior(node_ir,node_iz))interior_count=interior_count+1_8
-            if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
-                plasma_active_mask(node_ir,node_iz) .and. &
-                FindRegion(node_ir,node_iz)==1 .and. &
+            if(node_ir==1 .and. quanbo_paper_axis_is_plasma(node_iz) .and. &
                 quanbo_paper_axis_mode_active(node_iz))then
                 axis_regularity_count=axis_regularity_count+1_8
             endif
@@ -3915,9 +3928,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
                 node_index=nz*(node_ir-1)+node_iz
                 auxiliary_row=quanbo_paper_state_unknown(w_state,node_index)
                 if(.not.quanbo_paper_is_interior(node_ir,node_iz))then
-                    if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
-                        plasma_active_mask(node_ir,node_iz) .and. &
-                        FindRegion(node_ir,node_iz)==1 .and. &
+                    if(node_ir==1 .and. quanbo_paper_axis_is_plasma(node_iz) .and. &
                         quanbo_paper_axis_mode_active(node_iz))then
                         ! Even finite helicity: d_r W=0 with a second-order
                         ! one-sided axis row, 3 W_0-4 W_1+W_2=0.
@@ -3990,9 +4001,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
                         call setTriplet(auxiliary_row,auxiliary_column,(-1.0d0,0.0d0), &
                             A_quanbo)
                     else
-                        if(node_ir==1 .and. node_iz>=2 .and. node_iz<=nz-1 .and. &
-                            plasma_active_mask(node_ir,node_iz) .and. &
-                            FindRegion(node_ir,node_iz)==1 .and. &
+                        if(node_ir==1 .and. quanbo_paper_axis_is_plasma(node_iz) .and. &
                             quanbo_paper_axis_mode_active(node_iz))then
                             call setTriplet(auxiliary_row,auxiliary_row, &
                                 (3.0d0,0.0d0),A_quanbo)
@@ -4132,7 +4141,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     real*8 :: anisotropy,flow_speed,c0,omega_pi_squared,response_scale
     real*8 :: node_power,z_node
     logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
-    logical, external :: quanbo_paper_axis_mode_active
+    logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
 
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
@@ -4142,8 +4151,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     do node_ir=1,nr-1
         do node_iz=2,nz-1
             if(node_ir==1)then
-                if(.not.plasma_active_mask(node_ir,node_iz))cycle
-                if(FindRegion(node_ir,node_iz)/=1)cycle
+                if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
                 if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
             elseif(.not.quanbo_paper_is_interior(node_ir,node_iz))then
                 cycle
@@ -4233,7 +4241,11 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
         radial_limit=nrp-1
         if(iswitch_wall_expansion==2)radial_limit=min(nr-1,nr_wall(node_iz))
         do node_ir=1,radial_limit
-            if(.not.plasma_active_mask(node_ir,node_iz))cycle
+            if(node_ir==1)then
+                if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
+            elseif(.not.plasma_active_mask(node_ir,node_iz))then
+                cycle
+            endif
             node_power=real(sum(delta_power_component(node_ir,node_iz,:)),kind=8) &
                 *plasma_node_rz_weight(node_ir,node_iz)
             if(node_ir==1)then
@@ -4338,14 +4350,13 @@ subroutine quanbo_audit_paper_axis_auxiliary(solution)
     integer*4 :: node_iz,node_index,state_index,total_states,unknown_index
     complex*16 :: axis_value,radial_value_1,radial_value_2,regularity_residual
     real*8 :: regularity_numerator,regularity_denominator
-    logical, external :: quanbo_paper_axis_mode_active
+    logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
 
     total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
     regularity_numerator=0.0d0
     regularity_denominator=0.0d0
     do node_iz=2,nz-1
-        if(.not.plasma_active_mask(1,node_iz))cycle
-        if(FindRegion(1,node_iz)/=1)cycle
+        if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
         if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
         node_index=node_iz
         do state_index=1,total_states
@@ -4375,7 +4386,7 @@ subroutine quanbo_audit_paper_axis_power
     implicit none
     integer*4 :: node_iz,mode_index,valid_nodes
     real*8 :: axis_power_density
-    logical, external :: quanbo_pml_physical_node
+    logical, external :: quanbo_paper_axis_is_plasma,quanbo_pml_physical_node
 
     quanbo_paper_axis_total_power=0.0d0
     quanbo_paper_axis_power_min=huge(1.0d0)
@@ -4384,7 +4395,7 @@ subroutine quanbo_audit_paper_axis_power
     valid_nodes=0
     do node_iz=1,nz
         if(.not.quanbo_pml_physical_node(node_iz))cycle
-        if(.not.plasma_active_mask(1,node_iz))cycle
+        if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
         axis_power_density=0.0d0
         do mode_index=m_start,m_end,m_delta
             axis_power_density=axis_power_density+real( &

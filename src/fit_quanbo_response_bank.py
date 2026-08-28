@@ -214,8 +214,8 @@ def build_bank(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("collision fraction must be finite and positive")
     if not (0.0 < args.kappa_min < args.kappa_max):
         raise ValueError("require 0 < kappa-min < kappa-max")
-    if args.states < 1 or args.states > 32:
-        raise ValueError("states must be in [1,32]")
+    if args.states < 1 or args.states > 128:
+        raise ValueError("states must be in [1,128]")
 
     if args.branch_model == "single":
         fitted_branches = {"global": fit_branch(args, 0)}

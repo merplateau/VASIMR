@@ -460,7 +460,10 @@ def check_level2_runtime_contract() -> None:
         "quanboElectronCollisionFractionOverride*om",
         "A_e*A_e",
         "G(y)/d",
-        "direct_remote_pole=4.0d6",
+        "direct_remote_pole=1.0d8",
+        "state count must be in [1,128]",
+        "interior_node_count",
+        "capacity_estimate",
         "right_preconditioning=iswitch_electron_landau==1",
         "Approximate block-LDU inverse",
         "cold_field_csr",
@@ -486,6 +489,7 @@ def check_level2_runtime_contract() -> None:
         "relative_passivity_margin",
         "relative_pole_distance",
         "zero_limit_relative_error",
+        "states must be in [1,128]",
     ):
         require(token in bank_fitter, f"Level-2 response-bank fitter is missing {token}")
     for token in (

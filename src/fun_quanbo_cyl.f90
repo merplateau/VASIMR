@@ -151,7 +151,7 @@ end subroutine maxwell_quanbo_cyl_level1
 subroutine maxwell_quanbo_cyl_level2
     use the_whole_varibles
     implicit none
-    integer*4 :: base_unknowns,response_state_count
+    integer*4 :: base_unknowns,response_state_count,saved_statistic_ready
     real*8 :: axis_regularity_numerator,axis_regularity_denominator
     complex*16, allocatable :: quanbo_rhs(:),quanbo_solution(:)
     integer*4, external :: quanbo_level2_response_state_count
@@ -167,7 +167,20 @@ subroutine maxwell_quanbo_cyl_level2
 
     if(dev_Only4CalE==1)call dev_FDFD_pre
     call find_Dielectric_tensor
-    call quanbo_prepare_level2_ion_closure
+    ! A frozen field-only replay needs two distinct pieces of the final PIC
+    ! state: the local moment fields used above by the dielectric tensor, and
+    ! the scalar U_parallel/Ti_parallel closure recorded in the run history.
+    ! Setting RequireStatisticalIonClosure=0 selects the latter from the NML
+    ! without discarding the local snapshot moments from find_Dielectric_tensor.
+    if(dev_Only4CalE==1 .and. dev_fdfd_moment_override==1 .and. &
+        quanboRequireStatisticalIonClosure==0)then
+        saved_statistic_ready=statistic_ready
+        statistic_ready=0
+        call quanbo_prepare_level2_ion_closure
+        statistic_ready=saved_statistic_ready
+    else
+        call quanbo_prepare_level2_ion_closure
+    endif
     call set_0
     call quanbo_read_fit_bank_file
     if(iswitch_electron_landau==1)call quanbo_read_electron_landau_fit_file
@@ -1428,8 +1441,12 @@ subroutine quanbo_read_fit_bank_file
     endif
     quanbo_fit_schema=2
     read(fit_unit,*,iostat=fit_status)quanbo_fit_state_count
-    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>24)then
-        write(*,*) 'FATAL ERROR: Level-2 response-bank state count must be in [1,24].'
+    if(fit_status/=0 .or. quanbo_fit_state_count<1 .or. quanbo_fit_state_count>128)then
+        ! Wide two-sided causal bands may need many poles to resolve the
+        ! collision-broadened Landau cut without extrapolating a low-order
+        ! bank.  The upper bound remains finite so malformed resources cannot
+        ! drive an unbounded sparse allocation.
+        write(*,*) 'FATAL ERROR: Level-2 response-bank state count must be in [1,128].'
         error stop 138
     endif
     read(fit_unit,*,iostat=fit_status)quanbo_fit_detuning_min, &
@@ -1775,7 +1792,7 @@ subroutine quanbo_validate_level2_background
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    real*8, parameter :: direct_remote_pole=4.0d6
+    real*8, parameter :: direct_remote_pole=1.0d8
     real*8 :: b_min,b_max,detuning_min_actual,detuning_max_actual
     real*8 :: detuning_minus_min,detuning_minus_max
     real*8 :: parallel_temperature,thermal_speed,flow_speed,flow_ratio
@@ -2090,7 +2107,7 @@ subroutine quanbo_level2_state_coefficients(state_index,pole_value,residue_value
     integer*4, intent(in) :: state_index
     integer*4 :: local_state_index,channel_index,polarization
     complex*16, intent(out) :: pole_value,residue_value
-    real*8, parameter :: direct_remote_pole=4.0d6
+    real*8, parameter :: direct_remote_pole=1.0d8
 
     call quanbo_level2_state_channel(state_index,local_state_index,channel_index, &
         polarization)
@@ -2299,6 +2316,7 @@ subroutine quanbo_assemble_level2_matrix
     integer*4 :: stencil_nodes(4),stencil_row,stencil_column,row_ir,orientation
     integer*4 :: doppler_count,doppler_nodes(8),second_count,second_nodes(8)
     integer*4 :: doppler_index,second_index,intermediate_ir,intermediate_iz
+    integer(kind=8) :: capacity_estimate,interior_node_count
     complex*16 :: source_weights(5),output_weights(5),stencil_values(4)
     complex*16 :: doppler_values(8),second_values(8)
     complex*16 :: d_value,local_direct,local_pole,local_residue
@@ -2325,7 +2343,28 @@ subroutine quanbo_assemble_level2_matrix
     electron_state_start=ion_response_state_count+1
     states_per_channel=quanbo_level2_states_per_channel()
     total_unknowns=base_unknowns+response_state_count*node_count
-    capacity=A_helicon.nzmax+(120+80*response_state_count)*node_count
+    interior_node_count=0_8
+    do node_ir=1,nr
+        do node_iz=1,nz
+            if(quanbo_level2_is_interior(node_ir,node_iz))then
+                interior_node_count=interior_node_count+1_8
+            endif
+        enddo
+    enddo
+    ! Every auxiliary state has one far-boundary/inactive diagonal, whereas
+    ! its composed Doppler, Kappa-energy, source and output stencils exist
+    ! only on active plasma nodes.  Counting all 140 possible triplets on the
+    ! full R-Z rectangle wasted several gigabytes for narrow plasma columns.
+    ! This is a conservative capacity estimate only; it does not alter any
+    ! assembled matrix entry.
+    capacity_estimate=int(A_helicon.nzmax,kind=8)+128_8*interior_node_count &
+        +int(response_state_count,kind=8)*(int(node_count,kind=8) &
+        +140_8*interior_node_count)
+    if(capacity_estimate>int(huge(capacity),kind=8))then
+        write(*,*) 'FATAL ERROR: QuanBO-CYL sparse capacity exceeds 32-bit storage.'
+        error stop 172
+    endif
+    capacity=int(capacity_estimate,kind=4)
     allocate(A_quanbo.row(capacity),A_quanbo.col(capacity),A_quanbo.val(capacity))
     A_quanbo.row=0
     A_quanbo.col=0

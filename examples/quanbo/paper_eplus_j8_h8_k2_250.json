@@ -1,0 +1,25 @@
+{
+  "schema": "QUANBO_PAPER_EPLUS_V1",
+  "j_pole_order": 8,
+  "helmholtz_order": 8,
+  "k_min_per_m": 2.0,
+  "k_max_per_m": 250.0,
+  "absolute_max_relative_error": 0.0002747766547814834,
+  "j_pole_max_absolute_error_zeta_minus8_to8": 3.830470198788536e-06,
+  "j_pole_moments": [
+    [
+      -1.0000000000000016,
+      0.0
+    ],
+    [
+      0.0,
+      0.0
+    ],
+    [
+      -0.5000000000000036,
+      0.0
+    ]
+  ],
+  "alpha_positive": true,
+  "beta_positive": true
+}

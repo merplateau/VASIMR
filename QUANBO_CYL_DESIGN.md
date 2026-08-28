@@ -455,3 +455,54 @@ A_p = d_p - (U_parallel/v_ti)*K_h
 `k_parallel` 波支。每个二阶辅助算子本身仍同时包含正、负平行特征根。开启
 Eminus 后，响应库声明的失谐范围必须覆盖 `d_plus` 与 `d_minus`（含多普勒展宽）
 的并集，否则程序会 fail closed。
+
+## 10. Level 3：论文两级辅助场的离子 Eplus 实现
+
+`quanboPhysicsLevel=3` 不再使用 Level 2 的整体响应库拟合，而是严格采用论文的
+两级分解。按本次允许的简化，仅离子 `Eplus` 为动理学；离子 `Eminus`、离子
+平行通道和全部电子通道保留原冷介电张量。
+
+为改善量纲平衡，代码保存 `Wbar_j=omega*W_j` 和
+`Phibar_jl=omega*Phi_jl`。这只是常数相似缩放，实际装配方程为
+
+```text
+[1-Omega_i/omega -(U_i/omega)K_parallel
+ -c_j(v_th_parallel/omega) sum_l alpha_l] Wbar_j
+ +sum_l c_j(v_th_parallel/omega) alpha_l beta_l^2 Phibar_jl = Eplus,
+
+(L_parallel+beta_l^2) Phibar_jl = Wbar_j.
+```
+
+Maxwell 行使用论文的完整横向权重算子
+
+```text
+chi_plus Eplus = (omega_pi^2/omega^2)
+ [(R_i-1)Eplus + {R_i[1-(U_i/omega)K_parallel]
+ +(1-R_i)Omega_i/omega} sum_j b_j Wbar_j].
+```
+
+其中 `v_th_parallel(R,Z)`、`U_parallel(R,Z)` 和
+`R_i(R,Z)=T_perp/T_parallel` 都是左乘的局部统计量。局部场基先抽取 `Eplus`，
+经过响应后再注回 Maxwell 行，不能与 `K_parallel` 交换。极点方程中没有添加
+碰撞频率。
+
+离散 `K_parallel` 直接采用柱坐标质量矩阵下的伴随对称一阶算子；
+`L_parallel` 则独立采用前、后向差分能量形式，保持非负并避免中心一阶差分
+平方产生的棋盘格零点。Maxwell、`K_parallel` 和 `L_parallel` 共用同一轴向
+复坐标 PML。
+
+系数文件 `examples/quanbo/paper_eplus_j8_h8_k2_250.dat` 含 Xie 的因果 J=8
+极点和 `N_H=8` 的正 Helmholtz 拟合，物理波数带为 `2--250 m^-1`。运行时会
+重新检查极点因果性、三个冷极限矩、正 `alpha/beta` 和拟合误差。每个极点的
+`Wbar_j` 与其八个 `Phibar_jl` 只在预条件器中组成一个自然箭头块；这不改变
+物理稀疏矩阵。
+
+示例输入 `examples/quanbo/paper_eplus_2d_61x101.nml` 重放干净收敛算例
+`6.0.22@1` 的第 5 个快照，并将密度、平行/垂直温度和平行流速一起双线性
+重采样到 `61 x 101`。最终三模开发运行 `D:\Data\6.0.25@5` 得到：
+
+- 真实相对残差 `6.4541e-10`，轴正则误差 `1.4944e-16`；
+- 1 A 下离子功率 `3.6631e-2 W`，电子功率 `3.2233e-2 W`；
+- `k_L,rms=16.356 m^-1`，高波数带外能量保守上界 `4.2801e-3`；
+- `T_i_parallel=1.0--27.086 eV`，`T_i_perp=0.1--133.75 eV`，
+  `U_parallel=0--5.4055e4 m/s`。

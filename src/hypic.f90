@@ -235,6 +235,19 @@ module the_whole_varibles
     real*8 :: quanbo_fit_collision_fraction=0.0d0
     complex*16 :: quanbo_fit_direct=(0.0d0,0.0d0)
     complex*16, allocatable :: quanbo_fit_pole(:),quanbo_fit_residue(:)
+    ! Level-3 paper realization.  The J-pole arrays above are reused as
+    ! c_j and b_j respectively; these arrays hold the independent positive
+    ! modified-Helmholtz approximation of |K_parallel|.
+    integer*4 :: quanbo_paper_helmholtz_count=0
+    real*8, allocatable :: quanbo_paper_alpha(:),quanbo_paper_beta(:)
+    real*8 :: quanbo_paper_jpole_error=0.0d0
+    real*8 :: quanbo_paper_temperature_parallel_min=0.0d0
+    real*8 :: quanbo_paper_temperature_parallel_max=0.0d0
+    real*8 :: quanbo_paper_temperature_perp_min=0.0d0
+    real*8 :: quanbo_paper_temperature_perp_max=0.0d0
+    real*8 :: quanbo_paper_flow_min=0.0d0,quanbo_paper_flow_max=0.0d0
+    real*8 :: quanbo_paper_anisotropy_min=0.0d0
+    real*8 :: quanbo_paper_anisotropy_max=0.0d0
     integer*4 :: quanbo_electron_fit_state_count=0
     real*8 :: quanbo_electron_fit_detuning_min=0.0d0
     real*8 :: quanbo_electron_fit_detuning_max=0.0d0

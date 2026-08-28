@@ -53,6 +53,8 @@ subroutine maxwell_quanbo_cyl
         call maxwell_quanbo_cyl_level1
     case(2)
         call maxwell_quanbo_cyl_level2
+    case(3)
+        call maxwell_quanbo_cyl_paper_eplus
     case default
         write(*,*) 'FATAL ERROR: unvalidated QuanBO-CYL physics level = ',quanboPhysicsLevel
         error stop 121
@@ -526,7 +528,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     call coo_to_csr(A,A_csr)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
     allocate(krylov_basis(A.n,quanboGmresRestart+1))
-    right_preconditioning=iswitch_electron_landau==1
+    right_preconditioning=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
     if(right_preconditioning)then
         allocate(preconditioned_basis(A.n,quanboGmresRestart))
     endif
@@ -724,6 +726,7 @@ contains
         type(sparse_complex) :: cold_field_csr
         integer*4 :: block_index,local_row,global_row,global_column
         integer*4 :: local_entry,write_entry,block_count,node_count,base_unknowns
+        integer*4 :: auxiliary_block_size
         integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
         logical :: use_cold_field_block
 
@@ -733,8 +736,18 @@ contains
             write(*,*) 'FATAL ERROR: QuanBO-CYL auxiliary layout is not node-block aligned.'
             error stop 152
         endif
-        block_count=1+(A_csr.n-base_unknowns)/node_count
-        use_cold_field_block=iswitch_electron_landau==1
+        if(quanboPhysicsLevel==3)then
+            ! Each paper pole is one natural arrow block: W_j plus all of its
+            ! shifted-Helmholtz fields.  Factoring this coupled block captures
+            ! the strong W-Phi response while retaining only J independent
+            ! auxiliary factors.
+            auxiliary_block_size=(1+quanbo_paper_helmholtz_count)*node_count
+            block_count=1+quanbo_fit_state_count
+        else
+            auxiliary_block_size=node_count
+            block_count=1+(A_csr.n-base_unknowns)/node_count
+        endif
+        use_cold_field_block=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
         if(use_cold_field_block)then
             call findnzmax(A_helicon)
             allocate(cold_field_csr.row(A_helicon.n+1), &
@@ -751,8 +764,8 @@ contains
                 preconditioner_blocks(block_index)%n=base_unknowns
             else
                 preconditioner_blocks(block_index)%offset=base_unknowns &
-                    +(block_index-2)*node_count
-                preconditioner_blocks(block_index)%n=node_count
+                    +(block_index-2)*auxiliary_block_size
+                preconditioner_blocks(block_index)%n=auxiliary_block_size
             endif
             allocate(preconditioner_blocks(block_index)%row( &
                 preconditioner_blocks(block_index)%n+1))
@@ -852,7 +865,7 @@ contains
         integer*4 :: local_row,global_row,local_entry,global_column
 
         output_value=(0.0d0,0.0d0)
-        if(iswitch_electron_landau/=1)then
+        if(iswitch_electron_landau/=1 .and. quanboPhysicsLevel/=3)then
             do block_index=1,size(preconditioner_blocks)
                 first_index=preconditioner_blocks(block_index)%offset+1
                 last_index=preconditioner_blocks(block_index)%offset &
@@ -3198,3 +3211,909 @@ subroutine quanbo_record_ion_closure_history
         quanbo_ion_closure_parallel_temperature
     close(closure_unit)
 end subroutine quanbo_record_ion_closure_history
+
+
+! ---------------------------------------------------------------------------
+! Paper Level 3: the published two-stage J-pole / positive-Helmholtz
+! realization, restricted to the ion E+ channel.  All other tensor channels
+! remain exactly in the cold A_helicon operator.
+! ---------------------------------------------------------------------------
+
+subroutine maxwell_quanbo_cyl_paper_eplus
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns
+    real*8 :: axis_regularity_numerator,axis_regularity_denominator
+    complex*16, allocatable :: quanbo_rhs(:),quanbo_solution(:)
+
+    call find_func_cputime_1_of_2
+    if(iswitch_RF2==1 .and. mod(maxwellcount,2)==1)then
+        om=2.0d0*pi*frequency2
+    else
+        om=2.0d0*pi*frequency
+    endif
+    omc2=(om/c)**2
+    iom=i*om*mu0
+
+    if(dev_Only4CalE==1)call dev_FDFD_pre
+    call find_Dielectric_tensor
+    call set_0
+    call quanbo_read_paper_eplus_fit_file
+    call quanbo_validate_paper_eplus_background
+
+    if(maxwellcount==0)then
+        write(*,'(a,i0,a,i0,a)') 'QuanBO-CYL Level 3: paper E+ closure with J=', &
+            quanbo_fit_state_count,', N_H=',quanbo_paper_helmholtz_count,'.'
+        write(*,'(a,2es12.4,a,es12.4)') '  physical |k_parallel| band [1/m] = ', &
+            quanbo_fit_kappa_min,quanbo_fit_kappa_max,', max relative error=', &
+            quanbo_fit_max_error
+        write(*,'(a)') '  Ion Eminus, ion parallel, and every electron channel remain cold.'
+        write(*,'(a)') '  Local PIC T_parallel, T_perp, and U_parallel are left ordered.'
+    endif
+
+    base_unknowns=3*nr*nz
+    quanbo_auxiliary_peak=0.0d0
+    quanbo_delta_current_peak=0.0d0
+    quanbo_linear_iterations=0
+    quanbo_preconditioned_residual=0.0d0
+    quanbo_kappa_rms_max=0.0d0
+    quanbo_out_of_band_energy_bound_max=0.0d0
+    quanbo_detuning_outside_fit=0
+    quanbo_kappa_outside_fit=0
+    axis_regularity_numerator=0.0d0
+    axis_regularity_denominator=0.0d0
+
+    do m=m_start,m_end,m_delta
+        m_real=dble(m)
+        im=dcmplx(0.0d0,1.0d0)*m
+        call antenna(.true.)
+        call calculate_antenna_source_norm
+        call set_eq_b
+        call set_A
+        call do_reallocate
+        call quanbo_assemble_paper_eplus_matrix
+
+        allocate(quanbo_rhs(A_quanbo.n),quanbo_solution(A_quanbo.n))
+        quanbo_rhs=(0.0d0,0.0d0)
+        quanbo_solution=(0.0d0,0.0d0)
+        quanbo_rhs(1:base_unknowns)=eq_b
+        call quanbo_solve_linear_system(A_quanbo,quanbo_solution,quanbo_rhs)
+        quanbo_auxiliary_peak=max(quanbo_auxiliary_peak, &
+            maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n))))
+        if(maxwellcount==0)then
+            write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL paper E+ mode ',m, &
+                ': max|E dof|=',maxval(abs(quanbo_solution(1:base_unknowns))), &
+                ', max|aux|=',maxval(abs(quanbo_solution(base_unknowns+1:A_quanbo.n)))
+        endif
+        eq_xlast(m,:)=quanbo_solution(1:base_unknowns)
+        call totalsolve
+        call quanbo_audit_paper_parallel_spectrum
+        call quanbo_apply_paper_eplus_current_and_power(quanbo_solution)
+        call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
+        deallocate(quanbo_rhs,quanbo_solution)
+        deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
+    enddo
+
+    if(axis_regularity_denominator>tiny(1.0d0))then
+        fdfd_axis_regularity_relative_error=sqrt( &
+            axis_regularity_numerator/axis_regularity_denominator)
+    else
+        fdfd_axis_regularity_relative_error=0.0d0
+    endif
+    if(quanbo_out_of_band_energy_bound_max>quanboMaxOutOfBandEnergyFraction)then
+        quanbo_kappa_outside_fit=1
+        if(quanboFullAccess==1)then
+            write(*,*) 'WARNING: full_access accepts paper E+ k-band extrapolation.'
+        else
+            write(*,*) 'FATAL ERROR: paper E+ solution exceeds its fitted k-band gate.'
+        endif
+        write(*,*) 'upper bound, allowed fraction = ', &
+            quanbo_out_of_band_energy_bound_max,quanboMaxOutOfBandEnergyFraction
+        if(quanboFullAccess/=1)error stop 181
+    endif
+    call quanbo_rebuild_power_ledger
+    call update_and_calculate
+    call record_antenna_source_history
+    maxwellcount=maxwellcount+1
+    call record_loading_history(2)
+    call record_dielectric_health_history
+    call quanbo_record_paper_eplus_health_history
+    if(dev_Only4CalE==1)call dev_FDFD_post
+    call find_func_cputime_2_of_2(func_time(9))
+end subroutine maxwell_quanbo_cyl_paper_eplus
+
+
+subroutine quanbo_read_paper_eplus_fit_file
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4 :: fit_unit,fit_status,jpole_index,helmholtz_index,audit_index
+    real*8 :: residue_real,residue_imag,pole_real,pole_imag
+    real*8 :: alpha_value,beta_value,k_value,fit_value,relative_error
+    complex*16 :: moment0,moment1,moment2
+    character*64 :: fit_header
+
+    open(newunit=fit_unit,file=trim(quanboFitFile),status='old',action='read',iostat=fit_status)
+    if(fit_status/=0)then
+        write(*,*) 'FATAL ERROR: cannot open paper E+ coefficient file: ',trim(quanboFitFile)
+        error stop 173
+    endif
+    read(fit_unit,'(a)',iostat=fit_status)fit_header
+    if(fit_status/=0 .or. trim(fit_header)/='QUANBO_PAPER_EPLUS_V1')then
+        write(*,*) 'FATAL ERROR: Level 3 requires QUANBO_PAPER_EPLUS_V1.'
+        error stop 174
+    endif
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_state_count,quanbo_paper_helmholtz_count
+    if(fit_status/=0 .or. quanbo_fit_state_count/=8 .or. &
+        quanbo_paper_helmholtz_count<2 .or. quanbo_paper_helmholtz_count>16)then
+        write(*,*) 'FATAL ERROR: paper E+ resource requires J=8 and 2<=N_H<=16.'
+        error stop 175
+    endif
+    read(fit_unit,*,iostat=fit_status)quanbo_fit_kappa_min,quanbo_fit_kappa_max, &
+        quanbo_fit_max_error,quanbo_paper_jpole_error
+    if(fit_status/=0 .or. .not.ieee_is_finite(quanbo_fit_kappa_min) .or. &
+        .not.ieee_is_finite(quanbo_fit_kappa_max) .or. &
+        .not.ieee_is_finite(quanbo_fit_max_error) .or. &
+        .not.ieee_is_finite(quanbo_paper_jpole_error) .or. &
+        quanbo_fit_kappa_min<=0.0d0 .or. &
+        quanbo_fit_kappa_max<=quanbo_fit_kappa_min .or. &
+        quanbo_fit_max_error<0.0d0 .or. quanbo_fit_max_error>5.0d-4 .or. &
+        quanbo_paper_jpole_error<0.0d0 .or. quanbo_paper_jpole_error>5.0d-6)then
+        write(*,*) 'FATAL ERROR: paper E+ coefficient metadata failed its accuracy gate.'
+        error stop 176
+    endif
+
+    if(allocated(quanbo_fit_pole))deallocate(quanbo_fit_pole,quanbo_fit_residue)
+    allocate(quanbo_fit_pole(quanbo_fit_state_count))
+    allocate(quanbo_fit_residue(quanbo_fit_state_count))
+    do jpole_index=1,quanbo_fit_state_count
+        read(fit_unit,*,iostat=fit_status)residue_real,residue_imag,pole_real,pole_imag
+        if(fit_status/=0 .or. .not.ieee_is_finite(residue_real) .or. &
+            .not.ieee_is_finite(residue_imag) .or. .not.ieee_is_finite(pole_real) .or. &
+            .not.ieee_is_finite(pole_imag) .or. pole_imag>=0.0d0)then
+            write(*,*) 'FATAL ERROR: invalid causal J-pole record ',jpole_index
+            error stop 177
+        endif
+        quanbo_fit_residue(jpole_index)=dcmplx(residue_real,residue_imag)
+        quanbo_fit_pole(jpole_index)=dcmplx(pole_real,pole_imag)
+    enddo
+    if(allocated(quanbo_paper_alpha))deallocate(quanbo_paper_alpha,quanbo_paper_beta)
+    allocate(quanbo_paper_alpha(quanbo_paper_helmholtz_count))
+    allocate(quanbo_paper_beta(quanbo_paper_helmholtz_count))
+    do helmholtz_index=1,quanbo_paper_helmholtz_count
+        read(fit_unit,*,iostat=fit_status)alpha_value,beta_value
+        if(fit_status/=0 .or. .not.ieee_is_finite(alpha_value) .or. &
+            .not.ieee_is_finite(beta_value) .or. alpha_value<=0.0d0 .or. &
+            beta_value<=0.0d0)then
+            write(*,*) 'FATAL ERROR: invalid positive Helmholtz record ',helmholtz_index
+            error stop 178
+        endif
+        quanbo_paper_alpha(helmholtz_index)=alpha_value
+        quanbo_paper_beta(helmholtz_index)=beta_value
+    enddo
+    close(fit_unit)
+
+    moment0=sum(quanbo_fit_residue)
+    moment1=sum(quanbo_fit_residue*quanbo_fit_pole)
+    moment2=sum(quanbo_fit_residue*quanbo_fit_pole*quanbo_fit_pole)
+    if(abs(moment0+1.0d0)>2.0d-12 .or. abs(moment1)>2.0d-12 .or. &
+        abs(moment2+0.5d0)>2.0d-11)then
+        write(*,*) 'FATAL ERROR: J=8 cold-moment constraints failed.'
+        write(*,*) 'moments = ',moment0,moment1,moment2
+        error stop 179
+    endif
+    relative_error=0.0d0
+    do audit_index=0,4096
+        k_value=quanbo_fit_kappa_min*(quanbo_fit_kappa_max/quanbo_fit_kappa_min) &
+            **(dble(audit_index)/4096.0d0)
+        fit_value=k_value*k_value*sum(quanbo_paper_alpha/ &
+            (k_value*k_value+quanbo_paper_beta*quanbo_paper_beta))
+        relative_error=max(relative_error,abs(fit_value/k_value-1.0d0))
+    enddo
+    if(relative_error>max(1.05d0*quanbo_fit_max_error,5.0d-7))then
+        write(*,*) 'FATAL ERROR: positive |K| coefficients failed the runtime audit.'
+        write(*,*) 'audited, declared error = ',relative_error,quanbo_fit_max_error
+        error stop 180
+    endif
+    quanbo_fit_schema=3
+    quanbo_fit_passivity_margin=minval(quanbo_paper_alpha)
+end subroutine quanbo_read_paper_eplus_fit_file
+
+
+subroutine quanbo_validate_paper_eplus_background
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer*4 :: node_ir,node_iz,valid_nodes
+    real*8 :: t_parallel,t_perp,flow_speed,anisotropy,scale
+
+    if(iswitch_kinetic_Eminus/=0 .or. iswitch_electron_landau/=0)then
+        write(*,*) 'FATAL ERROR: Level 3 permits kinetic ions only in the E+ channel.'
+        error stop 182
+    endif
+    if(iswitch_T_closure_type/=2 .or. iswitch_v_closure_type/=2)then
+        write(*,*) 'FATAL ERROR: paper E+ run requires local statistical T and U closures.'
+        error stop 183
+    endif
+    if(statistic_ready/=1)then
+        write(*,*) 'FATAL ERROR: paper E+ run requires a completed PIC moment snapshot.'
+        error stop 184
+    endif
+    valid_nodes=0
+    quanbo_paper_temperature_parallel_min=huge(1.0d0)
+    quanbo_paper_temperature_parallel_max=-huge(1.0d0)
+    quanbo_paper_temperature_perp_min=huge(1.0d0)
+    quanbo_paper_temperature_perp_max=-huge(1.0d0)
+    quanbo_paper_flow_min=huge(1.0d0)
+    quanbo_paper_flow_max=-huge(1.0d0)
+    quanbo_paper_anisotropy_min=huge(1.0d0)
+    quanbo_paper_anisotropy_max=-huge(1.0d0)
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            ! FindRegion is constructed later by the mode-specific Maxwell
+            ! assembly; the geometry mask is already final here.
+            if(.not.plasma_active_mask(node_ir,node_iz))cycle
+            t_parallel=t_depo(node_ir,node_iz,1)
+            t_perp=t_depo(node_ir,node_iz,2)
+            flow_speed=vl_closure_prev(node_ir,node_iz)
+            if(.not.ieee_is_finite(t_parallel) .or. .not.ieee_is_finite(t_perp) .or. &
+                .not.ieee_is_finite(flow_speed) .or. t_parallel<=0.0d0 .or. &
+                t_perp<=0.0d0)then
+                write(*,*) 'FATAL ERROR: invalid local paper closure at ir,iz=',node_ir,node_iz
+                error stop 185
+            endif
+            anisotropy=t_perp/t_parallel
+            quanbo_paper_temperature_parallel_min=min( &
+                quanbo_paper_temperature_parallel_min,t_parallel)
+            quanbo_paper_temperature_parallel_max=max( &
+                quanbo_paper_temperature_parallel_max,t_parallel)
+            quanbo_paper_temperature_perp_min=min(quanbo_paper_temperature_perp_min,t_perp)
+            quanbo_paper_temperature_perp_max=max(quanbo_paper_temperature_perp_max,t_perp)
+            quanbo_paper_flow_min=min(quanbo_paper_flow_min,flow_speed)
+            quanbo_paper_flow_max=max(quanbo_paper_flow_max,flow_speed)
+            quanbo_paper_anisotropy_min=min(quanbo_paper_anisotropy_min,anisotropy)
+            quanbo_paper_anisotropy_max=max(quanbo_paper_anisotropy_max,anisotropy)
+            valid_nodes=valid_nodes+1
+        enddo
+    enddo
+    if(valid_nodes<1)then
+        write(*,*) 'FATAL ERROR: paper E+ run found no active plasma nodes.'
+        error stop 186
+    endif
+    scale=max(1.0d0,abs(quanbo_paper_temperature_parallel_min), &
+        abs(quanbo_paper_temperature_parallel_max))
+    if(quanbo_paper_temperature_parallel_max- &
+        quanbo_paper_temperature_parallel_min<=quanboUniformTolerance*scale)then
+        write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform temperature.'
+        error stop 187
+    endif
+    scale=max(1.0d0,abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))
+    if(quanbo_paper_flow_max-quanbo_paper_flow_min<=quanboUniformTolerance*scale)then
+        write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform parallel flow.'
+        error stop 188
+    endif
+    write(*,'(a,2es12.4)') '  PIC Ti_parallel min,max [eV] = ', &
+        quanbo_paper_temperature_parallel_min,quanbo_paper_temperature_parallel_max
+    write(*,'(a,2es12.4)') '  PIC Ti_perp min,max [eV]     = ', &
+        quanbo_paper_temperature_perp_min,quanbo_paper_temperature_perp_max
+    write(*,'(a,2es12.4)') '  PIC U_parallel min,max [m/s] = ', &
+        quanbo_paper_flow_min,quanbo_paper_flow_max
+end subroutine quanbo_validate_paper_eplus_background
+
+
+integer*4 function quanbo_paper_w_state(jpole_index)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: jpole_index
+    quanbo_paper_w_state=(jpole_index-1)*(1+quanbo_paper_helmholtz_count)+1
+end function quanbo_paper_w_state
+
+
+integer*4 function quanbo_paper_phi_state(jpole_index,helmholtz_index)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: jpole_index,helmholtz_index
+    quanbo_paper_phi_state=(jpole_index-1)*(1+quanbo_paper_helmholtz_count) &
+        +1+helmholtz_index
+end function quanbo_paper_phi_state
+
+
+integer*4 function quanbo_paper_state_unknown(state_index,node_index)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: state_index,node_index
+    quanbo_paper_state_unknown=3*nr*nz+(state_index-1)*nr*nz+node_index
+end function quanbo_paper_state_unknown
+
+
+subroutine quanbo_paper_d_stencil(node_ir,node_iz,orientation,stencil_count, &
+    stencil_nodes,stencil_values)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz,orientation
+    integer*4, intent(out) :: stencil_count,stencil_nodes(4)
+    complex*16, intent(out) :: stencil_values(4)
+    integer*4 :: neighbor_ir,neighbor_iz,node_index
+    real*8 :: b_abs,b_r,b_z
+    complex*16 :: center_coefficient,pml_q_face
+    complex*16, external :: quanbo_pml_inverse_stretch
+    logical, external :: quanbo_level2_is_auxiliary_domain_node
+
+    stencil_count=0
+    stencil_nodes=0
+    stencil_values=(0.0d0,0.0d0)
+    if(.not.quanbo_level2_is_auxiliary_domain_node(node_ir,node_iz))return
+    if(orientation/=1 .and. orientation/=-1)return
+    b_abs=b0_DC(node_ir,node_iz,4)
+    if(b_abs<=tiny(1.0d0))return
+    b_r=b0_DC(node_ir,node_iz,1)/b_abs
+    b_z=b0_DC(node_ir,node_iz,3)/b_abs
+    node_index=nz*(node_ir-1)+node_iz
+    center_coefficient=(0.0d0,0.0d0)
+
+    neighbor_ir=node_ir+orientation
+    neighbor_iz=node_iz
+    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
+        stencil_values(stencil_count)=dcmplx(orientation*b_r/dr,0.0d0)
+        center_coefficient=center_coefficient-orientation*b_r/dr
+    endif
+    neighbor_ir=node_ir
+    neighbor_iz=node_iz+orientation
+    if(quanbo_level2_is_auxiliary_domain_node(neighbor_ir,neighbor_iz))then
+        pml_q_face=quanbo_pml_inverse_stretch( &
+            dble(node_iz)+0.5d0*dble(orientation))
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=nz*(neighbor_ir-1)+neighbor_iz
+        stencil_values(stencil_count)=orientation*b_z/dz*pml_q_face
+        center_coefficient=center_coefficient-orientation*b_z/dz*pml_q_face
+    endif
+    if(stencil_count>0)then
+        stencil_count=stencil_count+1
+        stencil_nodes(stencil_count)=node_index
+        stencil_values(stencil_count)=center_coefficient
+    endif
+end subroutine quanbo_paper_d_stencil
+
+
+subroutine quanbo_paper_signed_k_stencil(node_ir,node_iz,stencil_count, &
+    stencil_nodes,stencil_values)
+    use the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: node_ir,node_iz
+    integer*4, intent(out) :: stencil_count,stencil_nodes(8)
+    complex*16, intent(out) :: stencil_values(8)
+    integer*4 :: local_count,local_nodes(4),candidate_nodes(3)
+    integer*4 :: local_index,candidate_index,candidate_ir,candidate_iz
+    integer*4 :: node_index,matched_index
+    complex*16 :: local_values(4),coefficient
+    real*8 :: mass_ratio
+    logical, external :: quanbo_level2_is_interior
+    logical, external :: quanbo_level2_is_auxiliary_domain_node
+
+    stencil_count=0
+    stencil_nodes=0
+    stencil_values=(0.0d0,0.0d0)
+    if(.not.quanbo_level2_is_interior(node_ir,node_iz))return
+    node_index=nz*(node_ir-1)+node_iz
+
+    ! K_h=-i/2(D_+-D_+^dagger_M), exactly Eq. (rz_discrete_parallel_operators).
+    call quanbo_paper_d_stencil(node_ir,node_iz,1,local_count,local_nodes,local_values)
+    do local_index=1,local_count
+        coefficient=-0.5d0*i*local_values(local_index)
+        call add_value(local_nodes(local_index),coefficient)
+    enddo
+    candidate_nodes=(/node_index,nz*(node_ir-2)+node_iz,node_index-1/)
+    do candidate_index=1,3
+        candidate_ir=(candidate_nodes(candidate_index)-1)/nz+1
+        candidate_iz=candidate_nodes(candidate_index)-nz*(candidate_ir-1)
+        if(.not.quanbo_level2_is_auxiliary_domain_node(candidate_ir,candidate_iz))cycle
+        call quanbo_paper_d_stencil(candidate_ir,candidate_iz,1,local_count, &
+            local_nodes,local_values)
+        do local_index=1,local_count
+            if(local_nodes(local_index)/=node_index)cycle
+            mass_ratio=r(candidate_ir)/r(node_ir)
+            ! Analytic transpose preserves the complex-coordinate PML map.
+            coefficient=0.5d0*i*mass_ratio*local_values(local_index)
+            call add_value(candidate_nodes(candidate_index),coefficient)
+        enddo
+    enddo
+
+contains
+    subroutine add_value(column_node,value)
+        implicit none
+        integer*4, intent(in) :: column_node
+        complex*16, intent(in) :: value
+        do matched_index=1,stencil_count
+            if(stencil_nodes(matched_index)==column_node)then
+                stencil_values(matched_index)=stencil_values(matched_index)+value
+                return
+            endif
+        enddo
+        stencil_count=stencil_count+1
+        if(stencil_count>size(stencil_nodes))then
+            write(*,*) 'FATAL ERROR: paper signed-K stencil capacity exceeded.'
+            error stop 189
+        endif
+        stencil_nodes(stencil_count)=column_node
+        stencil_values(stencil_count)=value
+    end subroutine add_value
+end subroutine quanbo_paper_signed_k_stencil
+
+
+subroutine quanbo_assemble_paper_eplus_matrix
+    use the_whole_varibles
+    implicit none
+    integer*4 :: base_unknowns,node_count,total_states,total_unknowns,capacity
+    integer*4 :: node_ir,node_iz,node_index,neighbor_index
+    integer*4 :: jpole_index,helmholtz_index,w_state,phi_state
+    integer*4 :: auxiliary_row,auxiliary_column,source_index,output_index
+    integer*4 :: source_columns(5),output_rows(5)
+    integer*4 :: signed_count,signed_nodes(8),signed_index
+    integer*4 :: d_count,d_nodes(4),d_row,d_column,row_ir,row_iz,orientation
+    integer(kind=8) :: interior_count,capacity_estimate
+    complex*16 :: source_weights(5),output_weights(5),signed_values(8)
+    complex*16 :: d_values(4),pole_value,residue_value
+    complex*16 :: chi_cold,field_line_theta_current,coupling,operator_value
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,delta_value
+    real*8 :: t_parallel,t_perp,thermal_speed,flow_speed,anisotropy
+    real*8 :: alpha_sum,omega_pi_squared,response_scale,c0,mass_ratio
+    logical :: output_active(5)
+    logical, external :: quanbo_level2_is_interior
+    integer*4, external :: quanbo_paper_w_state,quanbo_paper_phi_state
+    integer*4, external :: quanbo_paper_state_unknown
+
+    base_unknowns=3*nr*nz
+    node_count=nr*nz
+    total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
+    total_unknowns=base_unknowns+total_states*node_count
+    interior_count=0_8
+    do node_ir=1,nr
+        do node_iz=1,nz
+            if(quanbo_level2_is_interior(node_ir,node_iz))interior_count=interior_count+1_8
+        enddo
+    enddo
+    capacity_estimate=int(A_helicon.nzmax,8)+int(total_states,8)*int(node_count,8) &
+        +interior_count*(64_8+72_8*int(quanbo_fit_state_count,8) &
+        +26_8*int(quanbo_fit_state_count,8)*int(quanbo_paper_helmholtz_count,8))
+    if(capacity_estimate>int(huge(capacity),8))then
+        write(*,*) 'FATAL ERROR: paper E+ sparse capacity exceeds 32-bit storage.'
+        error stop 190
+    endif
+    capacity=int(capacity_estimate,4)
+    allocate(A_quanbo.row(capacity),A_quanbo.col(capacity),A_quanbo.val(capacity))
+    A_quanbo.row=0
+    A_quanbo.col=0
+    A_quanbo.val=(0.0d0,0.0d0)
+    A_quanbo.n=total_unknowns
+    A_quanbo.nzmax=A_helicon.nzmax
+    A_quanbo.row(1:A_helicon.nzmax)=A_helicon.row(1:A_helicon.nzmax)
+    A_quanbo.col(1:A_helicon.nzmax)=A_helicon.col(1:A_helicon.nzmax)
+    A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
+
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    alpha_sum=sum(quanbo_paper_alpha)
+
+    ! Pole rows, written for Wbar_j=omega*W_j.  This constant similarity
+    ! scaling leaves the paper operator unchanged while balancing it against E.
+    do jpole_index=1,quanbo_fit_state_count
+        w_state=quanbo_paper_w_state(jpole_index)
+        pole_value=quanbo_fit_pole(jpole_index)
+        do node_ir=1,nr
+            do node_iz=1,nz
+                node_index=nz*(node_ir-1)+node_iz
+                auxiliary_row=quanbo_paper_state_unknown(w_state,node_index)
+                if(.not.quanbo_level2_is_interior(node_ir,node_iz))then
+                    call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                    cycle
+                endif
+                b_abs=b0_DC(node_ir,node_iz,4)
+                b_r=b0_DC(node_ir,node_iz,1)/b_abs
+                b_z=b0_DC(node_ir,node_iz,3)/b_abs
+                t_parallel=t_depo(node_ir,node_iz,1)
+                thermal_speed=sqrt(2.0d0*qe_abs*t_parallel/mi)
+                flow_speed=vl_closure_prev(node_ir,node_iz)
+                delta_value=1.0d0-q_mass_i*b_abs/om
+                call setTriplet(auxiliary_row,auxiliary_row, &
+                    dcmplx(delta_value,0.0d0)-pole_value*thermal_speed/om*alpha_sum, &
+                    A_quanbo)
+                call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
+                    signed_nodes,signed_values)
+                do signed_index=1,signed_count
+                    auxiliary_column=quanbo_paper_state_unknown(w_state, &
+                        signed_nodes(signed_index))
+                    call setTriplet(auxiliary_row,auxiliary_column, &
+                        -flow_speed/om*signed_values(signed_index),A_quanbo)
+                enddo
+                do helmholtz_index=1,quanbo_paper_helmholtz_count
+                    phi_state=quanbo_paper_phi_state(jpole_index,helmholtz_index)
+                    auxiliary_column=quanbo_paper_state_unknown(phi_state,node_index)
+                    coupling=pole_value*thermal_speed/om &
+                        *quanbo_paper_alpha(helmholtz_index) &
+                        *quanbo_paper_beta(helmholtz_index)**2
+                    call setTriplet(auxiliary_row,auxiliary_column,coupling,A_quanbo)
+                enddo
+                neighbor_index=node_index-nz
+                source_columns=(/3*node_index-2,3*neighbor_index-2, &
+                    3*node_index-1,3*node_index,3*(node_index-1)/)
+                source_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
+                source_weights(3)=i*inverse_sqrt_two
+                source_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
+                do source_index=1,5
+                    call setTriplet(auxiliary_row,source_columns(source_index), &
+                        -source_weights(source_index),A_quanbo)
+                enddo
+            enddo
+        enddo
+    enddo
+
+    ! Shifted modified-Helmholtz rows: (L_parallel+beta_l^2)Phibar=Wbar.
+    do jpole_index=1,quanbo_fit_state_count
+        w_state=quanbo_paper_w_state(jpole_index)
+        do helmholtz_index=1,quanbo_paper_helmholtz_count
+            phi_state=quanbo_paper_phi_state(jpole_index,helmholtz_index)
+            do node_ir=1,nr
+                do node_iz=1,nz
+                    node_index=nz*(node_ir-1)+node_iz
+                    auxiliary_row=quanbo_paper_state_unknown(phi_state,node_index)
+                    if(quanbo_level2_is_interior(node_ir,node_iz))then
+                        call setTriplet(auxiliary_row,auxiliary_row, &
+                            dcmplx(quanbo_paper_beta(helmholtz_index)**2,0.0d0), &
+                            A_quanbo)
+                        auxiliary_column=quanbo_paper_state_unknown(w_state,node_index)
+                        call setTriplet(auxiliary_row,auxiliary_column,(-1.0d0,0.0d0), &
+                            A_quanbo)
+                    else
+                        call setTriplet(auxiliary_row,auxiliary_row,(1.0d0,0.0d0),A_quanbo)
+                    endif
+                enddo
+            enddo
+        enddo
+    enddo
+
+    ! Independent nonnegative L_parallel.  It deliberately is not K_h^dag K_h.
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            do orientation=-1,1,2
+                call quanbo_paper_d_stencil(node_ir,node_iz,orientation,d_count, &
+                    d_nodes,d_values)
+                do d_row=1,d_count
+                    row_ir=(d_nodes(d_row)-1)/nz+1
+                    row_iz=d_nodes(d_row)-nz*(row_ir-1)
+                    if(.not.quanbo_level2_is_interior(row_ir,row_iz))cycle
+                    mass_ratio=r(node_ir)/r(row_ir)
+                    do d_column=1,d_count
+                        operator_value=0.5d0*mass_ratio*d_values(d_row)*d_values(d_column)
+                        do jpole_index=1,quanbo_fit_state_count
+                            do helmholtz_index=1,quanbo_paper_helmholtz_count
+                                phi_state=quanbo_paper_phi_state(jpole_index,helmholtz_index)
+                                auxiliary_row=quanbo_paper_state_unknown(phi_state, &
+                                    d_nodes(d_row))
+                                auxiliary_column=quanbo_paper_state_unknown(phi_state, &
+                                    d_nodes(d_column))
+                                call setTriplet(auxiliary_row,auxiliary_column, &
+                                    operator_value,A_quanbo)
+                            enddo
+                        enddo
+                    enddo
+                enddo
+            enddo
+        enddo
+    enddo
+
+    ! Replace only the cold ion E+ projection.  Extraction occurs before the
+    ! response and mass-adjoint injection after it, so varying b0 is never
+    ! commuted through K_parallel.
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            node_index=nz*(node_ir-1)+node_iz
+            neighbor_index=node_index-nz
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            t_parallel=t_depo(node_ir,node_iz,1)
+            t_perp=t_depo(node_ir,node_iz,2)
+            flow_speed=vl_closure_prev(node_ir,node_iz)
+            anisotropy=t_perp/t_parallel
+            source_columns=(/3*node_index-2,3*neighbor_index-2, &
+                3*node_index-1,3*node_index,3*(node_index-1)/)
+            output_rows=source_columns
+            source_weights(1:2)=dcmplx(0.5d0*b_z*inverse_sqrt_two,0.0d0)
+            source_weights(3)=i*inverse_sqrt_two
+            source_weights(4:5)=dcmplx(-0.5d0*b_r*inverse_sqrt_two,0.0d0)
+            output_weights=dconjg(source_weights)
+            output_active(1)=FindRegion(node_ir,node_iz)==1
+            output_active(2)=FindRegion(node_ir-1,node_iz)==1
+            output_active(3)=FindRegion(node_ir,node_iz)==1
+            output_active(4)=FindRegion(node_ir,node_iz)==1
+            output_active(5)=FindRegion(node_ir,node_iz-1)==1
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
+                -b_r*si_species(node_ir,node_iz,1,3,2)
+            chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
+                +field_line_theta_current)/(epson0*om)
+            coupling=omc2*(chi_cold-response_scale*(anisotropy-1.0d0))
+            do output_index=1,5
+                if(.not.output_active(output_index))cycle
+                do source_index=1,5
+                    call setTriplet(output_rows(output_index),source_columns(source_index), &
+                        coupling*output_weights(output_index)*source_weights(source_index), &
+                        A_quanbo)
+                enddo
+            enddo
+
+            c0=anisotropy+(1.0d0-anisotropy)*q_mass_i*b_abs/om
+            call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
+                signed_nodes,signed_values)
+            do jpole_index=1,quanbo_fit_state_count
+                w_state=quanbo_paper_w_state(jpole_index)
+                residue_value=quanbo_fit_residue(jpole_index)
+                do output_index=1,5
+                    if(.not.output_active(output_index))cycle
+                    auxiliary_column=quanbo_paper_state_unknown(w_state,node_index)
+                    call setTriplet(output_rows(output_index),auxiliary_column, &
+                        -omc2*response_scale*residue_value*c0 &
+                        *output_weights(output_index),A_quanbo)
+                    do signed_index=1,signed_count
+                        auxiliary_column=quanbo_paper_state_unknown(w_state, &
+                            signed_nodes(signed_index))
+                        call setTriplet(output_rows(output_index),auxiliary_column, &
+                            omc2*response_scale*residue_value*anisotropy*flow_speed/om &
+                            *signed_values(signed_index)*output_weights(output_index), &
+                            A_quanbo)
+                    enddo
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(A_quanbo)
+end subroutine quanbo_assemble_paper_eplus_matrix
+
+
+subroutine quanbo_apply_paper_eplus_current_and_power(solution)
+    use the_whole_varibles
+    implicit none
+    complex*16, intent(in) :: solution(A_quanbo.n)
+    integer*4 :: node_ir,node_iz,node_index,jpole_index,w_state
+    integer*4 :: signed_count,signed_nodes(8),signed_index
+    integer*4 :: theta_index,n_boundary,radial_limit
+    complex*16 :: signed_values(8),sum_w,signed_sum_w,e_g,e_plus
+    complex*16 :: warm_scalar,cold_scalar,delta_scalar,chi_cold
+    complex*16 :: field_line_theta_current,j_g,j_h,phase
+    complex*16, allocatable :: delta_current(:,:,:),delta_power_component(:,:,:)
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,t_parallel,t_perp
+    real*8 :: anisotropy,flow_speed,c0,omega_pi_squared,response_scale
+    real*8 :: node_power,z_node
+    logical, external :: quanbo_level2_is_interior,quanbo_pml_physical_node
+    integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
+
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
+    delta_current=(0.0d0,0.0d0)
+    delta_power_component=(0.0d0,0.0d0)
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            node_index=nz*(node_ir-1)+node_iz
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            t_parallel=t_depo(node_ir,node_iz,1)
+            t_perp=t_depo(node_ir,node_iz,2)
+            anisotropy=t_perp/t_parallel
+            flow_speed=vl_closure_prev(node_ir,node_iz)
+            e_g=b_z*e_int(node_ir,node_iz,1)-b_r*e_int(node_ir,node_iz,3)
+            e_plus=(e_g+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
+
+            sum_w=(0.0d0,0.0d0)
+            do jpole_index=1,quanbo_fit_state_count
+                w_state=quanbo_paper_w_state(jpole_index)
+                sum_w=sum_w+quanbo_fit_residue(jpole_index) &
+                    *solution(quanbo_paper_state_unknown(w_state,node_index))
+            enddo
+            call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
+                signed_nodes,signed_values)
+            signed_sum_w=(0.0d0,0.0d0)
+            do signed_index=1,signed_count
+                do jpole_index=1,quanbo_fit_state_count
+                    w_state=quanbo_paper_w_state(jpole_index)
+                    signed_sum_w=signed_sum_w+signed_values(signed_index) &
+                        *quanbo_fit_residue(jpole_index) &
+                        *solution(quanbo_paper_state_unknown(w_state, &
+                            signed_nodes(signed_index)))
+                enddo
+            enddo
+            omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
+            response_scale=omega_pi_squared/(om*om)
+            c0=anisotropy+(1.0d0-anisotropy)*q_mass_i*b_abs/om
+            warm_scalar=response_scale*((anisotropy-1.0d0)*e_plus &
+                +c0*sum_w-anisotropy*flow_speed/om*signed_sum_w)
+            field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
+                -b_r*si_species(node_ir,node_iz,1,3,2)
+            chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
+                +field_line_theta_current)/(epson0*om)
+            cold_scalar=chi_cold*e_plus
+            delta_scalar=warm_scalar-cold_scalar
+            j_g=-i*epson0*om*inverse_sqrt_two*delta_scalar
+            j_h=-i*j_g
+            delta_current(node_ir,node_iz,1)=b_z*j_g
+            delta_current(node_ir,node_iz,2)=j_h
+            delta_current(node_ir,node_iz,3)=-b_r*j_g
+            delta_power_component(node_ir,node_iz,1)=pi*delta_current(node_ir,node_iz,1) &
+                *dconjg(e_int(node_ir,node_iz,1))
+            delta_power_component(node_ir,node_iz,2)=pi*delta_current(node_ir,node_iz,2) &
+                *dconjg(e_int(node_ir,node_iz,2))
+            delta_power_component(node_ir,node_iz,3)=pi*delta_current(node_ir,node_iz,3) &
+                *dconjg(e_int(node_ir,node_iz,3))
+        enddo
+    enddo
+    do node_iz=1,nz
+        if(quanbo_pml_physical_node(node_iz))cycle
+        delta_current(:,node_iz,:)=0.0d0
+        delta_power_component(:,node_iz,:)=0.0d0
+    enddo
+
+    jp_m=jp_m+delta_current
+    quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(delta_current)))
+    if(maxwellcount==0)then
+        write(*,'(a,i4,a,es12.4)') 'QuanBO-CYL paper E+ mode ',m, &
+            ': max|Delta J_ion,E+|=',maxval(abs(delta_current))
+    endif
+    do theta_index=1,nth
+        phase=exp(im*th(theta_index))
+        jp_record(:,theta_index,:,:)=jp_record(:,theta_index,:,:)+delta_current*phase
+        jp_AC(:,theta_index,:,:)=jp_AC(:,theta_index,:,:)+delta_current*phase
+    enddo
+    power_depo_rthz=power_depo_rthz+real(delta_power_component,kind=8)
+    power_depo_species_m(:,:,1,m)=power_depo_species_m(:,:,1,m) &
+        +sum(delta_power_component,dim=3)
+    power_depo_2D=sum(power_depo_rthz,dim=3)
+
+    n_boundary=nint(0.8d0*nrp)
+    do node_iz=1,nz
+        if(.not.quanbo_pml_physical_node(node_iz))cycle
+        radial_limit=nrp-1
+        if(iswitch_wall_expansion==2)radial_limit=min(nr-1,nr_wall(node_iz))
+        do node_ir=1,radial_limit
+            if(.not.plasma_active_mask(node_ir,node_iz))cycle
+            node_power=real(sum(delta_power_component(node_ir,node_iz,:)),kind=8) &
+                *plasma_node_rz_weight(node_ir,node_iz)
+            ptotal=ptotal+node_power
+            ptotal_species(1)=ptotal_species(1)+node_power
+            if(node_power>=0.0d0)then
+                ptotal_species_positive(1)=ptotal_species_positive(1)+node_power
+            else
+                ptotal_species_negative(1)=ptotal_species_negative(1)+node_power
+            endif
+            z_node=z(node_iz)
+            if(iswitch_cancel_Erf_before_peak==0 .or. z_node>=zBPeak+1.0d-3)then
+                ptotal_applied=ptotal_applied+node_power
+                ptotal_species_applied(1)=ptotal_species_applied(1)+node_power
+            endif
+            if(node_ir<n_boundary)then
+                ptotal_inside=ptotal_inside+node_power
+            else
+                ptotal_boundary=ptotal_boundary+node_power
+            endif
+            ptotal_m(m)=ptotal_m(m)+node_power
+        enddo
+    enddo
+    deallocate(delta_current,delta_power_component)
+end subroutine quanbo_apply_paper_eplus_current_and_power
+
+
+subroutine quanbo_audit_paper_parallel_spectrum
+    use the_whole_varibles
+    implicit none
+    integer*4 :: node_ir,node_iz,orientation,d_count,d_nodes(4),d_index
+    integer*4 :: d_ir,d_iz
+    complex*16 :: d_values(4),directional_value,e_g
+    complex*16, allocatable :: e_plus_grid(:,:)
+    real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
+    real*8 :: spectral_numerator,spectral_denominator,k_rms,out_of_band_bound
+    logical, external :: quanbo_level2_is_interior,quanbo_pml_physical_node
+
+    allocate(e_plus_grid(nr,nz))
+    e_plus_grid=(0.0d0,0.0d0)
+    inverse_sqrt_two=1.0d0/sqrt(2.0d0)
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(.not.quanbo_pml_physical_node(node_iz))cycle
+            b_abs=b0_DC(node_ir,node_iz,4)
+            b_r=b0_DC(node_ir,node_iz,1)/b_abs
+            b_z=b0_DC(node_ir,node_iz,3)/b_abs
+            e_g=b_z*e_int(node_ir,node_iz,1)-b_r*e_int(node_ir,node_iz,3)
+            e_plus_grid(node_ir,node_iz)=(e_g+i*e_int(node_ir,node_iz,2)) &
+                *inverse_sqrt_two
+        enddo
+    enddo
+    spectral_numerator=0.0d0
+    spectral_denominator=0.0d0
+    do node_ir=2,nr-1
+        do node_iz=2,nz-1
+            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(.not.quanbo_pml_physical_node(node_iz))cycle
+            spectral_denominator=spectral_denominator+r(node_ir) &
+                *abs(e_plus_grid(node_ir,node_iz))**2
+            do orientation=-1,1,2
+                call quanbo_paper_d_stencil(node_ir,node_iz,orientation,d_count, &
+                    d_nodes,d_values)
+                directional_value=(0.0d0,0.0d0)
+                do d_index=1,d_count
+                    d_ir=(d_nodes(d_index)-1)/nz+1
+                    d_iz=d_nodes(d_index)-nz*(d_ir-1)
+                    directional_value=directional_value+d_values(d_index) &
+                        *e_plus_grid(d_ir,d_iz)
+                enddo
+                spectral_numerator=spectral_numerator+0.5d0*r(node_ir) &
+                    *abs(directional_value)**2
+            enddo
+        enddo
+    enddo
+    if(spectral_denominator>tiny(1.0d0))then
+        k_rms=sqrt(max(0.0d0,spectral_numerator/spectral_denominator))
+        out_of_band_bound=min(1.0d0,spectral_numerator/ &
+            (quanbo_fit_kappa_max**2*spectral_denominator))
+        quanbo_kappa_rms_max=max(quanbo_kappa_rms_max,k_rms)
+        quanbo_out_of_band_energy_bound_max=max( &
+            quanbo_out_of_band_energy_bound_max,out_of_band_bound)
+        if(maxwellcount==0)then
+            write(*,'(a,i4,2(a,es12.4))') 'QuanBO-CYL paper E+ mode ',m, &
+                ': k_L,rms [1/m]=',k_rms, &
+                ', high-k energy upper bound=',out_of_band_bound
+        endif
+    endif
+    deallocate(e_plus_grid)
+end subroutine quanbo_audit_paper_parallel_spectrum
+
+
+subroutine quanbo_record_paper_eplus_health_history
+    use the_whole_varibles
+    implicit none
+    integer*4 :: health_unit,health_status,health_solver,total_states
+    integer(kind=8) :: health_size
+    logical :: health_exists
+    character*512 :: health_path
+
+    if(iswitch_log/=1)return
+    health_solver=quanboLinearSolver
+    if(health_solver==0)health_solver=2
+    total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
+    health_path=trim(outputDir)//'1quanbo_paper_eplus_health_history.dat'
+    health_size=0_8
+    inquire(file=trim(health_path),exist=health_exists,size=health_size)
+    open(newunit=health_unit,file=trim(health_path),status='unknown', &
+        position='append',action='write',iostat=health_status)
+    if(health_status/=0)return
+    if(.not.health_exists .or. health_size==0_8)then
+        write(health_unit,'(a)') '# Paper two-stage E+ auxiliary-field health.'
+        write(health_unit,'(a)') '# t_s maxwellcount level J NH states solver iterations ' // &
+            'full_access k_outside_fit k_min_per_m k_max_per_m absolute_fit_error ' // &
+            'jpole_error linear_relative_residual scaled_relative_residual ' // &
+            'axis_relative_error max_auxiliary max_delta_ion_current_Apm2 ' // &
+            'ion_power_W electron_power_W k_L_rms_per_m high_k_energy_bound ' // &
+            'Ti_parallel_min_eV Ti_parallel_max_eV Ti_perp_min_eV Ti_perp_max_eV ' // &
+            'U_parallel_min_mps U_parallel_max_mps anisotropy_min anisotropy_max'
+    endif
+    write(health_unit,'(es24.16e3,1x,9(i12,1x),21(es24.16e3,1x))') &
+        t,maxwellcount,quanboPhysicsLevel,quanbo_fit_state_count, &
+        quanbo_paper_helmholtz_count,total_states,health_solver, &
+        quanbo_linear_iterations,quanboFullAccess,quanbo_kappa_outside_fit, &
+        quanbo_fit_kappa_min,quanbo_fit_kappa_max,quanbo_fit_max_error, &
+        quanbo_paper_jpole_error,fdfd_relative_residual_max, &
+        quanbo_preconditioned_residual,fdfd_axis_regularity_relative_error, &
+        quanbo_auxiliary_peak,quanbo_delta_current_peak,ptotal_species(1), &
+        ptotal_species(2),quanbo_kappa_rms_max, &
+        quanbo_out_of_band_energy_bound_max, &
+        quanbo_paper_temperature_parallel_min, &
+        quanbo_paper_temperature_parallel_max, &
+        quanbo_paper_temperature_perp_min,quanbo_paper_temperature_perp_max, &
+        quanbo_paper_flow_min,quanbo_paper_flow_max, &
+        quanbo_paper_anisotropy_min,quanbo_paper_anisotropy_max
+    close(health_unit)
+end subroutine quanbo_record_paper_eplus_health_history

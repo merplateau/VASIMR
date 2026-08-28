@@ -109,8 +109,8 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: solverType must be 0 (FDFD) or 1 (QuanBO-CYL).'
         error stop 54
     endif
-    if(quanboPhysicsLevel<0 .or. quanboPhysicsLevel>2)then
-        write(*,*) 'FATAL ERROR: validated QuanBO-CYL physics levels are 0, 1, and 2.'
+    if(quanboPhysicsLevel<0 .or. quanboPhysicsLevel>3)then
+        write(*,*) 'FATAL ERROR: validated QuanBO-CYL physics levels are 0 through 3.'
         error stop 55
     endif
     if(quanboFullAccess<0 .or. quanboFullAccess>1)then
@@ -118,8 +118,8 @@ subroutine fdfd_ini
         error stop 72
     endif
     if(quanboFullAccess==1 .and. &
-        .not.(solverType==1 .and. quanboPhysicsLevel==2))then
-        write(*,*) 'FATAL ERROR: quanboFullAccess is defined only for QuanBO-CYL Level 2.'
+        .not.(solverType==1 .and. (quanboPhysicsLevel==2 .or. quanboPhysicsLevel==3)))then
+        write(*,*) 'FATAL ERROR: quanboFullAccess is defined only for QuanBO-CYL Levels 2 and 3.'
         error stop 73
     endif
     if(quanboOpenBoundary<0 .or. quanboOpenBoundary>1)then
@@ -193,7 +193,7 @@ subroutine fdfd_ini
         error stop 70
     endif
     if(quanboRequireStatisticalIonClosure==1 .and. &
-        .not.(solverType==1 .and. quanboPhysicsLevel==2 .and. &
+        .not.(solverType==1 .and. (quanboPhysicsLevel==2 .or. quanboPhysicsLevel==3) .and. &
         iswitch_v_closure_type==2 .and. iswitch_T_closure_type==2 .and. &
         quanboAssumeZeroParallelFlow==0))then
         write(*,*) 'FATAL ERROR: required PIC ion closure needs Level 2, statistical U/T, and flow enabled.'

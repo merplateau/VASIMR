@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -50,6 +51,18 @@ def read_blocks(path: Path, count: int, nz: int, nr: int) -> np.ndarray:
     return values.reshape(count, nz, nr)
 
 
+def read_namelist_number(path: Path, name: str) -> float:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(
+        rf"(?im)^\s*{re.escape(name)}\s*=\s*"
+        r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[dDeE][+-]?\d+)?)",
+        text,
+    )
+    if match is None:
+        raise ValueError(f"{path}: missing namelist value {name}")
+    return float(match.group(1).replace("D", "E").replace("d", "e"))
+
+
 info = read_schema(DATA / "1profile_schema.dat")
 nr, nz = int(info["nr"]), int(info["nz"])
 r = float(info["r_start_m"]) + float(info["dr_m"]) * np.arange(nr)
@@ -79,6 +92,18 @@ q_view = ion_power_density[np.ix_(crop_z, crop_r)].T
 q_abs = np.abs(q_view[np.isfinite(q_view)])
 q_max = np.percentile(q_abs, 99.7)
 q_linear = max(q_max * 1.0e-3, 1.0e-6)
+
+# fun_grid.f90 and wall_radius() define mode 2 as a grid-aligned direct step:
+# r_wall=rp_source below wall_expansion_z and r_wall=rp_max at and above it.
+input_nml = DATA / "1input.nml"
+wall_expansion_mode = int(round(read_namelist_number(input_nml, "iswitch_wall_expansion")))
+if wall_expansion_mode != 2:
+    raise ValueError("this figure expects the coupled direct-step wall (mode 2)")
+source_radius = read_namelist_number(input_nml, "r_var_1")
+expansion_z = read_namelist_number(input_nml, "wall_expansion_z")
+expanded_radius = read_namelist_number(input_nml, "wall_expansion_max_radius")
+tube_z = np.array((z[0], expansion_z, expansion_z, z[-1]))
+tube_r = np.array((source_radius, source_radius, expanded_radius, expanded_radius))
 
 
 # Matplotlib's figsize uses inches; the template specifies physical dimensions
@@ -147,6 +172,7 @@ ax_top.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 # Top-panel annotations and appearance
 #ax_top.set_title("Signed ion absorption", pad=3)
 ax_top.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=3)
+ax_top.plot(tube_z, tube_r, color="0.08", linestyle="-", linewidth=1.4, zorder=5)
 ax_top.tick_params(
     axis="both",
     which="major",
@@ -201,7 +227,6 @@ mode_curves = (
     ("sum", axial_ion_power, "0.08", "-", 1.6, 1),
     (r"$m=-1$", axial_mode_power[0], "#2171B5", "--", 1.4, 2),
     (r"$m=+1$", axial_mode_power[2], "#C43C39", ":", 1.4, 3),
-    (r"$m=0$", axial_mode_power[1], "0.50", "-.", 1.4, 4),
 )
 mode_lines = {}
 for label, values, color, linestyle, linewidth, zorder in mode_curves:
@@ -253,13 +278,12 @@ ax_bottom.tick_params(
 ax_bottom.legend(
     handles=(
         mode_lines[r"$m=-1$"],
-        mode_lines[r"$m=0$"],
         mode_lines[r"$m=+1$"],
         mode_lines["sum"],
     ),
     loc="upper left",
     bbox_to_anchor=(0.02, 0.89),
-    ncol=2,
+    ncol=1,
     handlelength=2.5,
     columnspacing=0.8,
     handletextpad=0.4,

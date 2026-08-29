@@ -105,6 +105,19 @@ expanded_radius = read_namelist_number(input_nml, "wall_expansion_max_radius")
 tube_z = np.array((z[0], expansion_z, expansion_z, z[-1]))
 tube_r = np.array((source_radius, source_radius, expanded_radius, expanded_radius))
 
+# Type-11 source support includes the helical section z1..z2 and the finite
+# width end arcs z1-width_z..z1 and z2..z2+width_z.
+antenna_type = int(round(read_namelist_number(input_nml, "iswitch_antenna_type")))
+if antenna_type != 11:
+    raise ValueError("this figure expects the type-11 dual-strip helical antenna")
+antenna_center = read_namelist_number(input_nml, "za")
+antenna_length = read_namelist_number(input_nml, "la")
+antenna_end_width = read_namelist_number(input_nml, "width_z")
+antenna_edges = (
+    antenna_center - 0.5 * antenna_length - antenna_end_width,
+    antenna_center + 0.5 * antenna_length + antenna_end_width,
+)
+
 
 # Matplotlib's figsize uses inches; the template specifies physical dimensions
 # in centimeters. The axes dimensions are fixed, rather than inferred from the
@@ -172,6 +185,14 @@ ax_top.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 # Top-panel annotations and appearance
 #ax_top.set_title("Signed ion absorption", pad=3)
 ax_top.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=3)
+for antenna_edge in antenna_edges:
+    ax_top.axvline(
+        antenna_edge,
+        color="0.20",
+        linestyle="--",
+        linewidth=0.8,
+        zorder=4,
+    )
 ax_top.plot(tube_z, tube_r, color="0.08", linestyle="-", linewidth=1.4, zorder=5)
 ax_top.tick_params(
     axis="both",
@@ -256,6 +277,14 @@ ax_bottom.yaxis.set_major_formatter(FormatStrFormatter("%.1f"))
 
 # Bottom-panel annotations and appearance
 ax_bottom.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=0)
+for antenna_edge in antenna_edges:
+    ax_bottom.axvline(
+        antenna_edge,
+        color="0.20",
+        linestyle="--",
+        linewidth=0.8,
+        zorder=0,
+    )
 ax_bottom.axhline(0.0, color="0.70", linewidth=0.7, zorder=0)
 ax_bottom.tick_params(
     axis="both",

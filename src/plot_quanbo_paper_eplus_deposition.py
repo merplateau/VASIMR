@@ -118,6 +118,7 @@ image = ax_top.imshow(
     q_view,
     origin="lower",
     aspect="auto",
+    interpolation="bilinear",
     extent=extent,
     cmap="RdBu_r",
     norm=SymLogNorm(
@@ -197,20 +198,22 @@ ax_bottom = fig.add_axes(
 )
 
 mode_curves = (
-    (r"$m=-1$", axial_mode_power[0], "#2171B5", "--", 1.4),
-    (r"$m=0$", axial_mode_power[1], "0.50", "-.", 1.4),
-    (r"$m=+1$", axial_mode_power[2], "#C43C39", ":", 1.4),
-    ("sum", axial_ion_power, "0.08", "-", 1.6),
+    ("sum", axial_ion_power, "0.08", "-", 1.6, 1),
+    (r"$m=-1$", axial_mode_power[0], "#2171B5", "--", 1.4, 2),
+    (r"$m=+1$", axial_mode_power[2], "#C43C39", ":", 1.4, 3),
+    (r"$m=0$", axial_mode_power[1], "0.50", "-.", 1.4, 4),
 )
-for label, values, color, linestyle, linewidth in mode_curves:
-    ax_bottom.plot(
+mode_lines = {}
+for label, values, color, linestyle, linewidth, zorder in mode_curves:
+    mode_lines[label] = ax_bottom.plot(
         z[physical_z],
         values[physical_z],
         color=color,
         linestyle=linestyle,
         linewidth=linewidth,
+        zorder=zorder,
         label=label,
-    )
+    )[0]
 
 # Bottom-panel x axis
 ax_bottom.set_xlim(extent[0], extent[1])
@@ -248,7 +251,14 @@ ax_bottom.tick_params(
     right=True,
 )
 ax_bottom.legend(
+    handles=(
+        mode_lines[r"$m=-1$"],
+        mode_lines[r"$m=0$"],
+        mode_lines[r"$m=+1$"],
+        mode_lines["sum"],
+    ),
     loc="upper left",
+    bbox_to_anchor=(0.02, 0.89),
     ncol=2,
     handlelength=2.5,
     columnspacing=0.8,

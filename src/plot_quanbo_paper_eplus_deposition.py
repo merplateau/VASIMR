@@ -63,6 +63,17 @@ def read_namelist_number(path: Path, name: str) -> float:
     return float(match.group(1).replace("D", "E").replace("d", "e"))
 
 
+def read_namelist_string(path: Path, name: str) -> str:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(
+        rf"(?im)^\s*{re.escape(name)}\s*=\s*['\"]([^'\"]+)['\"]",
+        text,
+    )
+    if match is None:
+        raise ValueError(f"{path}: missing namelist value {name}")
+    return match.group(1)
+
+
 info = read_schema(DATA / "1profile_schema.dat")
 nr, nz = int(info["nr"]), int(info["nz"])
 r = float(info["r_start_m"]) + float(info["dr_m"]) * np.arange(nr)
@@ -117,6 +128,27 @@ antenna_edges = (
     antenna_center - 0.5 * antenna_length - antenna_end_width,
     antenna_center + 0.5 * antenna_length + antenna_end_width,
 )
+
+# Recover the full run-time B magnitude.  The resource stores the unscaled
+# (B_R,B_Z) blocks; the run applies one global field scale.  Infer that scale
+# from the recorded run-time axis profile, then contour every 2-D crossing of
+# Omega_ci=omega rather than extending one axial crossing vertically.
+b0_configured = Path(read_namelist_string(input_nml, "b0Dir"))
+if b0_configured.exists():
+    b0_path = b0_configured
+else:
+    b0_name = read_namelist_string(input_nml, "b0Dir").replace("\\", "/").rsplit("/", 1)[-1]
+    b0_path = ROOT / "run_inputs" / f"resampled_nr{nr}_nz{nz}" / b0_name
+b0_raw = np.loadtxt(b0_path)
+if b0_raw.shape != (2 * nz, nr):
+    raise ValueError(f"{b0_path}: expected {(2 * nz, nr)}, found {b0_raw.shape}")
+b0_br, b0_bz = b0_raw[:nz], b0_raw[nz:]
+b0_abs_raw = np.hypot(b0_br, b0_bz)
+axis_raw = b0_abs_raw[:, 0]
+valid_axis = np.isfinite(axis_raw) & (axis_raw > 0.0)
+b0_scale = np.median(axis_data[valid_axis, 2] / axis_raw[valid_axis])
+b0_abs = b0_scale * b0_abs_raw
+resonance_b = np.median(axis_data[:, 2] * axis_data[:, 4])
 
 
 # Matplotlib's figsize uses inches; the template specifies physical dimensions
@@ -184,7 +216,15 @@ ax_top.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
 
 # Top-panel annotations and appearance
 #ax_top.set_title("Signed ion absorption", pad=3)
-ax_top.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=3)
+ax_top.contour(
+    z[crop_z],
+    r[crop_r],
+    b0_abs[np.ix_(crop_z, crop_r)].T,
+    levels=(resonance_b,),
+    colors=("0.70",),
+    linewidths=(0.7,),
+    zorder=3,
+)
 for antenna_edge in antenna_edges:
     ax_top.axvline(
         antenna_edge,

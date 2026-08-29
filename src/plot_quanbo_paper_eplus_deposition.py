@@ -94,7 +94,17 @@ axial_mode_power = np.sum(ion_mode * radial_weight[None, None, :], axis=2)
 axial_ion_power = np.sum(axial_mode_power, axis=0)
 
 axis_data = np.loadtxt(DATA / "1b0_axis_profile.dat", comments="#")
-resonance_z = axis_data[np.argmin(np.abs(axis_data[:, 4] - 1.0)), 0]
+axis_resonance_detuning = axis_data[:, 4] - 1.0
+axis_resonance_intervals = np.flatnonzero(
+    axis_resonance_detuning[:-1] * axis_resonance_detuning[1:] <= 0.0
+)
+axis_resonance_z = tuple(
+    axis_data[index, 0]
+    - axis_resonance_detuning[index]
+    * (axis_data[index + 1, 0] - axis_data[index, 0])
+    / (axis_resonance_detuning[index + 1] - axis_resonance_detuning[index])
+    for index in axis_resonance_intervals
+)
 
 crop_r = r <= 0.0601
 crop_z = physical_z
@@ -227,7 +237,7 @@ ax_top.xaxis.set_major_formatter(FormatStrFormatter("%.1f"))
 ax_top.tick_params(axis="x", which="both", labelbottom=False)
 
 # Top-panel y axis
-ax_top.set_ylabel(r"$R\ [\mathrm{m}]$")
+ax_top.set_ylabel(r"$r\ [\mathrm{m}]$")
 ax_top.set_ylim(extent[2], extent[3])
 ax_top.yaxis.set_major_locator(MultipleLocator(0.02))
 ax_top.yaxis.set_minor_locator(MultipleLocator(0.005))
@@ -296,7 +306,7 @@ colorbar_axes = fig.add_axes(
     )
 )
 colorbar = fig.colorbar(image, cax=colorbar_axes)
-colorbar.set_label(r"$q_{i,2\pi}\ [\mathrm{W\,m^{-3}}]$")
+colorbar.set_label(r"$\mathrm{d}P/2\pi \mathrm{d}z\mathrm{d}r\ [\mathrm{W m^{-3}}]$")
 colorbar.ax.tick_params(which="major", direction="in", length=4, width=0.8)
 colorbar.ax.tick_params(which="minor", direction="in", length=2, width=0.6)
 
@@ -332,20 +342,21 @@ for label, values, color, linestyle, linewidth, zorder in mode_curves:
 
 # Bottom-panel x axis
 ax_bottom.set_xlim(extent[0], extent[1])
-ax_bottom.set_xlabel(r"$Z\ [\mathrm{m}]$")
+ax_bottom.set_xlabel(r"$z\ [\mathrm{m}]$")
 ax_bottom.xaxis.set_major_locator(MultipleLocator(0.2))
 ax_bottom.xaxis.set_minor_locator(MultipleLocator(0.05))
 ax_bottom.xaxis.set_major_formatter(FormatStrFormatter("%.1f"))
 
 # Bottom-panel y axis
-ax_bottom.set_ylabel(r"$\int q_{i,2\pi}R\,\mathrm{d}R\ [\mathrm{W\,m^{-1}}]$")
+ax_bottom.set_ylabel(r"$\mathrm{d}P/\mathrm{d}z\ [\mathrm{W\,m^{-1}}]$")
 ax_bottom.set_ylim(-0.06, 0.44)
 ax_bottom.yaxis.set_major_locator(MultipleLocator(0.1))
 ax_bottom.yaxis.set_minor_locator(MultipleLocator(0.02))
 ax_bottom.yaxis.set_major_formatter(FormatStrFormatter("%.1f"))
 
 # Bottom-panel annotations and appearance
-ax_bottom.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=0)
+for resonance_z in axis_resonance_z:
+    ax_bottom.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=0)
 for antenna_edge in antenna_edges:
     ax_bottom.axvline(
         antenna_edge,
@@ -411,7 +422,7 @@ ax_field.plot(
     linestyle="-",
     linewidth=1.2,
 )
-ax_field.set_ylabel(r"$|B_0(0,Z)|\ [\mathrm{T}]$", color=field_color)
+ax_field.set_ylabel(r"$B_0 [\mathrm{T}]$", color=field_color)
 ax_field.set_ylim(0.0, 2.2)
 ax_field.yaxis.set_major_locator(MultipleLocator(0.5))
 ax_field.yaxis.set_minor_locator(MultipleLocator(0.1))

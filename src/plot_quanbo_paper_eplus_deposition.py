@@ -1,0 +1,276 @@
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import SymLogNorm
+from matplotlib.ticker import FormatStrFormatter, MultipleLocator
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS_RESULT = Path(r"D:\Data\6.0.25@10")
+LOCAL_RESULT = ROOT / "results" / "6.0.25_at10_axis_181x301"
+DATA = WINDOWS_RESULT if WINDOWS_RESULT.exists() else LOCAL_RESULT
+OUTPUT = DATA
+
+
+plt.rcParams.update(
+    {
+        "font.family": "Times New Roman",
+        "font.size": 10,
+        "axes.titlesize": 10,
+        "axes.labelsize": 10,
+        "axes.linewidth": 0.8,
+        "xtick.labelsize": 10,
+        "ytick.labelsize": 10,
+        "legend.fontsize": 8,
+        "legend.frameon": False,
+        "lines.linewidth": 1.4,
+        "mathtext.fontset": "stix",
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "svg.fonttype": "none",
+    }
+)
+
+
+def read_schema(path: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, value = line.split("=", 1)
+            result[key.strip()] = value.strip()
+    return result
+
+
+def read_blocks(path: Path, count: int, nz: int, nr: int) -> np.ndarray:
+    values = np.loadtxt(path)
+    expected = (count * nz, nr)
+    if values.shape != expected:
+        raise ValueError(f"{path}: expected {expected}, found {values.shape}")
+    return values.reshape(count, nz, nr)
+
+
+info = read_schema(DATA / "1profile_schema.dat")
+nr, nz = int(info["nr"]), int(info["nz"])
+r = float(info["r_start_m"]) + float(info["dr_m"]) * np.arange(nr)
+z = float(info["z_start_m"]) + float(info["dz_m"]) * np.arange(nz)
+dr = r[1] - r[0]
+z_first = int(info["power_integration_z_first_node"]) - 1
+z_last = int(info["power_integration_z_last_node"]) - 1
+physical_z = np.zeros(nz, dtype=bool)
+physical_z[z_first : z_last + 1] = True
+
+deposition = read_blocks(DATA / "deposition_0.dat", 6, nz, nr)
+ion_mode = deposition[:3]
+ion_power_density = np.sum(ion_mode, axis=0)
+
+radial_weight = r * dr
+radial_weight[0] = dr**2 / 8.0
+axial_mode_power = np.sum(ion_mode * radial_weight[None, None, :], axis=2)
+axial_ion_power = np.sum(axial_mode_power, axis=0)
+
+axis_data = np.loadtxt(DATA / "1b0_axis_profile.dat", comments="#")
+resonance_z = axis_data[np.argmin(np.abs(axis_data[:, 4] - 1.0)), 0]
+
+crop_r = r <= 0.0601
+crop_z = physical_z
+extent = (z[crop_z][0], z[crop_z][-1], r[crop_r][0], r[crop_r][-1])
+q_view = ion_power_density[np.ix_(crop_z, crop_r)].T
+q_abs = np.abs(q_view[np.isfinite(q_view)])
+q_max = np.percentile(q_abs, 99.7)
+q_linear = max(q_max * 1.0e-3, 1.0e-6)
+
+
+# Matplotlib's figsize uses inches; the template specifies physical dimensions
+# in centimeters. The axes dimensions are fixed, rather than inferred from the
+# total figure size.
+cm = 1 / 2.54
+
+axes_width_cm = 7.0
+axes_ratio = 1 / 2.5
+axes_height_cm = axes_width_cm * axes_ratio
+subfigure_gap_cm = 0.5
+
+left_cm = 8.0
+right_cm = 8.0
+bottom_cm = 8.0
+top_cm = 8.0
+
+fig_width_cm = left_cm + axes_width_cm + right_cm
+fig_height_cm = bottom_cm + 2 * axes_height_cm + subfigure_gap_cm + top_cm
+
+fig = plt.figure(figsize=(fig_width_cm * cm, fig_height_cm * cm))
+
+# =============================================================================
+# Top panel: signed two-dimensional ion power deposition
+# =============================================================================
+top_axes_bottom_cm = bottom_cm + axes_height_cm + subfigure_gap_cm
+ax_top = fig.add_axes(
+    (
+        left_cm / fig_width_cm,
+        top_axes_bottom_cm / fig_height_cm,
+        axes_width_cm / fig_width_cm,
+        axes_height_cm / fig_height_cm,
+    )
+)
+
+image = ax_top.imshow(
+    q_view,
+    origin="lower",
+    aspect="auto",
+    extent=extent,
+    cmap="RdBu_r",
+    norm=SymLogNorm(
+        linthresh=q_linear,
+        vmin=-q_max,
+        vmax=q_max,
+        base=10,
+    ),
+)
+
+# Top-panel x axis
+ax_top.set_xlim(extent[0], extent[1])
+#ax_top.set_xlabel(r"$Z\ [\mathrm{m}]$")
+ax_top.xaxis.set_major_locator(MultipleLocator(0.2))
+ax_top.xaxis.set_minor_locator(MultipleLocator(0.05))
+ax_top.xaxis.set_major_formatter(FormatStrFormatter("%.1f"))
+ax_top.tick_params(axis="x", which="both", labelbottom=False)
+
+# Top-panel y axis
+ax_top.set_ylabel(r"$R\ [\mathrm{m}]$")
+ax_top.set_ylim(extent[2], extent[3])
+ax_top.yaxis.set_major_locator(MultipleLocator(0.02))
+ax_top.yaxis.set_minor_locator(MultipleLocator(0.005))
+ax_top.yaxis.set_major_formatter(FormatStrFormatter("%.2f"))
+
+# Top-panel annotations and appearance
+#ax_top.set_title("Signed ion absorption", pad=3)
+ax_top.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=3)
+ax_top.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=4,
+    width=0.8,
+    top=True,
+    right=True,
+)
+ax_top.tick_params(
+    axis="both",
+    which="minor",
+    direction="in",
+    length=2,
+    width=0.6,
+    top=True,
+    right=True,
+)
+ax_top.text(0.025, 0.94, "(a)", transform=ax_top.transAxes, ha="left", va="top")
+
+# The colorbar has its own axes so the template's 7.0 cm x 2.8 cm data axes
+# are not shortened or rescaled.
+colorbar_gap_cm = 0.25
+colorbar_width_cm = 0.20
+colorbar_axes = fig.add_axes(
+    (
+        (left_cm + axes_width_cm + colorbar_gap_cm) / fig_width_cm,
+        top_axes_bottom_cm / fig_height_cm,
+        colorbar_width_cm / fig_width_cm,
+        axes_height_cm / fig_height_cm,
+    )
+)
+colorbar = fig.colorbar(image, cax=colorbar_axes)
+colorbar.set_label(r"$q_{i,2\pi}\ [\mathrm{W\,m^{-3}}]$")
+colorbar.ax.tick_params(which="major", direction="in", length=4, width=0.8)
+colorbar.ax.tick_params(which="minor", direction="in", length=2, width=0.6)
+
+
+# =============================================================================
+# Bottom panel: radially integrated ion power deposition by Fourier mode
+# =============================================================================
+ax_bottom = fig.add_axes(
+    (
+        left_cm / fig_width_cm,
+        bottom_cm / fig_height_cm,
+        axes_width_cm / fig_width_cm,
+        axes_height_cm / fig_height_cm,
+    )
+)
+
+mode_curves = (
+    (r"$m=-1$", axial_mode_power[0], "#2171B5", "--", 1.4),
+    (r"$m=0$", axial_mode_power[1], "0.50", "-.", 1.4),
+    (r"$m=+1$", axial_mode_power[2], "#C43C39", ":", 1.4),
+    ("sum", axial_ion_power, "0.08", "-", 1.6),
+)
+for label, values, color, linestyle, linewidth in mode_curves:
+    ax_bottom.plot(
+        z[physical_z],
+        values[physical_z],
+        color=color,
+        linestyle=linestyle,
+        linewidth=linewidth,
+        label=label,
+    )
+
+# Bottom-panel x axis
+ax_bottom.set_xlim(extent[0], extent[1])
+ax_bottom.set_xlabel(r"$Z\ [\mathrm{m}]$")
+ax_bottom.xaxis.set_major_locator(MultipleLocator(0.2))
+ax_bottom.xaxis.set_minor_locator(MultipleLocator(0.05))
+ax_bottom.xaxis.set_major_formatter(FormatStrFormatter("%.1f"))
+
+# Bottom-panel y axis
+ax_bottom.set_ylabel(r"$\int q_{i,2\pi}R\,\mathrm{d}R\ [\mathrm{W\,m^{-1}}]$")
+ax_bottom.set_ylim(-0.06, 0.44)
+ax_bottom.yaxis.set_major_locator(MultipleLocator(0.1))
+ax_bottom.yaxis.set_minor_locator(MultipleLocator(0.02))
+ax_bottom.yaxis.set_major_formatter(FormatStrFormatter("%.1f"))
+
+# Bottom-panel annotations and appearance
+ax_bottom.axvline(resonance_z, color="0.70", linewidth=0.7, zorder=0)
+ax_bottom.axhline(0.0, color="0.70", linewidth=0.7, zorder=0)
+ax_bottom.tick_params(
+    axis="both",
+    which="major",
+    direction="in",
+    length=4,
+    width=0.8,
+    top=True,
+    right=True,
+)
+ax_bottom.tick_params(
+    axis="both",
+    which="minor",
+    direction="in",
+    length=2,
+    width=0.6,
+    top=True,
+    right=True,
+)
+ax_bottom.legend(
+    loc="upper left",
+    ncol=2,
+    handlelength=2.5,
+    columnspacing=0.8,
+    handletextpad=0.4,
+    borderaxespad=0.35,
+)
+ax_bottom.text(
+    0.025,
+    0.94,
+    "(b)",
+    transform=ax_bottom.transAxes,
+    ha="left",
+    va="top",
+)
+
+
+for suffix in ("pdf", "svg", "png"):
+    fig.savefig(
+        OUTPUT / f"vasimr_icrh_paper_eplus_deposition_181x301.{suffix}",
+        dpi=400,
+        bbox_inches="tight",
+        pad_inches=0.02,
+    )
+
+plt.close(fig)

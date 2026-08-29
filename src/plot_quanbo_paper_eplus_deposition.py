@@ -150,6 +150,25 @@ b0_scale = np.median(axis_data[valid_axis, 2] / axis_raw[valid_axis])
 b0_abs = b0_scale * b0_abs_raw
 resonance_b = np.median(axis_data[:, 2] * axis_data[:, 4])
 
+# For an axisymmetric divergence-free field, contours of the poloidal flux
+# psi(R,Z)=integral_0^R R' B_Z(R',Z) dR' are magnetic field lines.  Select
+# seven flux surfaces by their radii at the particle-injection plane.
+poloidal_flux = np.zeros_like(b0_bz)
+poloidal_flux[:, 1:] = np.cumsum(
+    0.5
+    * (r[1:][None, :] * b0_bz[:, 1:] + r[:-1][None, :] * b0_bz[:, :-1])
+    * np.diff(r)[None, :],
+    axis=1,
+)
+field_line_reference_z = read_namelist_number(input_nml, "z_inject_plane")
+field_line_reference_index = int(np.argmin(np.abs(z - field_line_reference_z)))
+field_line_seed_radii = source_radius * np.arange(1, 8, dtype=float) / 8.0
+field_line_levels = np.interp(
+    field_line_seed_radii,
+    r,
+    poloidal_flux[field_line_reference_index],
+)
+
 
 # Matplotlib's figsize uses inches; the template specifies physical dimensions
 # in centimeters. The axes dimensions are fixed, rather than inferred from the
@@ -224,6 +243,16 @@ ax_top.contour(
     colors=("0.70",),
     linewidths=(0.7,),
     zorder=3,
+)
+ax_top.contour(
+    z[crop_z],
+    r[crop_r],
+    poloidal_flux[np.ix_(crop_z, crop_r)].T,
+    levels=field_line_levels,
+    colors=("0.08",),
+    linewidths=(0.35,),
+    linestyles=("-",),
+    zorder=2,
 )
 for antenna_edge in antenna_edges:
     ax_top.axvline(
@@ -366,6 +395,46 @@ ax_bottom.text(
     ha="left",
     va="top",
 )
+
+# Axis magnetic-field magnitude on the corresponding right ordinate.  Keep
+# this axes behind the deposition axes so the requested modal draw order is
+# unchanged.
+ax_field = ax_bottom.twinx()
+ax_field.set_zorder(ax_bottom.get_zorder() - 1)
+ax_field.patch.set_visible(False)
+ax_bottom.patch.set_visible(False)
+field_color = "#E69F00"
+ax_field.plot(
+    axis_data[physical_z, 0],
+    axis_data[physical_z, 2],
+    color=field_color,
+    linestyle="-",
+    linewidth=1.2,
+)
+ax_field.set_ylabel(r"$|B_0(0,Z)|\ [\mathrm{T}]$", color=field_color)
+ax_field.set_ylim(0.0, 2.2)
+ax_field.yaxis.set_major_locator(MultipleLocator(0.5))
+ax_field.yaxis.set_minor_locator(MultipleLocator(0.1))
+ax_field.yaxis.set_major_formatter(FormatStrFormatter("%.1f"))
+ax_field.tick_params(
+    axis="y",
+    which="major",
+    direction="in",
+    length=4,
+    width=0.8,
+    right=True,
+    colors=field_color,
+)
+ax_field.tick_params(
+    axis="y",
+    which="minor",
+    direction="in",
+    length=2,
+    width=0.6,
+    right=True,
+    colors=field_color,
+)
+ax_field.spines["right"].set_color(field_color)
 
 
 for suffix in ("pdf", "svg", "png"):

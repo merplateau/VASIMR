@@ -2606,6 +2606,11 @@ subroutine prepareStatisticForFDFD
         n_eff_depo=n_eff_depo/real(statistic_acc_number)
         call calculateTemperatureStatistic
         nu_depo_in_FDFD=nu_depo
+        ! record_profile_dielectric_stat writes the moments actually offered to
+        ! the dielectric model.  In a background-only run there is no subsequent
+        ! dielectric assembly to populate these two ion-temperature blocks.
+        t_in_dielectric(:,:,1)=t_depo(:,:,1)
+        t_in_dielectric(:,:,2)=t_depo(:,:,2)
         statistic_ready=1
     endif
 

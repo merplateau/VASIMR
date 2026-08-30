@@ -675,8 +675,10 @@ Program hypic
         endif
         if(fdfd_refresh_due)then
             call prepareStatisticForFDFD
+            ! Keep the physical density/temperature snapshot current even in a
+            ! cold-background run where the RF field solve is intentionally off.
+            call set_ne_Te
             if(iswitch_rf_solver==1)then
-                call set_ne_Te
                 call solve_rf_field
                 if(iswitch_RF2==1 )call solve_rf_field
             endif

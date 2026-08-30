@@ -56,6 +56,8 @@ solves the paper's first-order `E+` inverse dispersion with the same J=8
 plasma-dispersion approximation as the Fortran dielectric.  For the
 `exp(-i omega t)` convention it keeps the passive right-going root
 `Re(k)>=0, Im(k)>=0` and writes its negative on the left of the antenna.  The
+generator projects only unresolved `O(sqrt(machine epsilon))` imaginary tails
+onto the solver's explicit real-axis Landau value.  The
 Fortran solver re-evaluates the local dispersion at every active node and
 stops if a table is stale, transposed, or inconsistent with the run inputs.
 

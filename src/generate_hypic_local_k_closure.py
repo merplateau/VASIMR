@@ -331,6 +331,7 @@ def main() -> int:
 
     right_roots = np.empty(args.nr, dtype=np.complex128)
     residuals = np.empty(args.nr)
+    projected_near_real_roots = 0
     previous: complex | None = None
     # Track from the low-density outer edge inward to keep the fast branch.
     for ir in range(args.nr - 1, -1, -1):
@@ -360,6 +361,32 @@ def main() -> int:
             omega_pe2,
             thermal_speed,
         )
+        # Far enough below cyclotron resonance, the exact Maxwellian damping
+        # can be much smaller than binary64 resolution in the J=8 rational
+        # approximation.  Cancellation then leaves alternating O(sqrt(eps))
+        # imaginary parts on a root that is physically on the real axis.  Use
+        # the solver's explicit real-axis Landau value in that unresolved
+        # limit, but retain every resolved positive damping rate.
+        imaginary_resolution = np.sqrt(np.finfo(float).eps) * max(
+            abs(selected.real), omega / C_LIGHT, 1.0
+        )
+        if abs(selected.imag) <= imaginary_resolution:
+            projected = complex(selected.real, 0.0)
+            projected_residual = abs(
+                dispersion(
+                    projected,
+                    omega,
+                    omega_ci,
+                    omega_pi2,
+                    omega_ce,
+                    omega_pe2,
+                    thermal_speed,
+                )
+            )
+            if projected_residual <= 1.0e-7:
+                selected = projected
+                residual = projected_residual
+                projected_near_real_roots += 1
         right_roots[ir] = selected
         residuals[ir] = residual
         previous = selected
@@ -441,6 +468,7 @@ def main() -> int:
             "right_imag_max": float(np.max(right_roots.imag)),
         },
         "maximum_dispersion_residual": float(np.max(residuals)),
+        "near_real_roots_projected_to_landau_axis": projected_near_real_roots,
         "output": str(args.output.resolve()),
         "output_sha256": sha256(args.output),
         "diagnostics": str(args.diagnostics.resolve()),

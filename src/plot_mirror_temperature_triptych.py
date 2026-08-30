@@ -99,7 +99,8 @@ def main() -> int:
     }
 
     args.output.mkdir(parents=True, exist_ok=True)
-    stem = args.output / "hypic_mirror_uniform_b0p8bres_re_eplus"
+    b_ratio_label = f"{1.0 / ratio:.6g}".replace(".", "p").replace("-", "m")
+    stem = args.output / f"hypic_mirror_uniform_b{b_ratio_label}bres_re_eplus"
     fig.savefig(stem.with_suffix(".png"), dpi=300, bbox_inches="tight")
     fig.savefig(stem.with_suffix(".pdf"), bbox_inches="tight")
     plt.close(fig)

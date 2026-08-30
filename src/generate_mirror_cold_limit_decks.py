@@ -67,6 +67,11 @@ def main() -> int:
         help="use uniform Bz=1 T and set B/B_res=Omega_i/omega to this ratio",
     )
     parser.add_argument("--case-index-start", type=int, default=4)
+    parser.add_argument(
+        "--case-infix",
+        default="",
+        help="optional label inserted before the field/grid suffix",
+    )
     parser.add_argument("--quanbo-only", action="store_true")
     args = parser.parse_args()
     if args.temperature <= 0.0:
@@ -128,15 +133,19 @@ def main() -> int:
 
     args.output.mkdir(parents=True, exist_ok=True)
     temperature_label = filename_number(args.temperature)
+    case_infix = args.case_infix.strip("-")
+    if case_infix and not re.fullmatch(r"[A-Za-z0-9_.-]+", case_infix):
+        raise ValueError("case infix may contain only letters, numbers, dot, underscore, or hyphen")
+    labeled_suffix = f"{case_infix}-{suffix}" if case_infix else suffix
     quanbo_index = args.case_index_start if args.quanbo_only else args.case_index_start + 1
     cases: list[tuple[str, int, int, int]] = []
     if not args.quanbo_only:
         cases.append(
-            (f"6.0.26@{args.case_index_start}-cold-fdfd-{suffix}", 0, 0, 0)
+            (f"6.0.26@{args.case_index_start}-cold-fdfd-{labeled_suffix}", 0, 0, 0)
         )
     cases.append(
         (
-            f"6.0.26@{quanbo_index}-quanbo-t{temperature_label}-{suffix}",
+            f"6.0.26@{quanbo_index}-quanbo-t{temperature_label}-{labeled_suffix}",
             1,
             3,
             1,

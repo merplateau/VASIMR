@@ -340,8 +340,8 @@ def main() -> int:
 
     titles = (
         "Cold-plasma FDFD",
-        rf"QuanBO, $T_i={args.low_temperature:g}$ eV",
-        rf"QuanBO, $T_i={args.high_temperature:g}$ eV",
+        rf"$T_i={args.low_temperature:g}$ eV",
+        rf"$T_i={args.high_temperature:g}$ eV",
     )
 
     data_group_width_cm = 3 * AXES_WIDTH_CM + 2 * HORIZONTAL_GAP_CM

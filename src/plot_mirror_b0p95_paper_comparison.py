@@ -41,9 +41,9 @@ HORIZONTAL_GAP_CM = 0.5
 VERTICAL_GAP_CM = 0.5
 COLORBAR_GAP_CM = 0.25
 COLORBAR_WIDTH_CM = 0.20
-RASTER_DPI = 300
+RASTER_DPI = 400
 FIELD_GAUSSIAN_SIGMA_CELLS = (0.45, 0.65)
-DEPOSITION_GAUSSIAN_SIGMA_CELLS = (0.55, 0.80)
+DEPOSITION_GAUSSIAN_SIGMA_CELLS = (0.85, 1.00)
 
 # Margins do not enter the requested axes dimensions or inter-panel gaps.
 LEFT_CM = 1.35
@@ -373,9 +373,9 @@ def main() -> int:
     q_limit = finite_percentile(q_values, 99.8, 1.0e-12)
     q_nonzero = np.abs(q_values[np.isfinite(q_values) & (q_values != 0.0)])
     if q_nonzero.size:
-        q_linear = max(min(float(np.percentile(q_nonzero, 15.0)), 1.0e-2), 1.0e-5)
+        q_linear = max(min(float(np.percentile(q_nonzero, 15.0)), 1.0), 1.0e-2)
     else:
-        q_linear = 1.0e-5
+        q_linear = 1.0e-2
     q_norm = SymLogNorm(
         linthresh=q_linear,
         linscale=0.8,

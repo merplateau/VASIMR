@@ -44,6 +44,10 @@ def assignment_number(text: str, key: str) -> float:
     return float(match.group(1).replace("D", "E").replace("d", "e"))
 
 
+def filename_number(value: float) -> str:
+    return f"{value:.6g}".replace(".", "p").replace("-", "m")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, required=True)
@@ -51,12 +55,19 @@ def main() -> int:
     parser.add_argument("--resource-dir", required=True)
     parser.add_argument("--temperature", type=float, default=0.1)
     parser.add_argument("--snapshot", type=int, default=1)
-    parser.add_argument(
+    uniform = parser.add_mutually_exclusive_group()
+    uniform.add_argument(
         "--uniform-frequency-ratio",
         type=float,
         help="use the solver's uniform 1 T field and set omega/Omega_i to this ratio",
     )
+    uniform.add_argument(
+        "--uniform-b-over-resonance",
+        type=float,
+        help="use uniform Bz=1 T and set B/B_res=Omega_i/omega to this ratio",
+    )
     parser.add_argument("--case-index-start", type=int, default=4)
+    parser.add_argument("--quanbo-only", action="store_true")
     args = parser.parse_args()
     if args.temperature <= 0.0:
         raise ValueError("temperature must be positive")
@@ -87,12 +98,17 @@ def main() -> int:
     }
 
     suffix = "101x101"
-    if args.uniform_frequency_ratio is not None:
-        if not 0.0 < args.uniform_frequency_ratio < 1.0:
-            raise ValueError("uniform frequency ratio must lie strictly between zero and one")
+    uniform_frequency_ratio = args.uniform_frequency_ratio
+    if args.uniform_b_over_resonance is not None:
+        if args.uniform_b_over_resonance <= 0.0:
+            raise ValueError("uniform B/B_res ratio must be positive")
+        uniform_frequency_ratio = 1.0 / args.uniform_b_over_resonance
+    if uniform_frequency_ratio is not None:
+        if uniform_frequency_ratio <= 0.0:
+            raise ValueError("uniform frequency ratio must be positive")
         mass_number = assignment_number(base, "mass_number")
         frequency = (
-            args.uniform_frequency_ratio
+            uniform_frequency_ratio
             * SOLVER_QE
             / (mass_number * SOLVER_MP * 2.0 * SOLVER_PI)
         )
@@ -103,23 +119,28 @@ def main() -> int:
             "b0_static_scale_factor": "1.0d0",
             "export_real_B0": "0",
         }
-        ratio_label = f"{args.uniform_frequency_ratio:.6g}".replace(".", "p")
-        suffix = f"uniformB-w{ratio_label}wci-101x101"
+        if args.uniform_b_over_resonance is not None:
+            suffix = (
+                f"uniformB-b{filename_number(args.uniform_b_over_resonance)}bres-101x101"
+            )
+        else:
+            suffix = f"uniformB-w{filename_number(uniform_frequency_ratio)}wci-101x101"
 
     args.output.mkdir(parents=True, exist_ok=True)
-    cases = (
+    temperature_label = filename_number(args.temperature)
+    quanbo_index = args.case_index_start if args.quanbo_only else args.case_index_start + 1
+    cases: list[tuple[str, int, int, int]] = []
+    if not args.quanbo_only:
+        cases.append(
+            (f"6.0.26@{args.case_index_start}-cold-fdfd-{suffix}", 0, 0, 0)
+        )
+    cases.append(
         (
-            f"6.0.26@{args.case_index_start}-cold-fdfd-{suffix}",
-            0,
-            0,
-            0,
-        ),
-        (
-            f"6.0.26@{args.case_index_start + 1}-quanbo-t0p1-{suffix}",
+            f"6.0.26@{quanbo_index}-quanbo-t{temperature_label}-{suffix}",
             1,
             3,
             1,
-        ),
+        )
     )
     for case, solver, level, cold_test in cases:
         text = base
@@ -137,10 +158,11 @@ def main() -> int:
             f"! {case}: matched 101 x 101 cold-limit field-only comparison.\n"
             f"! Same density and drive; Ti={args.temperature:g} eV isotropic, U_parallel=0.\n"
         )
-        if args.uniform_frequency_ratio is not None:
+        if uniform_frequency_ratio is not None:
             header += (
                 "! Uniform Bz=1 T; "
-                f"omega/Omega_i={args.uniform_frequency_ratio:.16g}.\n"
+                f"omega/Omega_i={uniform_frequency_ratio:.16g}; "
+                f"B/B_res={1.0 / uniform_frequency_ratio:.16g}.\n"
             )
         target = args.output / f"{case}.nml"
         target.write_text(header + text, encoding="utf-8")

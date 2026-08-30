@@ -71,9 +71,11 @@ def main() -> int:
     )
     label = filename_number(args.temperature)
     case = (
-        f"6.0.26@{args.case_index}-hypic-local-k-t{label}-gaussianN-"
-        f"uniformB-b{filename_number(args.b_over_resonance)}bres-101x101"
+        f"6.0.26@{args.case_index}-hypic-k-t{label}-gN-"
+        f"B{filename_number(args.b_over_resonance)}-101x101"
     )
+    if len(case) > 64:
+        raise ValueError("case name exceeds the solver's 64-character provenance field")
     values = {
         "frequency": f"{frequency:.16g}d0",
         "runHowManyPeriods": "1",

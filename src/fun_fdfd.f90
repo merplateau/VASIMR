@@ -338,7 +338,7 @@ subroutine dev_FDFD_pre
         write(*,*) 'FATAL ERROR: cannot open temperature snapshot: ',trim(dev_fdfd_temperature_snapshot)
         error stop 95
     endif
-    do i_block=1,9
+    do i_block=1,13
         read(snapshot_unit,*,iostat=snapshot_status)snapshot_block
         if(snapshot_status/=0)then
             write(*,*) 'FATAL ERROR: malformed temperature snapshot block ',i_block
@@ -346,8 +346,34 @@ subroutine dev_FDFD_pre
         endif
         if(i_block==8)t_depo(:,:,1)=snapshot_block
         if(i_block==9)t_depo(:,:,2)=snapshot_block
+        if(i_block==12)n_depo=snapshot_block
+        if(i_block==13)n_eff_depo=snapshot_block
     enddo
     close(snapshot_unit)
+
+    ! Snapshot replay must use the same effective closure as an online solve.
+    ! Raw moment files can contain zeros and noisy drifts in cells below the
+    ! Kish-occupancy gate; those cells use the configured physical floor and the
+    ! previous (initially zero) drift rather than inventing local kinetics.
+    where(n_eff_depo<closure_min_effective_particles .or. n_depo<1.0d-10 &
+        .or. t_depo(:,:,1)<TminLim)
+        t_depo(:,:,1)=TminLim
+    endwhere
+    where(n_eff_depo<closure_min_effective_particles .or. n_depo<1.0d-10 &
+        .or. t_depo(:,:,2)<TminLim)
+        t_depo(:,:,2)=TminLim
+    endwhere
+    select case(refine_T_before_diel_type)
+    case(1)
+        t_depo(:,:,2)=t_depo(:,:,1)
+    case(2)
+        where(t_depo(:,:,2)/t_depo(:,:,1)>anisotropy_limit)
+            t_depo(:,:,2)=t_depo(:,:,1)*anisotropy_limit
+        endwhere
+    case(3)
+        t_depo(:,:,2)=(t_depo(:,:,1)+2.0d0*t_depo(:,:,2))/3.0d0
+        t_depo(:,:,1)=t_depo(:,:,2)
+    end select
 
     ! dielectric_stat block 6 is the field-aligned ion drift closure.
     open(newunit=snapshot_unit,file=trim(dev_fdfd_velocity_snapshot), &
@@ -365,8 +391,11 @@ subroutine dev_FDFD_pre
     enddo
     close(snapshot_unit)
     nu_depo(:,:,6)=snapshot_block
-    nu_depo_in_FDFD(:,:,6)=snapshot_block
-    vl_closure_prev=snapshot_block
+    vl_closure_prev=0.0d0
+    where(n_eff_depo>=closure_min_effective_particles .and. n_depo>=1.0d-10)
+        vl_closure_prev=snapshot_block
+    endwhere
+    nu_depo_in_FDFD(:,:,6)=vl_closure_prev
 
     ! Make the override deterministic: all nodes use the supplied moments,
     ! independent of the historical macro-particle occupancy gate.

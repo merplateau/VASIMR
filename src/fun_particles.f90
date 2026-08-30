@@ -2606,11 +2606,38 @@ subroutine prepareStatisticForFDFD
         n_eff_depo=n_eff_depo/real(statistic_acc_number)
         call calculateTemperatureStatistic
         nu_depo_in_FDFD=nu_depo
-        ! record_profile_dielectric_stat writes the moments actually offered to
-        ! the dielectric model.  In a background-only run there is no subsequent
-        ! dielectric assembly to populate these two ion-temperature blocks.
-        t_in_dielectric(:,:,1)=t_depo(:,:,1)
-        t_in_dielectric(:,:,2)=t_depo(:,:,2)
+        ! A background-only run has no subsequent dielectric assembly.  Apply
+        ! the same occupancy gate, temperature floor, drift relaxation, and
+        ! optional anisotropy refinement here so the recorded snapshot contains
+        ! the effective local closure that an online RF solve would have used.
+        t_in_dielectric(:,:,1)=TminLim
+        t_in_dielectric(:,:,2)=TminLim
+        where(n_eff_depo>=closure_min_effective_particles .and. n_depo>=1.0d-10 &
+            .and. t_depo(:,:,1)>=TminLim)
+            t_in_dielectric(:,:,1)=t_depo(:,:,1)
+        endwhere
+        where(n_eff_depo>=closure_min_effective_particles .and. n_depo>=1.0d-10 &
+            .and. t_depo(:,:,2)>=TminLim)
+            t_in_dielectric(:,:,2)=t_depo(:,:,2)
+        endwhere
+        select case(refine_T_before_diel_type)
+        case(1)
+            t_in_dielectric(:,:,2)=t_in_dielectric(:,:,1)
+        case(2)
+            where(t_in_dielectric(:,:,2)/t_in_dielectric(:,:,1)>anisotropy_limit)
+                t_in_dielectric(:,:,2)=t_in_dielectric(:,:,1)*anisotropy_limit
+            endwhere
+        case(3)
+            t_in_dielectric(:,:,2)=(t_in_dielectric(:,:,1)+ &
+                2.0d0*t_in_dielectric(:,:,2))/3.0d0
+            t_in_dielectric(:,:,1)=t_in_dielectric(:,:,2)
+        end select
+        if(iswitch_rf_solver==0)then
+            where(n_eff_depo>=closure_min_effective_particles .and. n_depo>=1.0d-10)
+                vl_closure_prev=(1.0d0-alpha_v)*vl_closure_prev+alpha_v*nu_depo(:,:,6)
+            endwhere
+            nu_depo_in_FDFD(:,:,6)=vl_closure_prev
+        endif
         statistic_ready=1
     endif
 

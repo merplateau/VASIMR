@@ -280,6 +280,19 @@ def total_power(
     return float(integrate(axial, z))
 
 
+def relative_complex_rrse(
+    reference: np.ndarray,
+    comparison: np.ndarray,
+    r: np.ndarray,
+    mask: np.ndarray,
+) -> float:
+    radial_weight = np.broadcast_to(r[None, :], reference.shape)
+    difference = comparison - reference
+    numerator = np.sum(np.abs(difference[mask]) ** 2 * radial_weight[mask])
+    denominator = np.sum(np.abs(reference[mask]) ** 2 * radial_weight[mask])
+    return float(np.sqrt(numerator / max(denominator, np.finfo(float).tiny)))
+
+
 def axes_box(
     column: int,
     row: int,
@@ -360,6 +373,11 @@ def main() -> int:
     active = [np.asarray(case["active"], dtype=bool) for case in cases]
     eplus = [np.asarray(case["eplus"]) for case in cases]
     deposition = [load_ion_deposition(path, case) for path, case in zip(paths, cases)]
+    comparison_mask = np.logical_and.reduce(active)
+    eplus_rrse = [
+        relative_complex_rrse(eplus[0], field, r, comparison_mask)
+        for field in eplus
+    ]
 
     e_values = np.concatenate(
         [np.real(field[:, radial])[mask[:, radial]] for field, mask in zip(eplus, active)]
@@ -464,6 +482,18 @@ def main() -> int:
             ha="left",
             va="top",
         )
+        if column > 0:
+            axes[0, column].text(
+                0.975,
+                0.055,
+                "RRSE (vs. (a))\n"
+                rf"$={100.0 * eplus_rrse[column]:.3g}\%$",
+                transform=axes[0, column].transAxes,
+                ha="right",
+                va="bottom",
+                fontsize=7,
+                linespacing=0.9,
+            )
         axes[1, column].text(
             0.025,
             0.94,
@@ -519,6 +549,7 @@ def main() -> int:
         "magnetic_field_lines_drawn": False,
         "total_ion_power_W": powers,
         "shared_ReEplus_limit_V_m": e_limit,
+        "ReEplus_complex_RRSE_vs_cold": eplus_rrse,
         "shared_deposition_limit_W_m3": q_limit,
         "shared_deposition_linthresh_W_m3": q_linear,
         "raster_dpi": RASTER_DPI,

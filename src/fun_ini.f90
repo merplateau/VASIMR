@@ -15,6 +15,7 @@ subroutine initialize
         & runHowManyPeriods, &
         & runRFonWhichPeriod, &
         & np_max, &
+        & iswitch_mirror_mode, &
         & iswitch_dielectric, &
         & iswitch_fdfd_electron_collisions, &
         & iswitch_v_closure_type, &
@@ -92,6 +93,8 @@ subroutine initialize
         & Cr_guess, &
         & Cz_guess, &
         & width_ne_r, &
+        & width_ne_z, &
+        & width_ne_source_z, &
         & z_inject_plane, &
         & radial_weighting_mode, &
         & radial_weighting_alpha, &
@@ -181,6 +184,8 @@ subroutine initialize
     radial_weighting_mode=0
     radial_weighting_alpha=1.0d0
     radial_weighting_radius=0.0d0
+    width_ne_z=0.1d0
+    width_ne_source_z=0.05d0
     ! Omitted fields in an old NML must reproduce the historical field lock.
     b0_scaling_mode=1
     b0_static_scale_factor=1.0d0
@@ -218,6 +223,10 @@ subroutine initialize
     if(i_switch_power_mode<0 .or. i_switch_power_mode>1)then
         write(*,*) 'FATAL ERROR: i_switch_power_mode must be 0 (fixed current) or 1 (fixed total power).'
         error stop 100
+    endif
+    if(iswitch_mirror_mode<0 .or. iswitch_mirror_mode>1)then
+        write(*,*) 'FATAL ERROR: iswitch_mirror_mode must be 0 (open flow) or 1 (fixed-N mirror).'
+        error stop 113
     endif
     if(.not.ieee_is_finite(resistance) .or. resistance<=0.0d0)then
         write(*,*) 'FATAL ERROR: external circuit resistance must be finite and positive.'
@@ -365,9 +374,15 @@ subroutine initialize
     endif
     if(.not.ieee_is_finite(ntar_set) .or. ntar_set<1.0d0 .or. &
         .not.ieee_is_finite(width_ne_r) .or. width_ne_r<=0.0d0 .or. &
-        .not.ieee_is_finite(vz0) .or. vz0<=0.0d0 .or. &
+        .not.ieee_is_finite(width_ne_z) .or. width_ne_z<=0.0d0 .or. &
+        .not.ieee_is_finite(width_ne_source_z) .or. width_ne_source_z<=0.0d0 .or. &
+        .not.ieee_is_finite(vz0) .or. &
         .not.ieee_is_finite(z_inject_plane))then
-        write(*,*) 'FATAL ERROR: inlet particle controls must be finite and physically valid.'
+        write(*,*) 'FATAL ERROR: particle source controls must be finite and physically valid.'
+        error stop 60
+    endif
+    if(iswitch_mirror_mode==0 .and. vz0<=0.0d0)then
+        write(*,*) 'FATAL ERROR: open-flow inlet drift vz0 must be positive.'
         error stop 60
     endif
     if(CrCzType==2 .and. abs(max_density_set/n0_set-1.0d0)>1.0d-6)then
@@ -529,9 +544,7 @@ subroutine initialize
     !m, zc, central axial position of inject particle   
 
     !width_ne_r=0.005      !@namelist
-    width_ne_z=0.1         !m, zw
     width_ne_source_r=0.005
-    width_ne_source_z=0.05
     r_resonance=r_inject_cener !m, radial resonant position,usually set r_resonance=r_inject_cener
     ! z_resonance=za !@namelist 
     !m,  axial resonant position,usually set z_resonance=za
@@ -716,7 +729,11 @@ subroutine initialize
     t_power_on=real(rf_power_on_step,8)*dt
     t_power_end=1.1d0*td
 
-    call configure_variable_particles
+    if(iswitch_mirror_mode==1)then
+        call configure_fixed_mirror_particles
+    else
+        call configure_variable_particles
+    endif
     call allocate_particle_arrays
     ! A development replay overwrites frequency and B after initialize;
     ! writing the NML field here would create a stale/misleading summary.
@@ -975,6 +992,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a)') '# ion_equivalent_sccm assumes 273.15 K, 1 atm and 100% conversion of neutral feed into modeled ions.'
     write(iu,'(a,i0)') 'schema=',1
     write(iu,'(a,es26.17e3)') 'frequency_Hz=',frequency
+    write(iu,'(a,i0)') 'mirror_mode=',iswitch_mirror_mode
     write(iu,'(a,es26.17e3)') 'omega_radps=',2.0d0*pi*frequency
     write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
     write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
@@ -1742,6 +1760,43 @@ subroutine power_ini
     if(iswitch_online_diagnostics==1)call initialize_online_diagnostics
     if(iswitch_log==1)call initialize_performance_history
 end subroutine power_ini
+
+subroutine configure_fixed_mirror_particles
+    use the_whole_varibles
+    implicit none
+    real*8 :: represented_volume
+
+    ! The original HYPIC magnetic-mirror model uses one equal-weight particle
+    ! population.  Boundary losses are source events, not removals from an
+    ! open-flow bank, so no inlet-flux capacity reserve is required.
+    if(radial_weighting_mode/=0)then
+        write(*,*) 'FATAL ERROR: fixed-N mirror mode requires equal-weight macroparticles.'
+        error stop 114
+    endif
+    radial_weighting_alpha=1.0d0
+    radial_weighting_radius=0.0d0
+    radial_weighting_initial_multiplier=1.0d0
+    radial_weighting_source_multiplier=1.0d0
+    call configure_radial_importance_cdf(nr,pdf_ne_r,r,pdf_ne_r_sample, &
+        radial_weighting_initial_multiplier)
+    call configure_radial_importance_cdf(nrp_source,pdf_ne_source_r,r_particle_inj, &
+        pdf_ne_source_r_sample,radial_weighting_source_multiplier)
+
+    n_active=np_max
+    ntar_set=real(n_active,8)
+    if(iswitch_wall_expansion==2)then
+        represented_volume=pic_geometry_volume
+    else
+        represented_volume=pi*rp**2*pic_axial_length
+    endif
+    Mig=max_density_set*ni_ave_ratio*represented_volume/real(n_active,8)
+    n_macro=Mig
+    n_capacity=np_max
+    inlet_flux_speed=0.0d0
+    deltaN_real=0.0d0
+    deltaN=0
+    injection_particle_carry=0.0d0
+end subroutine configure_fixed_mirror_particles
 
 subroutine configure_variable_particles
     use the_whole_varibles

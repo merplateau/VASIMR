@@ -100,6 +100,11 @@ module the_whole_varibles
 
     !initial
     integer:: iswitch_display,i_switch_B0,iswitch_dielectric,i_switch_power_mode,i_switch_MHD_Te,use_file_defined_density
+    ! 0: open-flow VASIMR source with variable active-particle count.
+    ! 1: closed magnetic-mirror population used by the original HYPIC model;
+    !    every lost macroparticle is replaced in place from the volumetric
+    !    Gaussian source and n_active remains exactly np_max.
+    integer*4 :: iswitch_mirror_mode=0
     ! Background-field scan semantics.  Mode 1 preserves the historical
     ! behaviour (scale an imported/coil field to place the requested cold
     ! resonance on the nearest grid node).  Mode 0 keeps one physical field
@@ -668,11 +673,13 @@ Program hypic
             fdfd_refresh_due=mod(it,fdfd_interval_steps)==0 .and. &
                 it>rf_power_on_step .and. it<=rf_power_end_step
         endif
-        if(iswitch_rf_solver==1 .and. fdfd_refresh_due)then
+        if(fdfd_refresh_due)then
             call prepareStatisticForFDFD
-            call set_ne_Te
-            call solve_rf_field
-            if(iswitch_RF2==1 )call solve_rf_field
+            if(iswitch_rf_solver==1)then
+                call set_ne_Te
+                call solve_rf_field
+                if(iswitch_RF2==1 )call solve_rf_field
+            endif
         endif
 
         ! RF time gating is independent of the comparatively infrequent FDFD

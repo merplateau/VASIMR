@@ -1625,6 +1625,12 @@ subroutine escape_and_inject
     integer::ip2,iloss
     real*8::zb0,rb1,zb1,zb2,rtp,ztp,v2_lim,vtp2!rb3,zb3,rb4,zb4,
     logical :: lost,baffle_hit,outlet_inside,numerically_invalid
+
+    if(iswitch_mirror_mode==1)then
+        call escape_and_recycle_fixed_mirror
+        return
+    endif
+
     call find_func_cputime_1_of_2  !-------------------1/2
 
     v2_lim=(0.1*c)**2 !when ion velocity >0.1c (light velocity), make it escape.
@@ -1698,6 +1704,96 @@ subroutine escape_and_inject
     call update_performance_period
     call find_func_cputime_2_of_2(func_time(2))  !-----2/2
 end subroutine escape_and_inject
+
+subroutine escape_and_recycle_fixed_mirror
+    USE the_whole_varibles
+    USE, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    real*8 :: rtp,ztp,vtp2,v2_lim
+    logical :: lost,baffle_hit,outlet_inside,numerically_invalid
+
+    call find_func_cputime_1_of_2
+    v2_lim=(0.1d0*c)**2
+    N_lost_particles=0
+    do ip=1,n_active
+        lost=.false.
+        numerically_invalid=.not.all(ieee_is_finite(x(ip,1:3))) .or. &
+            .not.all(ieee_is_finite(v(ip,1:3)))
+        if(.not.numerically_invalid)then
+            vtp2=sum(v(ip,1:3)**2)
+            numerically_invalid=.not.ieee_is_finite(vtp2) .or. vtp2>v2_lim
+        endif
+        if(numerically_invalid)then
+            call register_particle_loss(4,0)
+            call recycle_fixed_mirror_particle(ip)
+            cycle
+        endif
+
+        rtp=sqrt(x(ip,1)**2+x(ip,2)**2)
+        ztp=x(ip,3)
+        if(mass_q_i_05*vtp2>life_and_ek(ip,2))life_and_ek(ip,2)=mass_q_i_05*vtp2
+        call particle_segment_hits_baffle(ip,baffle_hit)
+
+        if(ztp<=zs)then
+            call register_particle_loss(1,0)
+            lost=.true.
+        elseif(ztp>=zd)then
+            call particle_segment_plane_wall_test(ip,zd,outlet_inside)
+            if(outlet_inside)then
+                call register_particle_loss(2,0)
+            else
+                call register_particle_loss(3,0)
+            endif
+            lost=.true.
+        elseif(baffle_hit)then
+            call register_particle_loss(3,1)
+            lost=.true.
+        elseif(.not.particle_inside_wall(x(ip,1),x(ip,2),ztp))then
+            call register_particle_loss(3,0)
+            lost=.true.
+        endif
+
+        if(lost)call recycle_fixed_mirror_particle(ip)
+    enddo
+    np_e=n_active
+    num_inject=N_lost_particles
+    call update_performance_period
+    call find_func_cputime_2_of_2(func_time(2))
+end subroutine escape_and_recycle_fixed_mirror
+
+subroutine recycle_fixed_mirror_particle(ip_set)
+    USE the_whole_varibles
+    implicit none
+    integer*4, intent(in) :: ip_set
+    real*8 :: rand_0_1,rtp,ztp,th_tp
+
+    ! Match the original HYPIC replacement source: Gaussian radius and axial
+    ! position, isotropic Maxwellian velocity, and zero net drift for the
+    ! paper magnetic-mirror case.
+    call interp_radial_position(nrp_source,pdf_ne_source_r_sample,r_particle_inj,rtp)
+    call interp_position(nz,pdf_ne_source_z,z,ztp)
+    call random_number(rand_0_1)
+    th_tp=2.0d0*pi*rand_0_1
+    x(ip_set,1)=rtp*cos(th_tp)
+    x(ip_set,2)=rtp*sin(th_tp)
+    x(ip_set,3)=ztp
+    particle_weight_ratio(ip_set)=1.0d0
+    call set_initial_particle_velocity(ip_set)
+
+    t_np(ip_set)=max(0.0d0,t-dt)
+    life_and_ek(ip_set,1)=t
+    life_and_ek(ip_set,2)=mass_q_i_05*sum(v(ip_set,1:3)**2)
+    Ek_inject_tol=Ek_inject_tol+life_and_ek(ip_set,2)
+    particle_id_counter=particle_id_counter+1
+    particle_id(ip_set)=particle_id_counter
+    particle_origin(ip_set)=2
+    mirror_passed(ip_set)=0
+    mirror_predicted_pass(ip_set)=0
+    mirror_turn_state(ip_set)=0
+    mirror_pre_diag_work(ip_set,1:3)=0.0d0
+    vz_inject(ip_set)=v(ip_set,3)
+    x_previous(ip_set,1:3)=x(ip_set,1:3)
+end subroutine recycle_fixed_mirror_particle
 
 
 subroutine remove_particle(ip_remove)
@@ -2476,7 +2572,6 @@ subroutine accumulateStatisticBeforeFDFD
     logical :: need_statistic
 
     need_statistic = iswitch_v_closure_type==2 .or. iswitch_T_closure_type==2 .or. rec_dielectric_stat==1
-    if(iswitch_dielectric/=3 .and. iswitch_dielectric/=4)return
     if(.not. need_statistic)return
 
     if(mod(int(it,8)+int(steps_per_rf_period,8),int(fdfd_interval_steps,8))==0_8 .and. &
@@ -2502,7 +2597,6 @@ subroutine prepareStatisticForFDFD
 
     statistic_ready=0
     need_statistic = iswitch_v_closure_type==2 .or. iswitch_T_closure_type==2 .or. rec_dielectric_stat==1
-    if(iswitch_dielectric/=3 .and. iswitch_dielectric/=4)return
     if(.not. need_statistic)return
 
     if(statistic_trigger==1 .and. statistic_acc_number>0)then

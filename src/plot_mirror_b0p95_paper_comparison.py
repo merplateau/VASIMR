@@ -73,10 +73,19 @@ def read_schema(path: Path) -> dict[str, str]:
 
 
 def read_blocks(path: Path, count: int, nz: int, nr: int) -> np.ndarray:
-    values = np.loadtxt(path)
-    expected = (count * nz, nr)
-    if values.shape != expected:
-        raise ValueError(f"{path}: expected {expected}, found {values.shape}")
+    text = path.read_text(encoding="utf-8")
+    # A legacy e12.5 field drops the E for three-digit exponents, for example
+    # ``-0.33442-106``.  Restore it before NumPy parses off-resonant tails.
+    text = re.sub(
+        r"(?<![EeDd])(?P<m>[+-]?(?:\d+(?:\.\d*)?|\.\d+))"
+        r"(?P<e>[+-]\d{3})(?=\s|$)",
+        r"\g<m>E\g<e>",
+        text,
+    )
+    values = np.fromstring(text.replace("D", "E").replace("d", "e"), sep=" ")
+    expected_size = count * nz * nr
+    if values.size != expected_size:
+        raise ValueError(f"{path}: expected {expected_size} values, found {values.size}")
     return values.reshape(count, nz, nr)
 
 

@@ -47,3 +47,30 @@ python src/plot_hypic_mirror_case.py \
   --wave FULL_WAVE_DIRECTORY \
   --output FIGURE_DIRECTORY
 ```
+
+## HYPIC local inverse-dispersion closure
+
+`k_closure_type=2` supplies the later HYPIC kinetic-ion/cold-electron model
+with a precomputed complex local root.  `generate_hypic_local_k_closure.py`
+solves the paper's first-order `E+` inverse dispersion with the same J=8
+plasma-dispersion approximation as the Fortran dielectric.  For the
+`exp(-i omega t)` convention it keeps the passive right-going root
+`Re(k)>=0, Im(k)>=0` and writes its negative on the left of the antenna.  The
+Fortran solver re-evaluates the local dispersion at every active node and
+stops if a table is stale, transposed, or inconsistent with the run inputs.
+
+The current Gaussian benchmark is axially uniform, so only `nr` distinct
+roots are solved before the causal left/right values are expanded to the
+`nr x nz` table.  Generate each temperature separately; density, temperature,
+flow, magnetic field, and frequency are all part of the root definition.
+
+```text
+python src/generate_hypic_local_k_closure.py \
+  --density DENSITY_SNAPSHOT --temperature-ev 0.1 \
+  --frequency-hz 16047787.71686175 --magnetic-field-t 1 \
+  --output kap.dat --diagnostics roots.csv --report roots.json
+```
+
+Use `generate_hypic_local_k_cases.py` to produce the corresponding one-shot
+historical-FDFD decks.  The immutable run provenance records the `kap.dat`
+path and SHA-256 digest alongside the moment snapshots and executable.

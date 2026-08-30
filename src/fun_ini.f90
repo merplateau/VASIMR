@@ -331,19 +331,24 @@ subroutine initialize
         error stop 47
     endif
     if(iswitch_rf_solver==1 .and. (iswitch_dielectric==3 .or. iswitch_dielectric==4))then
-        ! The validation model deliberately uses the antenna-imposed k_parallel.
-        ! The local secant root and file closure remain experimental and are not
-        ! admitted into production runs because they add an unconstrained source
-        ! of numerical and physical uncertainty.
-        if(k_closure_type/=1)then
-            write(*,*) 'FATAL ERROR: kinetic FDFD production runs require k_closure_type=1.'
-            write(*,*) 'Use the fixed antenna k_parallel from k_constant; local/file closures are disabled.'
+        ! Production kinetic runs admit either the antenna-imposed k_parallel or
+        ! an immutable local-root table.  The historical in-place real secant
+        ! (type 0) remains disabled: it discarded Im(D), had no iteration bound,
+        ! and could not select the two spatially causal branches.
+        if(k_closure_type/=1 .and. k_closure_type/=2)then
+            write(*,*) 'FATAL ERROR: kinetic FDFD production runs require k_closure_type=1 or 2.'
+            write(*,*) 'Use fixed antenna k_parallel or a precomputed, hashed local-root table.'
             error stop 57
         endif
-        if(.not.ieee_is_finite(k_constant) .or. abs(k_constant)<=1.0d-12)then
+        if(k_closure_type==1 .and. &
+            (.not.ieee_is_finite(k_constant) .or. abs(k_constant)<=1.0d-12))then
             write(*,*) 'FATAL ERROR: fixed antenna k_parallel must be finite and nonzero.'
             write(*,*) 'k_constant [1/m] = ',k_constant
             error stop 58
+        endif
+        if(k_closure_type==2 .and. len_trim(kapDir)==0)then
+            write(*,*) 'FATAL ERROR: local-root closure requires a nonempty kapDir.'
+            error stop 64
         endif
     endif
     if(density_floor_fraction<0.0d0 .or. density_floor_fraction>=1.0d0)then
@@ -435,10 +440,10 @@ subroutine initialize
     !iswitch_dielectric=3 !@namelist
     !iswitch_T_closure_type = 1 !@namelist
     !k_closure_type=1 !@namelist
-    ! k_closure_type=1: fixed antenna k_parallel from k_constant (the only
-    ! supported kinetic FDFD production closure in this validation).
-    ! Historical values 0 (local secant root) and 2 (file input) are rejected
-    ! when the RF solver uses dielectric model 3 or 4.
+    ! k_closure_type=1: fixed antenna k_parallel from k_constant.
+    ! k_closure_type=2: immutable local-root table from kapDir; every active
+    ! node is checked against the local inverse dispersion before assembly.
+    ! Historical value 0 (unbounded, real-only local secant) remains rejected.
     !k_constant=20.0d0 !@namelist
     
 
@@ -994,6 +999,8 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'frequency_Hz=',frequency
     write(iu,'(a,i0)') 'mirror_mode=',iswitch_mirror_mode
     write(iu,'(a,es26.17e3)') 'omega_radps=',2.0d0*pi*frequency
+    write(iu,'(a,i0)') 'dielectric_model=',iswitch_dielectric
+    write(iu,'(a,i0)') 'k_parallel_closure_type=',k_closure_type
     write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
     write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
     write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
@@ -2111,14 +2118,38 @@ end function customProfile1
     
 subroutine readKapFromFile
     use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
+    integer :: ierror2
+    real*8 :: k_scale,k_floor
 
 203 format(<nr>(e12.5,' '))
     open (unit=2007,file=trim(kapDir),status='old',action='read',iostat=ierror)
-    read (2007,*)kap_ll_read_raw
-    close(2007)
+    if(ierror/=0)then
+        write(*,*) 'FATAL ERROR: cannot open local k_parallel table: ',trim(kapDir)
+        error stop 65
+    endif
+    read (2007,*,iostat=ierror)kap_ll_read_raw
+    close(2007,iostat=ierror2)
+    if(ierror/=0 .or. ierror2/=0)then
+        write(*,*) 'FATAL ERROR: malformed or unreadable local k_parallel table.'
+        write(*,*) 'path, read iostat, close iostat = ',trim(kapDir),ierror,ierror2
+        error stop 66
+    endif
 
     kap_ll_read(1:nr,1:nz)=dcmplx(kap_ll_read_raw(1:nr,1:nz),kap_ll_read_raw(1:nr,nz+1:2*nz))
+    if(.not.all(ieee_is_finite(real(kap_ll_read,kind=8))) .or. &
+        .not.all(ieee_is_finite(aimag(kap_ll_read))))then
+        write(*,*) 'FATAL ERROR: local k_parallel table contains a nonfinite value.'
+        error stop 67
+    endif
+    k_scale=max(abs(om/c),1.0d0/max(abs(zl),sqrt(tiny(1.0d0))))
+    k_floor=max(1.0d-12,sqrt(epsilon(1.0d0))*k_scale)
+    if(any(abs(kap_ll_read)<=k_floor))then
+        write(*,*) 'FATAL ERROR: local k_parallel table contains a zero/singular root.'
+        write(*,*) 'k_parallel scale/floor [1/m] = ',k_scale,k_floor
+        error stop 68
+    endif
 
     if(iswitch_display==1)then
         write(*,*)'The wavenumber has been loaded.'

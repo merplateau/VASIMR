@@ -717,6 +717,13 @@ subroutine find_Dielectric_tensor
 
                 kap_rec(ir,iz)=kap_ll
                 call find_kfc(kap_ll,tpp,vl,Ak,Bk,omci,omce,ompi2,ompe2,func)
+                if(k_closure_type==2 .and. abs(func)>1.0d-5)then
+                    write(*,*) 'FATAL ERROR: tabulated k_parallel is not a root of the local dispersion.'
+                    write(*,*) 'ir, iz, r, z = ',ir,iz,r(ir),z(iz)
+                    write(*,*) 'k_parallel [1/m], normalized D(k) = ',kap_ll,func
+                    write(*,*) 'Check root-table ordering and its density, temperature, flow, B, and frequency.'
+                    error stop 69
+                endif
             endif
 
 

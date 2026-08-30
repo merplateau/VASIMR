@@ -41,6 +41,9 @@ HORIZONTAL_GAP_CM = 0.5
 VERTICAL_GAP_CM = 0.5
 COLORBAR_GAP_CM = 0.25
 COLORBAR_WIDTH_CM = 0.20
+RASTER_DPI = 300
+FIELD_GAUSSIAN_SIGMA_CELLS = (0.45, 0.65)
+DEPOSITION_GAUSSIAN_SIGMA_CELLS = (0.55, 0.80)
 
 # Margins do not enter the requested axes dimensions or inter-panel gaps.
 LEFT_CM = 1.35
@@ -144,6 +147,49 @@ def finite_percentile(values: np.ndarray, percentile: float, floor: float) -> fl
     if finite.size == 0:
         return floor
     return max(float(np.percentile(finite, percentile)), floor)
+
+
+def gaussian_kernel(sigma: float) -> np.ndarray:
+    if sigma <= 0.0:
+        return np.ones(1)
+    radius = max(1, int(np.ceil(3.0 * sigma)))
+    coordinate = np.arange(-radius, radius + 1, dtype=float)
+    kernel = np.exp(-0.5 * (coordinate / sigma) ** 2)
+    return kernel / np.sum(kernel)
+
+
+def convolve_axis(values: np.ndarray, kernel: np.ndarray, axis: int) -> np.ndarray:
+    radius = kernel.size // 2
+    if radius == 0:
+        return values.copy()
+    padding = [(0, 0)] * values.ndim
+    padding[axis] = (radius, radius)
+    padded = np.pad(values, padding, mode="edge")
+    return np.apply_along_axis(
+        lambda line: np.convolve(line, kernel, mode="valid"), axis, padded
+    )
+
+
+def gaussian_blur_masked(
+    values: np.ndarray,
+    mask: np.ndarray,
+    sigma_cells: tuple[float, float],
+) -> np.ndarray:
+    """Apply a light normalized Gaussian blur without leaking across a mask."""
+
+    weight = mask.astype(float)
+    numerator = np.where(mask, values, 0.0)
+    denominator = weight
+    for axis, sigma in enumerate(sigma_cells):
+        kernel = gaussian_kernel(sigma)
+        numerator = convolve_axis(numerator, kernel, axis)
+        denominator = convolve_axis(denominator, kernel, axis)
+    return np.divide(
+        numerator,
+        denominator,
+        out=np.zeros_like(numerator),
+        where=denominator > np.finfo(float).eps,
+    )
 
 
 def add_template_annotations(
@@ -366,8 +412,15 @@ def main() -> int:
     for column, (field, power_density, mask, title) in enumerate(
         zip(eplus, deposition, active, titles)
     ):
-        field_view = np.ma.masked_where(~mask[:, radial], np.real(field[:, radial])).T
-        deposition_view = np.ma.masked_where(~mask[:, radial], power_density[:, radial]).T
+        radial_mask = mask[:, radial]
+        field_smoothed = gaussian_blur_masked(
+            np.real(field[:, radial]), radial_mask, FIELD_GAUSSIAN_SIGMA_CELLS
+        )
+        deposition_smoothed = gaussian_blur_masked(
+            power_density[:, radial], radial_mask, DEPOSITION_GAUSSIAN_SIGMA_CELLS
+        )
+        field_view = np.ma.masked_where(~radial_mask, field_smoothed).T
+        deposition_view = np.ma.masked_where(~radial_mask, deposition_smoothed).T
         field_image = axes[0, column].imshow(
             field_view,
             origin="lower",
@@ -468,6 +521,11 @@ def main() -> int:
         "shared_ReEplus_limit_V_m": e_limit,
         "shared_deposition_limit_W_m3": q_limit,
         "shared_deposition_linthresh_W_m3": q_linear,
+        "raster_dpi": RASTER_DPI,
+        "field_gaussian_sigma_z_r_cells": list(FIELD_GAUSSIAN_SIGMA_CELLS),
+        "deposition_gaussian_sigma_z_r_cells": list(
+            DEPOSITION_GAUSSIAN_SIGMA_CELLS
+        ),
         "layout": layout,
         "figure_size_cm": [fig_width_cm, fig_height_cm],
     }
@@ -475,7 +533,7 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     stem = args.output / "hypic_mirror_b0p95_temperature_paper_comparison"
     for suffix in ("pdf", "svg", "png"):
-        fig.savefig(stem.with_suffix(f".{suffix}"), dpi=400)
+        fig.savefig(stem.with_suffix(f".{suffix}"), dpi=RASTER_DPI)
     plt.close(fig)
     stem.with_suffix(".json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

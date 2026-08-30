@@ -13,7 +13,10 @@ from matplotlib.colors import TwoSlopeNorm
 from scipy.ndimage import gaussian_filter
 
 from plot_hypic_mirror_case import (
+    ELEMENTARY_CHARGE,
+    PROTON_MASS,
     add_geometry,
+    axis_resonance_positions,
     load_coordinates,
     load_field,
     panel_label,
@@ -84,6 +87,17 @@ def cylindrical_inner(a: np.ndarray, b: np.ndarray, r: np.ndarray, mask: np.ndar
     return np.sum(np.conjugate(a[mask]) * b[mask] * weight[mask])
 
 
+def relative_l2(
+    reference: np.ndarray,
+    comparison: np.ndarray,
+    r: np.ndarray,
+    mask: np.ndarray,
+) -> float:
+    numerator = cylindrical_inner(comparison - reference, comparison - reference, r, mask).real
+    denominator = cylindrical_inner(reference, reference, r, mask).real
+    return float(np.sqrt(max(numerator, 0.0) / max(denominator, np.finfo(float).tiny)))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cold", type=Path, required=True)
@@ -124,24 +138,27 @@ def main() -> int:
         "quanbo_peak_abs_Eplus_V_m": peak_quanbo,
         "quanbo_to_cold_peak_ratio": peak_quanbo / max(peak_cold, np.finfo(float).tiny),
         "relative_complex_L2_difference": norm_difference / max(norm_cold, np.finfo(float).tiny),
+        "relative_complex_L2_difference_r_le_0p04_m": relative_l2(
+            e_cold, e_quanbo, r, active & (r[None, :] <= 0.04)
+        ),
+        "relative_complex_L2_difference_r_le_0p06_m": relative_l2(
+            e_cold, e_quanbo, r, active & (r[None, :] <= 0.06)
+        ),
         "complex_correlation_magnitude": correlation,
         "overlap_phase_degrees": float(np.degrees(np.angle(overlap))),
     }
 
     args.output.mkdir(parents=True, exist_ok=True)
     stem = args.output / "hypic_mirror_cold_limit_eplus_comparison"
-    stem.with_suffix(".json").write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
 
     z_paper = z + 0.5
     cold_view = gaussian_filter(np.real(e_cold), sigma=(0.45, 0.45))
     quanbo_view = gaussian_filter(np.real(e_quanbo), sigma=(0.45, 0.45))
     difference_view = gaussian_filter(np.abs(difference), sigma=(0.45, 0.45))
-    common_values = np.concatenate((np.abs(cold_view).ravel(), np.abs(quanbo_view).ravel()))
+    common_values = np.concatenate((np.abs(cold_view[active]), np.abs(quanbo_view[active])))
     field_limit = max(float(np.percentile(common_values[np.isfinite(common_values)], 99.5)), 1.0e-12)
     difference_limit = max(
-        float(np.percentile(difference_view[np.isfinite(difference_view)], 99.5))
+        float(np.percentile(difference_view[active & np.isfinite(difference_view)], 99.5))
         / max(peak_cold, np.finfo(float).tiny),
         1.0e-12,
     )
@@ -154,7 +171,7 @@ def main() -> int:
         mesh = ax.pcolormesh(
             z_paper,
             r,
-            values.T,
+            np.ma.masked_where(~active, values).T,
             shading="auto",
             cmap="RdBu_r",
             norm=TwoSlopeNorm(vmin=-field_limit, vcenter=0.0, vmax=field_limit),
@@ -176,7 +193,7 @@ def main() -> int:
     mesh = axes[1, 0].pcolormesh(
         z_paper,
         r,
-        relative_map.T,
+        np.ma.masked_where(~active, relative_map).T,
         shading="auto",
         cmap="viridis",
         vmin=0.0,
@@ -201,7 +218,12 @@ def main() -> int:
     colorbar = fig.colorbar(mesh, ax=axes[1, 0], pad=0.012, aspect=22)
     colorbar.set_label(r"$|E_+^{\rm Q}-E_+^{\rm cold}|/\max|E_+^{\rm cold}|$")
 
-    axis_index = 0
+    cut_radius = 0.05
+    axis_index = int(np.argmin(np.abs(r - cut_radius)))
+    report["axial_cut_radius_m"] = float(r[axis_index])
+    stem.with_suffix(".json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
     axes[1, 1].plot(
         z_paper,
         np.abs(e_cold[:, axis_index]),
@@ -219,21 +241,20 @@ def main() -> int:
     )
     for edge in (0.48, 0.52):
         axes[1, 1].axvline(edge, color="black", linestyle="--", linewidth=0.8)
+    resonance_b = (
+        2.0 * np.pi * float(cold["frequency"]) * PROTON_MASS / ELEMENTARY_CHARGE
+    )
+    for crossing in axis_resonance_positions(
+        z_paper, np.asarray(cold["babs"])[:, 0], resonance_b
+    ):
+        axes[1, 1].axvline(crossing, color="0.45", linewidth=1.0)
     axes[1, 1].set(
         xlim=(0.0, 1.0),
         xlabel=r"$z$ (m)",
-        ylabel=r"$|E_+(r=0)|$ (V m$^{-1}$)",
-        title="On-axis comparison",
+        ylabel=rf"$|E_+(r={r[axis_index]:.2f}\,\mathrm{{m}})|$ (V m$^{{-1}}$)",
+        title="Axial-cut comparison",
     )
     axes[1, 1].legend(loc="upper right")
-    axes[1, 1].text(
-        0.02,
-        0.87,
-        rf"relative complex $L_2={report['relative_complex_L2_difference']:.3g}$",
-        transform=axes[1, 1].transAxes,
-        ha="left",
-        va="top",
-    )
     panel_label(axes[1, 1], "(d)")
 
     fig.savefig(stem.with_suffix(".png"), dpi=300, bbox_inches="tight")

@@ -180,6 +180,18 @@ def panel_label(ax: plt.Axes, label: str) -> None:
     ax.text(0.012, 0.965, label, transform=ax.transAxes, ha="left", va="top", fontweight="bold")
 
 
+def axis_resonance_positions(z: np.ndarray, b_axis: np.ndarray, resonance_b: float) -> np.ndarray:
+    difference = b_axis - resonance_b
+    crossings: list[float] = []
+    for index in range(z.size - 1):
+        if difference[index] == 0.0:
+            crossings.append(float(z[index]))
+        elif difference[index] * difference[index + 1] < 0.0:
+            fraction = -difference[index] / (difference[index + 1] - difference[index])
+            crossings.append(float(z[index] + fraction * (z[index + 1] - z[index])))
+    return np.asarray(crossings)
+
+
 def plot_background(data: Path, output: Path, snapshot: int) -> Path:
     schema, r_all, z = load_coordinates(data)
     nr, nz = int(schema["nr"]), int(schema["nz"])
@@ -259,11 +271,11 @@ def plot_background(data: Path, output: Path, snapshot: int) -> Path:
     return target
 
 
-def plot_wave(data: Path, output: Path) -> Path:
+def plot_wave(data: Path, output: Path) -> tuple[Path, Path]:
     schema, r_all, z = load_coordinates(data)
     nr, nz = int(schema["nr"]), int(schema["nz"])
-    r_mask = r_all <= 0.0700001
-    r = r_all[r_mask]
+    plasma_mask = r_all <= float(schema["plasma_radius_m"]) + 1.0e-12
+    r_plasma = r_all[plasma_mask]
     z_paper = z + 0.5
     br, bz, babs, _ = load_field(data, nr, nz)
     frequency = read_namelist_number(data / "1input.nml", "frequency")
@@ -281,16 +293,21 @@ def plot_wave(data: Path, output: Path) -> Path:
 
     deposition = read_blocks(data / "deposition_0.dat", 2 * mode_count, nz, nr)
     ion_power = np.sum(deposition[:mode_count], axis=0)
-    e_view = np.real(e_plus[:, r_mask])
-    p_view = ion_power[:, r_mask]
-    e_limit = max(float(np.percentile(np.abs(e_view[np.isfinite(e_view)]), 99.5)), 1.0e-12)
-    p_limit = max(float(np.percentile(np.abs(p_view[np.isfinite(p_view)]), 99.5)), 1.0e-12)
+    e_real = gaussian_filter(np.real(e_plus), sigma=(0.45, 0.45))
+    e_abs = gaussian_filter(np.abs(e_plus), sigma=(0.45, 0.45))
+    p_view = ion_power[:, plasma_mask]
+    p_smooth = gaussian_filter(p_view, sigma=(0.55, 0.55))
+    e_limit = max(float(np.percentile(np.abs(e_real[np.isfinite(e_real)]), 99.5)), 1.0e-12)
+    e_abs_limit = max(float(np.percentile(e_abs[np.isfinite(e_abs)], 99.5)), 1.0e-12)
+    p_limit = max(float(np.percentile(np.abs(p_smooth[np.isfinite(p_smooth)]), 99.5)), 1.0e-12)
+
+    output.mkdir(parents=True, exist_ok=True)
 
     fig, axes = plt.subplots(2, 1, figsize=(7.05, 5.65), sharex=True, constrained_layout=True)
     field_mesh = axes[0].pcolormesh(
         z_paper,
-        r,
-        e_view.T,
+        r_all,
+        e_real.T,
         shading="auto",
         cmap="RdBu_r",
         norm=TwoSlopeNorm(vmin=-e_limit, vcenter=0.0, vmax=e_limit),
@@ -301,13 +318,14 @@ def plot_wave(data: Path, output: Path) -> Path:
     cbar = fig.colorbar(field_mesh, ax=axes[0], pad=0.012, aspect=24)
     cbar.set_label(r"Re$(E_+)$ (V m$^{-1}$)")
 
-    power_mesh = axes[1].pcolormesh(
+    magnitude_mesh = axes[1].pcolormesh(
         z_paper,
-        r,
-        p_view.T,
+        r_all,
+        e_abs.T,
         shading="auto",
-        cmap="RdBu_r",
-        norm=TwoSlopeNorm(vmin=-p_limit, vcenter=0.0, vmax=p_limit),
+        cmap="magma",
+        vmin=0.0,
+        vmax=e_abs_limit,
     )
     add_geometry(axes[1], z_paper, r_all, babs, bz, frequency)
     axes[1].set(
@@ -317,15 +335,69 @@ def plot_wave(data: Path, output: Path) -> Path:
         ylabel=r"$r$ (m)",
     )
     panel_label(axes[1], "(b)")
-    cbar = fig.colorbar(power_mesh, ax=axes[1], pad=0.012, aspect=24)
+    cbar = fig.colorbar(magnitude_mesh, ax=axes[1], pad=0.012, aspect=24)
+    cbar.set_label(r"$|E_+|$ (V m$^{-1}$)")
+
+    field_target = output / "hypic_mirror_eplus_field.png"
+    fig.savefig(field_target, dpi=300, bbox_inches="tight")
+    fig.savefig(field_target.with_suffix(".pdf"), bbox_inches="tight")
+    plt.close(fig)
+
+    # The recorded power density already contains the azimuthal 2*pi factor.
+    # Therefore P(z) = integral(q_2pi r dr), with no additional 2*pi here.
+    axial_power = np.trapz(p_view * r_plasma[None, :], r_plasma, axis=1)
+    total_power = float(np.trapz(axial_power, z))
+    resonance_b = 2.0 * np.pi * frequency * PROTON_MASS / ELEMENTARY_CHARGE
+    resonance_z = axis_resonance_positions(z_paper, babs[:, 0], resonance_b)
+
+    fig, axes = plt.subplots(
+        2,
+        1,
+        figsize=(7.05, 5.65),
+        sharex=True,
+        constrained_layout=True,
+        gridspec_kw={"height_ratios": (1.0, 0.66)},
+    )
+    power_mesh = axes[0].pcolormesh(
+        z_paper,
+        r_plasma,
+        p_smooth.T,
+        shading="auto",
+        cmap="RdBu_r",
+        norm=TwoSlopeNorm(vmin=-p_limit, vcenter=0.0, vmax=p_limit),
+    )
+    add_geometry(axes[0], z_paper, r_all, babs, bz, frequency)
+    axes[0].set(xlim=(0.0, 1.0), ylim=(0.0, 0.122), ylabel=r"$r$ (m)")
+    panel_label(axes[0], "(a)")
+    cbar = fig.colorbar(power_mesh, ax=axes[0], pad=0.012, aspect=24)
     cbar.set_label(r"Ion power deposition (W m$^{-3}$)")
 
-    output.mkdir(parents=True, exist_ok=True)
-    target = output / "hypic_mirror_eplus_deposition.png"
-    fig.savefig(target, dpi=300, bbox_inches="tight")
-    fig.savefig(target.with_suffix(".pdf"), bbox_inches="tight")
+    axes[1].plot(z_paper, axial_power, color="#0072B2", linewidth=1.25)
+    axes[1].axhline(0.0, color="0.5", linewidth=0.65)
+    for edge in (0.48, 0.52):
+        axes[1].axvline(edge, color="black", linestyle="--", linewidth=0.8)
+    for crossing in resonance_z:
+        axes[1].axvline(crossing, color="0.45", linewidth=1.0)
+    axes[1].set(
+        xlim=(0.0, 1.0),
+        xlabel=r"$z$ (m)",
+        ylabel=r"$\int q_i\,r\,dr$ (W m$^{-1}$)",
+    )
+    axes[1].text(
+        0.985,
+        0.92,
+        rf"$P_i={total_power:.2f}$ W",
+        transform=axes[1].transAxes,
+        ha="right",
+        va="top",
+    )
+    panel_label(axes[1], "(b)")
+
+    deposition_target = output / "hypic_mirror_ion_deposition.png"
+    fig.savefig(deposition_target, dpi=300, bbox_inches="tight")
+    fig.savefig(deposition_target.with_suffix(".pdf"), bbox_inches="tight")
     plt.close(fig)
-    return target
+    return field_target, deposition_target
 
 
 def main() -> int:
@@ -338,7 +410,8 @@ def main() -> int:
 
     print(plot_background(args.background, args.output, args.snapshot))
     if args.wave is not None:
-        print(plot_wave(args.wave, args.output))
+        for target in plot_wave(args.wave, args.output):
+            print(target)
     return 0
 
 

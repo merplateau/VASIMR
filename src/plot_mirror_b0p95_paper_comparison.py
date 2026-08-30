@@ -562,7 +562,8 @@ def main() -> int:
     }
 
     args.output.mkdir(parents=True, exist_ok=True)
-    stem = args.output / "hypic_mirror_b0p95_temperature_paper_comparison"
+    b_ratio_label = f"{b_ratio:.6g}".replace(".", "p").replace("-", "m")
+    stem = args.output / f"hypic_mirror_b{b_ratio_label}_temperature_paper_comparison"
     for suffix in ("pdf", "svg", "png"):
         fig.savefig(stem.with_suffix(f".{suffix}"), dpi=RASTER_DPI)
     plt.close(fig)

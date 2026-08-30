@@ -882,6 +882,10 @@ contains
         ! auxiliary factors are exact block solves.  The Schur complement is
         ! approximated by the cold Maxwell block, which restores the dominant
         ! parallel-electron stiffness omitted from the raw field diagonal.
+        ! The J-pole auxiliary blocks are mutually independent.  Solve them in
+        ! parallel while keeping each PARDISO solve single-threaded, so this is
+        ! algebraically identical to the serial block-LDU application below.
+        !$omp parallel do default(shared) private(block_index,first_index,last_index) schedule(static)
         do block_index=2,size(preconditioner_blocks)
             first_index=preconditioner_blocks(block_index)%offset+1
             last_index=preconditioner_blocks(block_index)%offset &
@@ -891,6 +895,7 @@ contains
             output_value(first_index:last_index)= &
                 preconditioner_blocks(block_index)%solution
         enddo
+        !$omp end parallel do
 
         preconditioner_blocks(1)%rhs=input_value(1:preconditioner_blocks(1)%n)
         do local_row=1,preconditioner_blocks(1)%n
@@ -906,6 +911,9 @@ contains
         call solve_preconditioner_block(1)
         output_value(1:preconditioner_blocks(1)%n)=preconditioner_blocks(1)%solution
 
+        !$omp parallel do default(shared) &
+        !$omp& private(block_index,first_index,last_index,local_row,global_row,local_entry,global_column) &
+        !$omp& schedule(static)
         do block_index=2,size(preconditioner_blocks)
             first_index=preconditioner_blocks(block_index)%offset+1
             last_index=preconditioner_blocks(block_index)%offset &
@@ -926,6 +934,7 @@ contains
             output_value(first_index:last_index)= &
                 preconditioner_blocks(block_index)%solution
         enddo
+        !$omp end parallel do
     end subroutine apply_block_preconditioner
 
     subroutine solve_preconditioner_block(block_index)

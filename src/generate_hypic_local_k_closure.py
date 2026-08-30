@@ -20,13 +20,20 @@ from pathlib import Path
 import numpy as np
 
 
-# Match src/hypic.f90 and src/fun_zeta.f90 exactly.
-QE = 1.6022e-19
+# Match src/hypic.f90 and src/fun_zeta.f90 exactly.  Constants without a D
+# exponent are rounded as default REAL before assignment to the REAL*8 Fortran
+# parameter; reproducing that conversion matters because D(k) cancels terms
+# that can each be O(1e5) in the dense core.
+def fortran_default_real(value: float) -> float:
+    return float(np.float32(value))
+
+
+QE = fortran_default_real(1.6022e-19)
 MP = 1.6726231e-27
-ME = 9.1e-31
-EPS0 = 8.8542e-12
-C_LIGHT = 3.0e8
-PI = 3.1415926
+ME = fortran_default_real(9.1e-31)
+EPS0 = fortran_default_real(8.8542e-12)
+C_LIGHT = fortran_default_real(3.0e8)
+PI = fortran_default_real(3.1415926)
 
 B_J8 = np.array(
     [
@@ -86,7 +93,11 @@ def dispersion(
 
     zeta0 = omega / (k_parallel * thermal_speed)
     zeta_plus = (omega - omega_ci) / (k_parallel * thermal_speed)
-    a_plus = zeta0 * j_pole_z(zeta_plus)
+    if k_parallel.real > 0.0:
+        z_plus = j_pole_z(zeta_plus)
+    else:
+        z_plus = -j_pole_z(-zeta_plus)
+    a_plus = zeta0 * z_plus
     return (
         1.0
         - (C_LIGHT * k_parallel / omega) ** 2
@@ -331,6 +342,7 @@ def main() -> int:
 
     right_roots = np.empty(args.nr, dtype=np.complex128)
     residuals = np.empty(args.nr)
+    left_residuals = np.empty(args.nr)
     projected_near_real_roots = 0
     previous: complex | None = None
     # Track from the low-density outer edge inward to keep the fast branch.
@@ -389,6 +401,17 @@ def main() -> int:
                 projected_near_real_roots += 1
         right_roots[ir] = selected
         residuals[ir] = residual
+        left_residuals[ir] = abs(
+            dispersion(
+                -selected,
+                omega,
+                omega_ci,
+                omega_pi2,
+                omega_ce,
+                omega_pe2,
+                thermal_speed,
+            )
+        )
         previous = selected
 
     r = args.dr * np.arange(args.nr)
@@ -401,6 +424,10 @@ def main() -> int:
         raise RuntimeError("selected right-going root leaves the passive outgoing quadrant")
     if np.max(residuals) > 1.0e-6:
         raise RuntimeError(f"J-pole root residual is too large: {np.max(residuals):.3e}")
+    if np.max(left_residuals) > 1.0e-6:
+        raise RuntimeError(
+            f"left-going J-pole root residual is too large: {np.max(left_residuals):.3e}"
+        )
 
     write_fortran_root_table(args.output, root_field)
     args.diagnostics.parent.mkdir(parents=True, exist_ok=True)
@@ -468,6 +495,7 @@ def main() -> int:
             "right_imag_max": float(np.max(right_roots.imag)),
         },
         "maximum_dispersion_residual": float(np.max(residuals)),
+        "maximum_left_dispersion_residual": float(np.max(left_residuals)),
         "near_real_roots_projected_to_landau_axis": projected_near_real_roots,
         "output": str(args.output.resolve()),
         "output_sha256": sha256(args.output),

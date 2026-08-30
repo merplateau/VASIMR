@@ -22,6 +22,7 @@ from plot_hypic_mirror_case import (
     panel_label,
     read_blocks,
     read_namelist_number,
+    read_schema,
 )
 
 
@@ -44,6 +45,7 @@ plt.rcParams.update(
 
 def load_eplus(case: Path) -> dict[str, object]:
     schema, r, z = load_coordinates(case)
+    physical = read_schema(case / "1physical_configuration.dat")
     nr, nz = int(schema["nr"]), int(schema["nz"])
     mode_count = int(schema["deposition_mode_count"])
     raw = read_blocks(case / "Erf_all_m_0.dat", 6 * mode_count, nz, nr)
@@ -51,7 +53,16 @@ def load_eplus(case: Path) -> dict[str, object]:
     field = field[:, :, 0] + 1j * field[:, :, 1]
     er, etheta, ez = np.sum(field, axis=0)
 
-    br, bz, babs, _ = load_field(case, nr, nz)
+    if (case / "B0_load.txt").exists():
+        br, bz, babs, _ = load_field(case, nr, nz)
+    elif int(read_namelist_number(case / "1input.nml", "i_switch_B0")) == 1:
+        # The legacy uniform-field branch is hard-coded to Bz=1 T and does
+        # not write B0_load.txt when export_real_B0=0.
+        br = np.zeros((nz, nr))
+        bz = np.ones((nz, nr))
+        babs = np.ones((nz, nr))
+    else:
+        raise FileNotFoundError(f"{case / 'B0_load.txt'} not found")
     bnorm = np.hypot(br, bz)
     br_hat = np.divide(br, bnorm, out=np.zeros_like(br), where=bnorm > 0.0)
     bz_hat = np.divide(bz, bnorm, out=np.ones_like(bz), where=bnorm > 0.0)
@@ -79,6 +90,8 @@ def load_eplus(case: Path) -> dict[str, object]:
         "bz": bz,
         "babs": babs,
         "frequency": read_namelist_number(case / "1input.nml", "frequency"),
+        "field_mode": int(physical["i_switch_B0"]),
+        "omega_over_omega_ci": float(physical["requested_omega_over_omega_ci"]),
     }
 
 
@@ -147,6 +160,9 @@ def main() -> int:
         "complex_correlation_magnitude": correlation,
         "overlap_phase_degrees": float(np.degrees(np.angle(overlap))),
     }
+    if int(cold["field_mode"]) == 1 and int(quanbo["field_mode"]) == 1:
+        report["uniform_Bz_T"] = 1.0
+        report["omega_over_omega_ci"] = float(cold["omega_over_omega_ci"])
 
     args.output.mkdir(parents=True, exist_ok=True)
     stem = args.output / "hypic_mirror_cold_limit_eplus_comparison"
@@ -164,6 +180,11 @@ def main() -> int:
     )
 
     fig, axes = plt.subplots(2, 2, figsize=(7.05, 5.75), constrained_layout=True)
+    if "uniform_Bz_T" in report:
+        fig.suptitle(
+            rf"Uniform $B_z=1$ T, $\omega/\Omega_i={report['omega_over_omega_ci']:.3f}$",
+            fontsize=10,
+        )
     for ax, values, label, title in (
         (axes[0, 0], cold_view, "(a)", "Cold-plasma FDFD"),
         (axes[0, 1], quanbo_view, "(b)", r"QuanBO, $T_i=0.1$ eV"),

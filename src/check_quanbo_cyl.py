@@ -111,8 +111,20 @@ def check_selector_contract() -> None:
         "solverType=1 does not dispatch to QuanBO-CYL",
     )
     require(
-        "quanboPhysicsLevel<0 .or. quanboPhysicsLevel>2" in fdfd,
-        "unvalidated kinetic levels above Level 2 are not fail-closed",
+        "quanboPhysicsLevel<0 .or. quanboPhysicsLevel>3" in fdfd,
+        "unvalidated kinetic levels above Level 3 are not fail-closed",
+    )
+    require(
+        re.search(r"integer\*4\s*::\s*quanboColdLimitTest\s*=\s*0", variables, re.I),
+        "the development-only cold-limit test must default to zero",
+    )
+    require(
+        re.search(r"namelist\s*/fdfdConfig/[\s\S]*?quanboColdLimitTest", fdfd, re.I),
+        "quanboColdLimitTest is not exposed through fdfdConfig",
+    )
+    require(
+        "cold-limit test requires dev-only Level 3 without PIC closure" in fdfd,
+        "the cold-limit test is not gated to a field-only Level-3 solve",
     )
     for token in (
         "full_access accepts ion detuning extrapolation",

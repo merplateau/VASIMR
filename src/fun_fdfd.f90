@@ -20,6 +20,7 @@ subroutine fdfd_ini
         & quanboFitFile, &
         & quanboUniformTolerance, &
         & quanboAssumeZeroParallelFlow, &
+        & quanboColdLimitTest, &
         & iswitch_kinetic_Eminus, &
         & iswitch_electron_landau, &
         & quanboElectronLandauFitFile, &
@@ -52,6 +53,7 @@ subroutine fdfd_ini
     quanboFitFile=''
     quanboUniformTolerance=1.0d-6
     quanboAssumeZeroParallelFlow=0
+    quanboColdLimitTest=0
     iswitch_kinetic_Eminus=0
     iswitch_electron_landau=0
     quanboElectronLandauFitFile=''
@@ -144,6 +146,16 @@ subroutine fdfd_ini
     if(quanboAssumeZeroParallelFlow<0 .or. quanboAssumeZeroParallelFlow>1)then
         write(*,*) 'FATAL ERROR: quanboAssumeZeroParallelFlow must be 0 or 1.'
         error stop 59
+    endif
+    if(quanboColdLimitTest<0 .or. quanboColdLimitTest>1)then
+        write(*,*) 'FATAL ERROR: quanboColdLimitTest must be 0 or 1.'
+        error stop 74
+    endif
+    if(quanboColdLimitTest==1 .and. &
+        .not.(solverType==1 .and. quanboPhysicsLevel==3 .and. &
+        dev_Only4CalE==1 .and. quanboRequireStatisticalIonClosure==0))then
+        write(*,*) 'FATAL ERROR: cold-limit test requires dev-only Level 3 without PIC closure.'
+        error stop 75
     endif
     if(iswitch_kinetic_Eminus<0 .or. iswitch_kinetic_Eminus>1)then
         write(*,*) 'FATAL ERROR: iswitch_kinetic_Eminus must be 0 or 1.'

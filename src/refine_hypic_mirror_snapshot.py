@@ -71,6 +71,8 @@ def main() -> int:
     parser.add_argument("--temperature-floor", type=float, default=3.0)
     parser.add_argument("--minimum-effective-particles", type=float, default=5.0)
     parser.add_argument("--anisotropy-limit", type=float, default=9.0)
+    parser.add_argument("--uniform-ion-temperature", type=float)
+    parser.add_argument("--zero-parallel-flow", action="store_true")
     args = parser.parse_args()
 
     schema = read_schema(args.source / "1profile_schema.dat")
@@ -107,6 +109,13 @@ def main() -> int:
         args.anisotropy_limit * t_parallel,
     )
     u_parallel = np.where(valid, statistic[5], 0.0)
+    if args.uniform_ion_temperature is not None:
+        if args.uniform_ion_temperature <= 0.0:
+            raise ValueError("uniform ion temperature must be positive")
+        t_parallel.fill(args.uniform_ion_temperature)
+        t_perpendicular.fill(args.uniform_ion_temperature)
+    if args.zero_parallel_flow:
+        u_parallel.fill(0.0)
 
     # Interpolate the effective physical closure, not noisy raw PIC moments.
     statistic_effective = statistic.copy()
@@ -168,6 +177,8 @@ def main() -> int:
         "source_grid": [old_nr, old_nz],
         "target_grid": [args.nr, args.nz],
         "snapshot": args.snapshot,
+        "uniform_ion_temperature_eV": args.uniform_ion_temperature,
+        "zero_parallel_flow": args.zero_parallel_flow,
         "source_density": str(density_source.resolve()),
         "source_density_sha256": sha256(density_source),
         "source_statistic": str(statistic_source.resolve()),

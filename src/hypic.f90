@@ -192,6 +192,10 @@ module the_whole_varibles
     ! iswitch_v_closure_type=1 / vl_in_FDFD closure.  Statistical flow is
     ! deliberately gated until its variable-coefficient ordering is released.
     integer*4 :: quanboAssumeZeroParallelFlow=0
+    ! Explicit development-only gate for a uniform-T, zero-flow Level-3
+    ! cold-limit regression.  Production paper runs keep the nonuniform PIC
+    ! closure requirement unless this selector is deliberately enabled.
+    integer*4 :: quanboColdLimitTest=0
     ! 0: keep the released Level-2 E+ kinetic channel only (default).
     ! 1: also replace the cold ion E- circular channel by an independent
     !    auxiliary-field kinetic closure with d_-=1+Omega_i/omega+i*nu/omega.

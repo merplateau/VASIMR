@@ -1034,6 +1034,7 @@ subroutine record_physical_configuration(z_requested)
         write(iu,'(a,es25.17)') 'quanbo_pml_physical_z_max_m=',z(nz-quanboPmlEffectiveCells)
     endif
     write(iu,'(a,i0)') 'quanbo_assume_zero_parallel_flow=',quanboAssumeZeroParallelFlow
+    write(iu,'(a,i0)') 'quanbo_cold_limit_test=',quanboColdLimitTest
     write(iu,'(a,i0)') 'quanbo_require_statistical_ion_closure=', &
         quanboRequireStatisticalIonClosure
     write(iu,'(a,i0)') 'quanbo_kinetic_Eminus=',iswitch_kinetic_Eminus

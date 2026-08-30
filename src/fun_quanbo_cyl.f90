@@ -3257,7 +3257,11 @@ subroutine maxwell_quanbo_cyl_paper_eplus
             quanbo_fit_kappa_min,quanbo_fit_kappa_max,', max relative error=', &
             quanbo_fit_max_error
         write(*,'(a)') '  Ion Eminus, ion parallel, and every electron channel remain cold.'
-        write(*,'(a)') '  Local PIC T_parallel, T_perp, and U_parallel are left ordered.'
+        if(quanboColdLimitTest==1)then
+            write(*,'(a)') '  Explicit cold-limit test: uniform isotropic Ti and zero U_parallel.'
+        else
+            write(*,'(a)') '  Local PIC T_parallel, T_perp, and U_parallel are left ordered.'
+        endif
     endif
 
     base_unknowns=3*nr*nz
@@ -3529,15 +3533,29 @@ subroutine quanbo_validate_paper_eplus_background
     enddo
     scale=max(1.0d0,abs(quanbo_paper_temperature_parallel_min), &
         abs(quanbo_paper_temperature_parallel_max))
-    if(quanbo_paper_temperature_parallel_max- &
-        quanbo_paper_temperature_parallel_min<=quanboUniformTolerance*scale)then
-        write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform temperature.'
-        error stop 187
-    endif
-    scale=max(1.0d0,abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))
-    if(quanbo_paper_flow_max-quanbo_paper_flow_min<=quanboUniformTolerance*scale)then
-        write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform parallel flow.'
-        error stop 188
+    if(quanboColdLimitTest==1)then
+        if(quanbo_paper_temperature_parallel_max- &
+            quanbo_paper_temperature_parallel_min>quanboUniformTolerance*scale .or. &
+            max(abs(quanbo_paper_anisotropy_min-1.0d0), &
+            abs(quanbo_paper_anisotropy_max-1.0d0))>quanboUniformTolerance .or. &
+            max(abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))> &
+            quanboUniformTolerance)then
+            write(*,*) 'FATAL ERROR: cold-limit test requires uniform isotropic Ti and zero flow.'
+            error stop 197
+        endif
+        write(*,'(a,es12.4)') '  Verified cold-limit Ti [eV] = ', &
+            quanbo_paper_temperature_parallel_min
+    else
+        if(quanbo_paper_temperature_parallel_max- &
+            quanbo_paper_temperature_parallel_min<=quanboUniformTolerance*scale)then
+            write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform temperature.'
+            error stop 187
+        endif
+        scale=max(1.0d0,abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))
+        if(quanbo_paper_flow_max-quanbo_paper_flow_min<=quanboUniformTolerance*scale)then
+            write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform parallel flow.'
+            error stop 188
+        endif
     endif
     write(*,'(a,2es12.4)') '  PIC Ti_parallel min,max [eV] = ', &
         quanbo_paper_temperature_parallel_min,quanbo_paper_temperature_parallel_max

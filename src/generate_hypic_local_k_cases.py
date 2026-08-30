@@ -69,13 +69,11 @@ def main() -> int:
         SOLVER_QE
         / (mass_number * SOLVER_MP * 2.0 * SOLVER_PI * args.b_over_resonance)
     )
-    label = filename_number(args.temperature)
-    case = (
-        f"6.0.26@{args.case_index}-hypic-k-t{label}-gN-"
+    case = f"6.0.26@{args.case_index}"
+    description = (
+        f"hypic-k-t{filename_number(args.temperature)}-gN-"
         f"B{filename_number(args.b_over_resonance)}-101x101"
     )
-    if len(case) > 64:
-        raise ValueError("case name exceeds the solver's 64-character provenance field")
     values = {
         "frequency": f"{frequency:.16g}d0",
         "runHowManyPeriods": "1",
@@ -114,7 +112,7 @@ def main() -> int:
         text = replace_assignment(text, key, value)
 
     header = (
-        f"! {case}: HYPIC local inverse-dispersion closure.\n"
+        f"! {case} ({description}): HYPIC local inverse-dispersion closure.\n"
         "! Kinetic-ion dielectric (both ion circular channels) plus cold electrons.\n"
         f"! Isotropic Ti={args.temperature:g} eV, zero drift, radial Gaussian density, "
         f"uniform B/B_res={args.b_over_resonance:g}.\n"

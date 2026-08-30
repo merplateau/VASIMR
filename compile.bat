@@ -28,7 +28,8 @@ if "%DEBUG%"=="1" (
     set "DBGFLAGS=/Od /debug:full /check:all /check:noarg_temp_created"
     echo [compile.bat] DEBUG build: !DBGFLAGS!
 ) else (
-    set "DBGFLAGS="
+    set "DBGFLAGS=/O2"
+    echo [compile.bat] RELEASE build: !DBGFLAGS!
 )
 
 set "VS2022INSTALLDIR=C:\Program Files\Microsoft Visual Studio\18\Community"

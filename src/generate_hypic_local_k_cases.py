@@ -45,6 +45,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--temperature", type=float, required=True)
     parser.add_argument("--case-index", type=int, required=True)
+    parser.add_argument("--version", default="6.0.26")
     parser.add_argument("--density", required=True)
     parser.add_argument("--statistics", required=True)
     parser.add_argument("--kap", required=True)
@@ -52,6 +53,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.temperature <= 0.0 or args.b_over_resonance <= 0.0:
         raise ValueError("temperature and B/B_resonance must be positive")
+    if re.fullmatch(r"\d+\.\d+\.\d+", args.version) is None:
+        raise ValueError("version must have the numeric X.Y.Z form")
 
     text = args.base.read_text(encoding="utf-8")
     if not re.search(r"(?m)^\s*TminLim\s*=", text):
@@ -69,7 +72,7 @@ def main() -> int:
         SOLVER_QE
         / (mass_number * SOLVER_MP * 2.0 * SOLVER_PI * args.b_over_resonance)
     )
-    case = f"6.0.26@{args.case_index}"
+    case = f"{args.version}@{args.case_index}"
     description = (
         f"hypic-k-t{filename_number(args.temperature)}-gN-"
         f"B{filename_number(args.b_over_resonance)}-101x101"

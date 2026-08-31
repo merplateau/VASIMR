@@ -411,6 +411,11 @@ def main() -> int:
         relative_complex_rrse(eplus[0], field, r, comparison_mask)
         for field in eplus
     ]
+    final_vs_local_rrse = None
+    if args.local_high is not None:
+        final_vs_local_rrse = relative_complex_rrse(
+            eplus[2], eplus[3], r, comparison_mask
+        )
 
     e_values = np.concatenate(
         [np.real(field[:, radial])[mask[:, radial]] for field, mask in zip(eplus, active)]
@@ -512,11 +517,19 @@ def main() -> int:
             va="top",
         )
         if column > 0:
+            annotation = (
+                "RRSE (vs. (a))\n"
+                rf"$={100.0 * eplus_rrse[column]:.3g}\%$"
+            )
+            if column == column_count - 1 and final_vs_local_rrse is not None:
+                annotation += (
+                    "\nRRSE (vs. (c))\n"
+                    rf"$={100.0 * final_vs_local_rrse:.3g}\%$"
+                )
             axes[0, column].text(
                 0.975,
                 0.055,
-                "RRSE (vs. (a))\n"
-                rf"$={100.0 * eplus_rrse[column]:.3g}\%$",
+                annotation,
                 transform=axes[0, column].transAxes,
                 ha="right",
                 va="bottom",
@@ -580,6 +593,7 @@ def main() -> int:
         "total_ion_power_W": powers,
         "shared_ReEplus_limit_V_m": e_limit,
         "ReEplus_complex_RRSE_vs_cold": eplus_rrse,
+        "ReEplus_complex_RRSE_final_vs_local": final_vs_local_rrse,
         "shared_deposition_limit_W_m3": q_limit,
         "shared_deposition_linthresh_W_m3": q_linear,
         "raster_dpi": RASTER_DPI,

@@ -595,7 +595,11 @@ def main() -> int:
     b_ratio_label = f"{b_ratio:.6g}".replace(".", "p").replace("-", "m")
     stem = args.output / f"hypic_mirror_b{b_ratio_label}_temperature_paper_comparison"
     for suffix in ("pdf", "svg", "png"):
-        fig.savefig(stem.with_suffix(f".{suffix}"), dpi=RASTER_DPI)
+        fig.savefig(
+            stem.with_suffix(f".{suffix}"),
+            dpi=RASTER_DPI,
+            bbox_inches="tight",
+        )
     plt.close(fig)
     stem.with_suffix(".json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"

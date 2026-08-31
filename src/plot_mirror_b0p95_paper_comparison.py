@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paper-template comparison of E+ and ion deposition for three mirror cases."""
+"""Paper-template comparison of E+ and ion deposition for mirror cases."""
 
 from __future__ import annotations
 
@@ -57,8 +57,10 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--cold", type=Path, required=True)
     parser.add_argument("--quanbo-low", type=Path, required=True)
     parser.add_argument("--quanbo-high", type=Path, required=True)
+    parser.add_argument("--local-high", type=Path)
     parser.add_argument("--low-temperature", type=float, default=0.1)
     parser.add_argument("--high-temperature", type=float, default=1000.0)
+    parser.add_argument("--local-temperature", type=float)
     parser.add_argument("--output", type=Path, required=True)
     return parser.parse_args()
 
@@ -329,12 +331,12 @@ def verify_layout(
         (axes[row, column + 1].get_position().x0 - axes[row, column].get_position().x1)
         * fig_width_cm
         for row in range(2)
-        for column in range(2)
+        for column in range(axes.shape[1] - 1)
     ]
     vertical_gaps = [
         (axes[0, column].get_position().y0 - axes[1, column].get_position().y1)
         * fig_height_cm
-        for column in range(3)
+        for column in range(axes.shape[1])
     ]
     if not np.allclose(widths, AXES_WIDTH_CM, atol=1.0e-12):
         raise AssertionError(f"incorrect axes widths: {widths}")
@@ -355,6 +357,28 @@ def verify_layout(
 def main() -> int:
     args = parse_arguments()
     paths = [args.cold.resolve(), args.quanbo_low.resolve(), args.quanbo_high.resolve()]
+    temperatures: list[float | None] = [
+        None,
+        args.low_temperature,
+        args.high_temperature,
+    ]
+    titles = [
+        "Cold-plasma FDFD",
+        rf"$T_i={args.low_temperature:g}$ eV",
+        rf"$T_i={args.high_temperature:g}$ eV",
+    ]
+    models = ["cold", "QuanBO", "QuanBO"]
+    if args.local_high is not None:
+        local_temperature = (
+            args.high_temperature
+            if args.local_temperature is None
+            else args.local_temperature
+        )
+        paths.append(args.local_high.resolve())
+        temperatures.append(local_temperature)
+        titles.append(rf"Local, $T_i={local_temperature:g}$ eV")
+        models.append("local-k hot dielectric")
+    column_count = len(paths)
     cases = [load_eplus(path) for path in paths]
     r = np.asarray(cases[0]["r"])
     z = np.asarray(cases[0]["z"])
@@ -362,9 +386,9 @@ def main() -> int:
 
     for case in cases[1:]:
         if not (np.array_equal(r, case["r"]) and np.array_equal(z, case["z"])):
-            raise ValueError("all three cases must use identical grids")
+            raise ValueError("all cases must use identical grids")
         if not np.isclose(float(case["frequency"]), frequency, rtol=0.0, atol=1.0e-9):
-            raise ValueError("all three cases must use the same RF frequency")
+            raise ValueError("all cases must use the same RF frequency")
 
     tube_radius = min(
         read_namelist_number(path / "1input.nml", "r_var_1") for path in paths
@@ -411,13 +435,9 @@ def main() -> int:
         base=10,
     )
 
-    titles = (
-        "Cold-plasma FDFD",
-        rf"$T_i={args.low_temperature:g}$ eV",
-        rf"$T_i={args.high_temperature:g}$ eV",
+    data_group_width_cm = (
+        column_count * AXES_WIDTH_CM + (column_count - 1) * HORIZONTAL_GAP_CM
     )
-
-    data_group_width_cm = 3 * AXES_WIDTH_CM + 2 * HORIZONTAL_GAP_CM
     fig_width_cm = (
         LEFT_CM
         + data_group_width_cm
@@ -429,8 +449,8 @@ def main() -> int:
         BOTTOM_CM + 2 * AXES_HEIGHT_CM + VERTICAL_GAP_CM + TOP_CM
     )
     fig = plt.figure(figsize=(fig_width_cm * CM, fig_height_cm * CM))
-    axes = np.empty((2, 3), dtype=object)
-    for column in range(3):
+    axes = np.empty((2, column_count), dtype=object)
+    for column in range(column_count):
         axes[1, column] = fig.add_axes(axes_box(column, 0, fig_width_cm, fig_height_cm))
         axes[0, column] = fig.add_axes(axes_box(column, 1, fig_width_cm, fig_height_cm))
 
@@ -506,7 +526,7 @@ def main() -> int:
         axes[1, column].text(
             0.025,
             0.94,
-            f"({chr(ord('d') + column)})",
+            f"({chr(ord('a') + column_count + column)})",
             transform=axes[1, column].transAxes,
             ha="left",
             va="top",
@@ -550,9 +570,10 @@ def main() -> int:
     b_ratio = 1.0 / float(cases[0]["omega_over_omega_ci"])
     report = {
         "cases": [str(path) for path in paths],
+        "models": models,
         "grid_nr_nz": [int(r.size), int(z.size)],
         "B_over_Bres": b_ratio,
-        "temperatures_eV": [None, args.low_temperature, args.high_temperature],
+        "temperatures_eV": temperatures,
         "radial_view_m": [0.0, tube_radius],
         "antenna_edges_m": list(antenna_edges),
         "magnetic_field_lines_drawn": False,

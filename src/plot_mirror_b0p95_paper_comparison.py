@@ -516,16 +516,23 @@ def main() -> int:
             ha="left",
             va="top",
         )
-        if column > 0:
+        annotation = None
+        if args.local_high is None and column > 0:
             annotation = (
                 "RRSE (vs. (a))\n"
                 rf"$={100.0 * eplus_rrse[column]:.3g}\%$"
             )
-            if column == column_count - 1 and final_vs_local_rrse is not None:
-                annotation += (
-                    "\nRRSE (vs. (c))\n"
-                    rf"$={100.0 * final_vs_local_rrse:.3g}\%$"
-                )
+        elif args.local_high is not None and column == 1:
+            annotation = (
+                "RRSE (vs. (a))\n"
+                rf"$={100.0 * eplus_rrse[column]:.3g}\%$"
+            )
+        elif column == column_count - 1 and final_vs_local_rrse is not None:
+            annotation = (
+                "RRSE (vs. (c))\n"
+                rf"$={100.0 * final_vs_local_rrse:.3g}\%$"
+            )
+        if annotation is not None:
             axes[0, column].text(
                 0.975,
                 0.055,

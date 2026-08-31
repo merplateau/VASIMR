@@ -374,10 +374,10 @@ def main() -> int:
             if args.local_temperature is None
             else args.local_temperature
         )
-        paths.append(args.local_high.resolve())
-        temperatures.append(local_temperature)
-        titles.append(rf"Local, $T_i={local_temperature:g}$ eV")
-        models.append("local-k hot dielectric")
+        paths.insert(2, args.local_high.resolve())
+        temperatures.insert(2, local_temperature)
+        titles.insert(2, rf"Local, $T_i={local_temperature:g}$ eV")
+        models.insert(2, "local-k hot dielectric")
     column_count = len(paths)
     cases = [load_eplus(path) for path in paths]
     r = np.asarray(cases[0]["r"])

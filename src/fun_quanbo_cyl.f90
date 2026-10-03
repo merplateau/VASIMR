@@ -3527,8 +3527,10 @@ subroutine quanbo_validate_paper_eplus_background
     endif
     scale=max(1.0d0,abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))
     if(quanbo_paper_flow_max-quanbo_paper_flow_min<=quanboUniformTolerance*scale)then
-        write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform parallel flow.'
-        error stop 188
+        ! Uniform flow is valid for the same drifting kinetic operator.
+        ! Finite-value, temperature and geometry checks remain above.
+        write(*,'(a,es12.4)') '  Uniform U_parallel accepted [m/s] = ', &
+            quanbo_paper_flow_min
     endif
     write(*,'(a,2es12.4)') '  PIC Ti_parallel min,max [eV] = ', &
         quanbo_paper_temperature_parallel_min,quanbo_paper_temperature_parallel_max

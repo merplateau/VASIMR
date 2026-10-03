@@ -61,6 +61,7 @@ module the_whole_varibles
     integer :: i3,ith,m,m_start,m_end,m_delta,iswitch_antenna_type,switch_z_boundary
     Integer :: switch_source_type,switch_plasma_vacuum_boundary,switch_divE
     Integer :: switch_boundary_half_variables,switch_r_0_boundary
+    integer :: fdfdConservativeInterface=0
     Integer :: Region,jieshu,iswitch_output_Region,nzmax_pt=0
     Integer, allocatable :: FindRegion(:,:)
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max
@@ -621,6 +622,120 @@ contains
         ! integration measure is r dr dz = dV/(2*pi).
         plasma_node_rz_weight=plasma_node_volume(ir_query,iz_query)/(2.0d0*pi)
     end function plasma_node_rz_weight
+    ! A single interpolation and its volume adjoint are shared by Maxwell,
+    ! the kinetic response and J.E. Validated scope: m=0 cylindrical PEC box.
+    pure real*8 function rf_e_mass(ir_query,iz_query,component)
+        integer, intent(in) :: ir_query,iz_query,component
+        real*8 :: radial_mass,z_width
+        rf_e_mass=0.0d0
+        if(ir_query<1.or.ir_query>nr.or.iz_query<1.or.iz_query>nz)return
+        if(component==1)then
+            if(ir_query==nr)return
+            radial_mass=(r(ir_query)+0.5d0*dr)*dr
+        else
+            if(ir_query==1)then
+                radial_mass=dr*dr/8.0d0
+            elseif(ir_query==nr)then
+                radial_mass=r(ir_query)*dr/2.0d0-dr*dr/8.0d0
+            else
+                radial_mass=r(ir_query)*dr
+            endif
+        endif
+        z_width=dz
+        if(component==3)then
+            if(iz_query==nz)return
+        elseif(iz_query==1.or.iz_query==nz)then
+            z_width=dz/2.0d0
+        endif
+        rf_e_mass=radial_mass*z_width
+    end function
+
+    pure logical function rf_e_free(ir_query,iz_query,component)
+        integer, intent(in) :: ir_query,iz_query,component
+        rf_e_free=rf_e_mass(ir_query,iz_query,component)>0.0d0
+        if(component<=2.and.(iz_query==1.or.iz_query==nz))rf_e_free=.false.
+        if(component>=2.and.ir_query==nr)rf_e_free=.false.
+        if(component==2.and.ir_query==1)rf_e_free=.false.
+    end function
+
+    pure real*8 function rf_row_mass(row_index)
+        integer, intent(in) :: row_index
+        integer :: node_index,ir_query,iz_query,component
+        node_index=(row_index-1)/3+1
+        ir_query=(node_index-1)/nz+1
+        iz_query=node_index-nz*(ir_query-1)
+        component=mod(row_index-1,3)+1
+        rf_row_mass=rf_e_mass(ir_query,iz_query,component)
+    end function
+
+    pure logical function rf_row_free(row_index)
+        integer, intent(in) :: row_index
+        integer :: node_index,ir_query,iz_query,component
+        node_index=(row_index-1)/3+1
+        ir_query=(node_index-1)/nz+1
+        iz_query=node_index-nz*(ir_query-1)
+        component=mod(row_index-1,3)+1
+        rf_row_free=rf_e_free(ir_query,iz_query,component)
+    end function
+
+    pure subroutine rf_plasma_stencil(ir_query,iz_query,component,ncols,columns,weights)
+        integer, intent(in) :: ir_query,iz_query,component
+        integer, intent(out) :: ncols,columns(2)
+        complex*16, intent(out) :: weights(2)
+        integer :: node_index
+        node_index=nz*(ir_query-1)+iz_query
+        columns=0;weights=(0.0d0,0.0d0);ncols=0
+        select case(component)
+        case(1)
+            if(ir_query==1)return ! Physical m=0 radial axis field vanishes.
+            ncols=2
+            if(ir_query==nr_wall(iz_query))then
+                ! Plasma-side trace: never average across the normal E jump.
+                columns=(/3*(node_index-nz)-2,3*(node_index-2*nz)-2/)
+                weights=(/dcmplx(1.5d0,0d0),dcmplx(-0.5d0,0d0)/)
+            else
+                columns=(/3*node_index-2,3*(node_index-nz)-2/)
+                weights=dcmplx(0.5d0,0d0)
+            endif
+        case(2)
+            ncols=1;columns(1)=3*node_index-1;weights(1)=(1d0,0d0)
+        case(3)
+            ncols=2
+            if(iz_query==1)then
+                columns=(/3*node_index,3*(node_index+1)/)
+                weights=(/dcmplx(1.5d0,0d0),dcmplx(-0.5d0,0d0)/)
+            elseif(iz_query==nz)then
+                columns=(/3*(node_index-1),3*(node_index-2)/)
+                weights=(/dcmplx(1.5d0,0d0),dcmplx(-0.5d0,0d0)/)
+            else
+                columns=(/3*node_index,3*(node_index-1)/)
+                weights=dcmplx(0.5d0,0d0)
+            endif
+        end select
+    end subroutine
+
+    subroutine rf_eplus_stencil(ir_query,iz_query,ncols,columns,weights)
+        integer, intent(in) :: ir_query,iz_query
+        integer, intent(out) :: ncols,columns(5)
+        complex*16, intent(out) :: weights(5)
+        integer :: component,k,np_local,local_columns(2)
+        complex*16 :: local_weights(2),polarization(3)
+        real*8 :: ba
+        ncols=0;columns=0;weights=(0d0,0d0)
+        ba=b0_DC(ir_query,iz_query,4)
+        polarization=(/dcmplx(b0_DC(ir_query,iz_query,3)/ba,0d0), &
+            i,dcmplx(-b0_DC(ir_query,iz_query,1)/ba,0d0)/)/sqrt(2d0)
+        do component=1,3
+            call rf_plasma_stencil(ir_query,iz_query,component,np_local, &
+                local_columns,local_weights)
+            do k=1,np_local
+                if(.not.rf_row_free(local_columns(k)))cycle
+                ncols=ncols+1;columns(ncols)=local_columns(k)
+                weights(ncols)=polarization(component)*local_weights(k)
+            enddo
+        enddo
+    end subroutine
+
 end module the_whole_varibles
 
 Program hypic

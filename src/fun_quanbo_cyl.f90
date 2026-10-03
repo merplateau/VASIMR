@@ -347,7 +347,7 @@ subroutine quanbo_rebuild_power_ledger
     ptotal_species_negative=0.0d0
     ptotal_m=0.0d0
 
-    if(iswitch_wall_expansion==2)then
+    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1)then
         do node_iz=1,nz
             if(.not.quanbo_pml_physical_node(node_iz))cycle
             z_width=0.0d0
@@ -1947,6 +1947,12 @@ logical function quanbo_level2_is_interior(node_ir,node_iz)
     implicit none
     integer*4, intent(in) :: node_ir,node_iz
 
+    if(fdfdConservativeInterface==1)then
+        quanbo_level2_is_interior=.false.
+        if(node_ir<2.or.node_ir>nrp.or.node_iz<1.or.node_iz>nz)return
+        quanbo_level2_is_interior=plasma_active_mask(node_ir,node_iz)
+        return
+    endif
     quanbo_level2_is_interior=node_ir>=2 .and. node_ir<=nr-1 .and. &
         node_iz>=2 .and. node_iz<=nz-1
     if(quanbo_level2_is_interior)then
@@ -3310,6 +3316,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         call totalsolve
         call quanbo_audit_paper_parallel_spectrum
         call quanbo_apply_paper_eplus_current_and_power(quanbo_solution)
+        if(fdfdConservativeInterface==1)call rf_record_conservative_balance
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
         deallocate(quanbo_rhs,quanbo_solution)
         deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
@@ -3666,6 +3673,8 @@ real*8 function quanbo_paper_radial_mass(node_ir,node_iz)
     integer*4, intent(in) :: node_ir,node_iz
 
     quanbo_paper_radial_mass=plasma_node_area(node_ir,node_iz)
+    if(fdfdConservativeInterface==1) &
+        quanbo_paper_radial_mass=plasma_node_volume(node_ir,node_iz)
     if(quanbo_paper_radial_mass<=tiny(1.0d0))then
         write(*,*) 'FATAL ERROR: nonpositive paper radial mass at ir,iz=', &
             node_ir,node_iz
@@ -3685,6 +3694,10 @@ subroutine quanbo_paper_eplus_source_stencil(node_ir,node_iz,stencil_count, &
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
     logical, external :: quanbo_paper_is_interior
 
+    if(fdfdConservativeInterface==1)then
+        call rf_eplus_stencil(node_ir,node_iz,stencil_count,stencil_columns,stencil_weights)
+        return
+    endif
     stencil_count=0
     stencil_columns=0
     stencil_weights=(0.0d0,0.0d0)
@@ -4052,7 +4065,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
 
     ! Independent nonnegative L_parallel.  It deliberately is not K_h^dag K_h.
     do node_ir=2,nr-1
-        do node_iz=2,nz-1
+        do node_iz=1,nz
             if(.not.quanbo_paper_is_interior(node_ir,node_iz))cycle
             do orientation=-1,1,2
                 call quanbo_paper_d_stencil(node_ir,node_iz,orientation,d_count, &
@@ -4086,7 +4099,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     ! response and mass-adjoint injection after it, so varying b0 is never
     ! commuted through K_parallel.
     do node_ir=2,nr-1
-        do node_iz=2,nz-1
+        do node_iz=1,nz
             if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
             node_index=nz*(node_ir-1)+node_iz
             neighbor_index=node_index-nz
@@ -4097,6 +4110,16 @@ subroutine quanbo_assemble_paper_eplus_matrix
             t_perp=t_depo(node_ir,node_iz,2)
             flow_speed=vl_closure_prev(node_ir,node_iz)
             anisotropy=t_perp/t_parallel
+            if(fdfdConservativeInterface==1)then
+                call rf_eplus_stencil(node_ir,node_iz,source_count,source_columns,source_weights)
+                output_rows=source_columns
+                output_weights=(0d0,0d0);output_active=.false.
+                do output_index=1,source_count
+                    output_active(output_index)=.true.
+                    output_weights(output_index)=dconjg(source_weights(output_index)) &
+                        *plasma_node_rz_weight(node_ir,node_iz)/rf_row_mass(output_rows(output_index))
+                enddo
+            else
             source_columns=(/3*node_index-2,3*neighbor_index-2, &
                 3*node_index-1,3*node_index,3*(node_index-1)/)
             output_rows=source_columns
@@ -4109,6 +4132,8 @@ subroutine quanbo_assemble_paper_eplus_matrix
             output_active(3)=FindRegion(node_ir,node_iz)==1
             output_active(4)=FindRegion(node_ir,node_iz)==1
             output_active(5)=FindRegion(node_ir,node_iz-1)==1
+                source_count=5
+            endif
             omega_pi_squared=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi)
             response_scale=omega_pi_squared/(om*om)
             field_line_theta_current=b_z*si_species(node_ir,node_iz,1,1,2) &
@@ -4118,7 +4143,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
             coupling=omc2*(chi_cold-response_scale*(anisotropy-1.0d0))
             do output_index=1,5
                 if(.not.output_active(output_index))cycle
-                do source_index=1,5
+                do source_index=1,source_count
                     call setTriplet(output_rows(output_index),source_columns(source_index), &
                         coupling*output_weights(output_index)*source_weights(source_index), &
                         A_quanbo)
@@ -4176,7 +4201,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     delta_current=(0.0d0,0.0d0)
     delta_power_component=(0.0d0,0.0d0)
     do node_ir=1,nr-1
-        do node_iz=2,nz-1
+        do node_iz=1,nz
             if(node_ir==1)then
                 if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
                 if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
@@ -4266,7 +4291,8 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     do node_iz=1,nz
         if(.not.quanbo_pml_physical_node(node_iz))cycle
         radial_limit=nrp-1
-        if(iswitch_wall_expansion==2)radial_limit=min(nr-1,nr_wall(node_iz))
+        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1) &
+            radial_limit=min(nr-1,nr_wall(node_iz))
         do node_ir=1,radial_limit
             if(node_ir==1)then
                 if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle

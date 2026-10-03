@@ -7,6 +7,7 @@ subroutine antenna(build_modal_source)
     real*8:: width_r,width_th,width_z,spacing_th,la,ra_p,z1_m,z2_p,elth,elz
     real*8:: z1,z2,z3,z4,ra1
     real*8:: sq_rz,sq_rth,j_loop,j_helical
+    real*8 :: overlap_r,overlap_z
     real*8:: alpha,beta,band_factor,end_sinc
     integer::nz1m,nz2p1,nz2p,nz1m1,nrz_dz,nrz_dr,nz1,nz2,nz3,nz4,nra1
     complex*16 ::c1,c2,end_factor
@@ -261,6 +262,16 @@ subroutine antenna(build_modal_source)
     endif
     !-----Dual-strip right helical antenna----------!
 
+    if(fdfdConservativeInterface==1.and.m==0)then
+        ja_m_nor=(0d0,0d0)
+        do ir=1,nr
+            overlap_r=max(0d0,min(r(ir)+dr/2d0,ra1)-max(r(ir)-dr/2d0,ra))
+            do iz=1,nz
+                overlap_z=max(0d0,min(z(iz)+dz/2d0,z4)-max(z(iz)-dz/2d0,z3))
+                ja_m_nor(ir,iz,2)=j_loop_nor*overlap_r*overlap_z/(dr*dz)
+            enddo
+        enddo
+    endif
     !ja_m_nor=ja_m_nor*1.0D0
     continue
     !pause

@@ -10,6 +10,7 @@ subroutine fdfd_ini
         & m_specific, &
         & iswitch_vacum_dielectric_type, &
         & solverType, &
+        & fdfdConservativeInterface, &
         & quanboPhysicsLevel, &
         & quanboFullAccess, &
         & quanboOpenBoundary, &
@@ -43,6 +44,7 @@ subroutine fdfd_ini
     ! Omitted selectors in historical NML files must retain the legacy FDFD
     ! path exactly.
     solverType=0
+    fdfdConservativeInterface=0
     quanboPhysicsLevel=0
     quanboFullAccess=0
     quanboOpenBoundary=1
@@ -106,6 +108,12 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: only switch_r_0_boundary=1 is validated for production.'
         write(*,*) 'Mode 2 replaces the smooth-axis row with a pathological axis-point PDE.'
         error stop 53
+    endif
+    if(fdfdConservativeInterface<0.or.fdfdConservativeInterface>1)error stop 210
+    if(fdfdConservativeInterface==1.and.solverType==1.and. &
+        quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3)then
+        write(*,*) 'FATAL: conservative interface supports cold or paper E+ only.'
+        error stop 210
     endif
     if(solverType<0 .or. solverType>1)then
         write(*,*) 'FATAL ERROR: solverType must be 0 (FDFD) or 1 (QuanBO-CYL).'
@@ -266,6 +274,7 @@ subroutine maxwell_FDFD
         call do_reallocate
         call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
         call totalsolve
+        if(fdfdConservativeInterface==1)call rf_record_conservative_balance
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
     enddo
     if(axis_regularity_denominator>tiny(1.0d0))then
@@ -870,6 +879,7 @@ subroutine find_Dielectric_tensor
     endif
 
 
+    if(fdfdConservativeInterface==0)then
     ! Remove the tensor direction normal to each plasma/vacuum face.  A step
     ! adds an axial shoulder in addition to the local cylindrical wall.
     if(iswitch_wall_expansion==2)then
@@ -905,6 +915,7 @@ subroutine find_Dielectric_tensor
     endif
     if (iswitch_vacum_dielectric_type == 11) si(:,:,:,:)=0.0D0*i
     if (iswitch_vacum_dielectric_type == 11) si_species(:,:,:,:,:)=0.0D0*i
+    endif
     if(iswitch_wall_expansion==2)then
         tensor_error_numerator=0.0d0
         tensor_error_denominator=0.0d0
@@ -1218,6 +1229,10 @@ subroutine set_A
     complex*16 :: pml_q_node,pml_q_lower,pml_q_upper
     complex*16 :: pml_z_second_diagonal,pml_z_second_lower,pml_z_second_upper
     complex*16, external :: quanbo_pml_inverse_stretch
+    if(fdfdConservativeInterface==1)then
+        call rf_set_conservative_A
+        return
+    endif
     axis_bc_scale=1.0d0/dr22
     A_helicon.n=3*nr*nz
     A_helicon.nzmax=0
@@ -1904,6 +1919,7 @@ subroutine totalsolve
     e_int(1:nr,2:nz,3)=(0.5D0+0.0D0*i)*(e_m(1:nr,2:nz,3)+e_m(1:nr,1:nz-1,3))
     e_int(1:nr,1,3)=e_m(1:nr,1,3)
 
+    if(fdfdConservativeInterface==1)call rf_interpolate_plasma_field
     call findb
     call findjp
     call ptotalsolve
@@ -2025,7 +2041,7 @@ subroutine ptotalsolve
                 power_depo_species_m(:,iz,:,m)=(0.0d0,0.0d0)
             enddo
         endif
-        if(iswitch_wall_expansion==2)then
+        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1)then
             do i_species=1,2
                 do iz=iz_inject_plane,nz
                     if(.not.quanbo_pml_physical_node(iz))cycle
@@ -2074,7 +2090,7 @@ subroutine ptotalsolve
 
 
     ptotal_pt=ptotal
-    if(iswitch_wall_expansion==2)then
+    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1)then
         do iz=iz_inject_plane,nz
             if(.not.quanbo_pml_physical_node(iz))cycle
             local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)
@@ -2722,3 +2738,190 @@ subroutine find_dTe(dt_te0)
     dt_te0=0.5*minval(dTe_2D)    
     if(dt_te0>dt)dt_te0=dt
 end subroutine find_dTe
+
+subroutine rf_set_conservative_A
+    use the_whole_varibles
+    implicit none
+    integer :: ir_local,iz_local,node_index,component,row_index,capacity
+    integer :: p_count(3),p_cols(2,3),a,b,k,l
+    integer :: curl_columns(4)
+    complex*16 :: p_weights(2,3),curl_values(4),coefficient
+    real*8 :: wb,wp,rhalf,wr,wz
+
+    if(m/=0.or.iswitch_wall_expansion/=0.or.quanboOpenBoundary/=0.or. &
+        iswitch_baffle/=0.or.switch_z_boundary/=1.or.iswitch_antenna_type/=0.or. &
+        rs/=0d0.or.nrp<4.or.nrp>nr-2.or.nz<4)then
+        write(*,*) 'FATAL: conservative RF interface scope is m=0 straight cylinder, PEC, loop source.'
+        error stop 211
+    endif
+    omc2=om*om*epson0*mu0 ! Use the same eps0/mu0 as conductivity and source work.
+    capacity=90*nr*nz
+    if(size(A_helicon.row)<capacity)then
+        deallocate(A_helicon.row,A_helicon.col,A_helicon.val)
+        allocate(A_helicon.row(capacity),A_helicon.col(capacity),A_helicon.val(capacity))
+    endif
+    A_helicon.n=3*nr*nz;A_helicon.nzmax=0
+    A_helicon.row=0;A_helicon.col=0;A_helicon.val=(0d0,0d0)
+    call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion)
+    open(unit=545,file=trim(outputDir)//'Region.txt',status='replace')
+    do ir_local=1,nr
+        do iz_local=1,nz
+            write(545,'(3i5)')ir_local,iz_local,FindRegion(ir_local,iz_local)
+            node_index=nz*(ir_local-1)+iz_local
+            do component=1,3
+                row_index=3*node_index-3+component
+                if(rf_e_free(ir_local,iz_local,component))then
+                    call setTriplet(row_index,row_index,dcmplx(-omc2,0d0),A_helicon)
+                else
+                    call setTriplet(row_index,row_index,(1d0,0d0),A_helicon)
+                    eq_b(row_index)=(0d0,0d0)
+                endif
+            enddo
+        enddo
+    enddo
+    close(545)
+
+    ! Exactly W_E^-1 C^H W_B C. Fixed PEC dofs are eliminated in both rows
+    ! and columns, leaving a real volume-self-adjoint vacuum operator.
+    do ir_local=1,nr
+        do iz_local=1,nz-1
+            node_index=nz*(ir_local-1)+iz_local
+            wb=rf_e_mass(ir_local,iz_local,3)
+            curl_columns(1:2)=(/3*node_index-1,3*(node_index+1)-1/)
+            curl_values(1:2)=(/dcmplx(1d0/dz,0d0),dcmplx(-1d0/dz,0d0)/)
+            call add_curl(2,wb)
+        enddo
+    enddo
+    do ir_local=1,nr-1
+        rhalf=r(ir_local)+dr/2d0
+        do iz_local=1,nz-1
+            node_index=nz*(ir_local-1)+iz_local
+            curl_columns=(/3*node_index-2,3*(node_index+1)-2, &
+                3*node_index,3*(node_index+nz)/)
+            curl_values=(/dcmplx(-1d0/dz,0d0),dcmplx(1d0/dz,0d0), &
+                dcmplx(1d0/dr,0d0),dcmplx(-1d0/dr,0d0)/)
+            call add_curl(4,rhalf*dr*dz)
+        enddo
+        do iz_local=1,nz
+            node_index=nz*(ir_local-1)+iz_local
+            wb=rf_e_mass(ir_local,iz_local,1)
+            curl_columns(1:2)=(/3*node_index-1,3*(node_index+nz)-1/)
+            curl_values(1:2)=(/dcmplx(-r(ir_local)/(dr*rhalf),0d0), &
+                dcmplx(r(ir_local+1)/(dr*rhalf),0d0)/)
+            call add_curl(2,wb)
+        enddo
+    enddo
+
+    ! Complete species tensor, physical plasma volume, and the same P used
+    ! by J.E and by E+ extraction/injection. No manufactured normal-free medium.
+    do ir_local=1,nrp
+        do iz_local=1,nz
+            wp=plasma_node_rz_weight(ir_local,iz_local)
+            if(wp<=0d0)cycle
+            do component=1,3
+                call rf_plasma_stencil(ir_local,iz_local,component,p_count(component), &
+                    p_cols(:,component),p_weights(:,component))
+            enddo
+            do a=1,3
+                do b=1,3
+                    if(abs(si(ir_local,iz_local,a,b))==0d0)cycle
+                    do k=1,p_count(a)
+                        row_index=p_cols(k,a)
+                        if(.not.rf_row_free(row_index))cycle
+                        do l=1,p_count(b)
+                            if(.not.rf_row_free(p_cols(l,b)))cycle
+                            coefficient=-i*om*mu0*wp/rf_row_mass(row_index) &
+                                *dconjg(p_weights(k,a))*si(ir_local,iz_local,a,b)*p_weights(l,b)
+                            call setTriplet(row_index,p_cols(l,b),coefficient,A_helicon)
+                        enddo
+                    enddo
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(A_helicon)
+contains
+    subroutine add_curl(ncols,magnetic_mass)
+        integer, intent(in) :: ncols
+        real*8, intent(in) :: magnetic_mass
+        integer :: u,v,rr
+        do u=1,ncols
+            rr=curl_columns(u)
+            if(.not.rf_row_free(rr))cycle
+            do v=1,ncols
+                if(.not.rf_row_free(curl_columns(v)))cycle
+                call setTriplet(rr,curl_columns(v),magnetic_mass/rf_row_mass(rr) &
+                    *dconjg(curl_values(u))*curl_values(v),A_helicon)
+            enddo
+        enddo
+    end subroutine
+end subroutine
+
+subroutine rf_interpolate_plasma_field
+    use the_whole_varibles
+    implicit none
+    integer :: ir_local,iz_local,component,ncols,columns(2),k
+    complex*16 :: weights(2)
+    do ir_local=1,nrp
+        do iz_local=1,nz
+            do component=1,3
+                call rf_plasma_stencil(ir_local,iz_local,component,ncols,columns,weights)
+                e_int(ir_local,iz_local,component)=(0d0,0d0)
+                do k=1,ncols
+                    e_int(ir_local,iz_local,component)=e_int(ir_local,iz_local,component) &
+                        +weights(k)*eq_xlast(m,columns(k))
+                enddo
+            enddo
+        enddo
+    enddo
+end subroutine
+
+subroutine rf_record_conservative_balance
+    use the_whole_varibles
+    implicit none
+    integer :: ir_local,iz_local,component,node_index,unit_id,k
+    real*8 :: psource,pwall,weight,scale,closure
+    character*32 :: mode_text
+    scale=i_now*i_now
+    psource=0d0;pwall=0d0
+    do ir_local=1,nr
+        do iz_local=1,nz
+            node_index=nz*(ir_local-1)+iz_local
+            do component=1,3
+                weight=rf_e_mass(ir_local,iz_local,component)
+                psource=psource-pi*weight*real(dconjg(ja_m_nor(ir_local,iz_local,component)) &
+                    *eq_xlast(m,3*node_index-3+component),8)
+            enddo
+        enddo
+    enddo
+    do iz_local=1,nz
+        pwall=pwall+real(power_depo_species_m(nrp,iz_local,1,m),8) &
+            *plasma_node_rz_weight(nrp,iz_local)
+    enddo
+    closure=psource-sum(ptotal_species)
+    write(mode_text,'(i0)')m
+    open(newunit=unit_id,file=trim(outputDir)//'rf_conservative_balance_m'//trim(mode_text)//'.dat',status='replace')
+    write(unit_id,'(a,es25.16e3)')'current_peak_A=',i_now
+    write(unit_id,'(a,es25.16e3)')'source_work_W=',psource*scale
+    write(unit_id,'(a,es25.16e3)')'ion_work_W=',ptotal_species(1)*scale
+    write(unit_id,'(a,es25.16e3)')'electron_work_W=',ptotal_species(2)*scale
+    write(unit_id,'(a,es25.16e3)')'wall_ion_work_W=',pwall*scale
+    write(unit_id,'(a,es25.16e3)')'power_closure_W=',closure*scale
+    write(unit_id,'(a,es25.16e3)')'relative_power_closure=',abs(closure)/max(abs(psource),tiny(1d0))
+    close(unit_id)
+    open(newunit=unit_id,file=trim(outputDir)//'Erf_staggered_m_'//trim(mode_text)//'.dat',status='replace')
+    do component=1,3
+        do k=1,2
+            do iz_local=1,nz
+                if(k==1)then
+                    write(unit_id,'(*(es25.16e3,1x))')real(e_m(:,iz_local,component)*i_now,8)
+                else
+                    write(unit_id,'(*(es25.16e3,1x))')aimag(e_m(:,iz_local,component)*i_now)
+                endif
+            enddo
+        enddo
+    enddo
+    close(unit_id)
+    write(*,'(a,3es14.6)')'RF_CONSERVATIVE source, species, relative balance: ', &
+        psource*scale,sum(ptotal_species)*scale,abs(closure)/max(abs(psource),tiny(1d0))
+end subroutine

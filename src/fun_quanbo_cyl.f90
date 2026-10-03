@@ -749,6 +749,9 @@ contains
         endif
         use_cold_field_block=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
         if(use_cold_field_block)then
+            if(fdfdConservativeInterface==1.and.quanboPhysicsLevel==3)then
+                call quanbo_build_conservative_schur_csr(cold_field_csr)
+            else
             call findnzmax(A_helicon)
             allocate(cold_field_csr.row(A_helicon.n+1), &
                 cold_field_csr.col(A_helicon.nzmax), &
@@ -756,6 +759,7 @@ contains
             cold_field_csr.n=A_helicon.n
             cold_field_csr.nzmax=A_helicon.nzmax
             call coo_to_csr(A_helicon,cold_field_csr)
+            endif
         endif
         allocate(preconditioner_blocks(block_count))
         do block_index=1,block_count
@@ -4567,3 +4571,85 @@ subroutine quanbo_record_paper_eplus_health_history
         quanbo_paper_anisotropy_min,quanbo_paper_anisotropy_max
     close(health_unit)
 end subroutine quanbo_record_paper_eplus_health_history
+
+! Numerical preconditioner only: the assembled Maxwell/auxiliary matrix is
+! unchanged. Both propagation directions enter the homogeneous symbol estimate.
+subroutine quanbo_conservative_schur_tensor(node_ir,node_iz,tensor_value)
+    use the_whole_varibles
+    implicit none
+    integer, intent(in) :: node_ir,node_iz
+    complex*16, intent(out) :: tensor_value(3,3)
+    integer :: direction,jpole,a,b
+    real*8 :: b_abs,b_r,b_z,t_parallel,anisotropy,thermal_speed,flow_speed
+    real*8 :: k_estimate,k_signed,response_scale,c0
+    complex*16 :: sum_w,denominator,chi_estimate,chi_cold,uplus(3),delta_sigma
+    b_abs=b0_DC(node_ir,node_iz,4)
+    b_r=b0_DC(node_ir,node_iz,1)/b_abs;b_z=b0_DC(node_ir,node_iz,3)/b_abs
+    t_parallel=t_depo(node_ir,node_iz,1)
+    anisotropy=t_depo(node_ir,node_iz,2)/t_parallel
+    thermal_speed=sqrt(2d0*qe_abs*t_parallel/mi)
+    flow_speed=vl_closure_prev(node_ir,node_iz)
+    k_estimate=max(quanbo_fit_kappa_min,min(quanbo_fit_kappa_max,abs(k_constant)))
+    response_scale=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi*om*om)
+    c0=anisotropy+(1d0-anisotropy)*q_mass_i*b_abs/om
+    chi_estimate=(0d0,0d0)
+    do direction=-1,1,2
+        k_signed=direction*k_estimate
+        sum_w=(0d0,0d0)
+        do jpole=1,quanbo_fit_state_count
+            denominator=1d0-q_mass_i*b_abs/om-flow_speed*k_signed/om &
+                -quanbo_fit_pole(jpole)*thermal_speed*k_estimate/om
+            sum_w=sum_w+quanbo_fit_residue(jpole)/denominator
+        enddo
+        chi_estimate=chi_estimate+0.5d0*response_scale &
+            *(anisotropy-1d0+(c0-anisotropy*flow_speed*k_signed/om)*sum_w)
+    enddo
+    chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
+        +b_z*si_species(node_ir,node_iz,1,1,2)-b_r*si_species(node_ir,node_iz,1,3,2))/(epson0*om)
+    delta_sigma=-i*epson0*om*(chi_estimate-chi_cold)
+    uplus=(/dcmplx(b_z,0d0),-i,dcmplx(-b_r,0d0)/)/sqrt(2d0)
+    tensor_value=si(node_ir,node_iz,:,:)
+    do a=1,3
+        do b=1,3
+            tensor_value(a,b)=tensor_value(a,b)+delta_sigma*uplus(a)*dconjg(uplus(b))
+        enddo
+    enddo
+end subroutine quanbo_conservative_schur_tensor
+
+subroutine quanbo_build_conservative_schur_csr(field_csr)
+    use types
+    use the_whole_varibles
+    implicit none
+    type(sparse_complex), intent(out) :: field_csr
+    type(sparse_complex) :: saved_field
+    complex*16, allocatable :: saved_sigma(:,:,:,:)
+    complex*16 :: tensor_value(3,3)
+    integer :: node_ir,node_iz
+    allocate(saved_sigma(nr,nz,3,3));saved_sigma=si
+    saved_field.n=A_helicon.n;saved_field.nzmax=A_helicon.nzmax
+    call move_alloc(A_helicon.row,saved_field.row)
+    call move_alloc(A_helicon.col,saved_field.col)
+    call move_alloc(A_helicon.val,saved_field.val)
+    allocate(A_helicon.row(1),A_helicon.col(1),A_helicon.val(1))
+    do node_ir=1,nrp
+        do node_iz=1,nz
+            call quanbo_conservative_schur_tensor(node_ir,node_iz,tensor_value)
+            si(node_ir,node_iz,:,:)=tensor_value
+        enddo
+    enddo
+    call rf_set_conservative_A
+    field_csr.n=A_helicon.n;field_csr.nzmax=A_helicon.nzmax
+    allocate(field_csr.row(field_csr.n+1),field_csr.col(field_csr.nzmax),field_csr.val(field_csr.nzmax))
+    call coo_to_csr(A_helicon,field_csr)
+    deallocate(A_helicon.row,A_helicon.col,A_helicon.val)
+    call move_alloc(saved_field.row,A_helicon.row)
+    call move_alloc(saved_field.col,A_helicon.col)
+    call move_alloc(saved_field.val,A_helicon.val)
+    A_helicon.n=saved_field.n;A_helicon.nzmax=saved_field.nzmax
+    si=saved_sigma;deallocate(saved_sigma)
+    if(maxwellcount==0)then
+        write(*,'(a,es12.4)')'Conservative Schur preconditioner only, local-symbol |k| estimate: ', &
+            max(quanbo_fit_kappa_min,min(quanbo_fit_kappa_max,abs(k_constant)))
+        flush(6)
+    endif
+end subroutine quanbo_build_conservative_schur_csr

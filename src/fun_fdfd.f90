@@ -2927,12 +2927,14 @@ subroutine rf_record_conservative_balance
 end subroutine
 
 subroutine rf_fd_stencil(ir0,iz0,component,orientation,nc,columns,weights)
-    use the_whole_varibles,only: nrp,nz,rf_row_free
+    use the_whole_varibles,only: nrp,nz,rf_row_free,dr,r
     implicit none
     integer,intent(in) :: ir0,iz0,component,orientation
     integer,intent(out) :: nc,columns(3)
     real*8,intent(out) :: weights(3)
     integer :: indices(3),last,target,a,b,row
+    logical :: conservative_end
+    real*8 :: end_weights(3),curvature
     real*8 :: offsets(3),coefficient
     columns=0;weights=0d0;nc=0
     if(component==2)then
@@ -2957,12 +2959,27 @@ subroutine rf_fd_stencil(ir0,iz0,component,orientation,nc,columns,weights)
     ! plasma trace never contains an electric sample on the vacuum side.
     if(minval(indices)<1)indices=(/1,2,3/)
     if(maxval(indices)>last)indices=(/last,last-1,last-2/)
+    ! End closure must preserve constant normal response under the SAME
+    ! weighted adjoint used in Ampere. Quadratic endpoint extrapolation alone
+    ! fails that condition and creates a shrinking but finite-amplitude layer.
+    ! The trace is second-order; the adjacent row is a first-order SBP closure.
+    ! Cylindrical correction follows from the exact annulus and edge volumes.
+    conservative_end=.false.;curvature=0d0
+    if(target==last+1.or.(component==3.and.target==1))then
+        conservative_end=.true.;end_weights=(/1.5d0,-0.5d0,0d0/)
+    elseif(target==last.or.(component==3.and.target==2))then
+        conservative_end=.true.
+        if(component==1)curvature=dr/(8d0*r(ir0))
+        end_weights=(/5d0/16d0-curvature,12d0/16d0+curvature,-1d0/16d0/)
+    endif
     offsets=dble(indices-target)+0.5d0
     do a=1,3
         coefficient=1d0
         do b=1,3
             if(a/=b)coefficient=coefficient*(-offsets(b))/(offsets(a)-offsets(b))
         enddo
+        if(conservative_end)coefficient=end_weights(a)
+        if(coefficient==0d0)cycle
         if(component==1)then
             row=3*((indices(a)-1)*nz+iz0)-2
         else

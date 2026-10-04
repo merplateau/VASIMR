@@ -738,6 +738,32 @@ contains
 
 end module the_whole_varibles
 
+module rf_fd_state
+    use types
+    implicit none
+    integer :: fd_nr=0,fd_nz=0,fd_nq=0
+    real*8,allocatable :: fd_mass(:),fd_br(:),fd_bz(:),fd_babs(:),fd_anis(:),fd_flow(:),fd_vth(:),fd_scale(:),fd_c0(:)
+    real*8,allocatable :: fd_component_power(:,:)
+    integer,allocatable :: fd_ncols(:,:),fd_cols(:,:,:)
+    complex*16,allocatable :: fd_shape(:,:,:,:),fd_projection(:,:,:),fd_sigma(:,:,:,:),fd_chi(:),fd_sumw(:,:)
+    type :: fd_factor
+        type(sparse_complex) :: a
+        integer*8 :: pt(64)=0_8
+        integer :: iparm(64)=0
+        integer,allocatable :: perm(:)
+        complex*16,allocatable :: rhs(:),sol(:)
+        logical :: ready=.false.
+    end type
+contains
+    subroutine fd_clear
+        deallocate(fd_mass,fd_br,fd_bz,fd_babs,fd_anis,fd_flow,fd_vth,fd_scale,fd_c0)
+        deallocate(fd_ncols,fd_cols,fd_shape,fd_projection,fd_sigma,fd_chi,fd_sumw)
+        deallocate(fd_component_power)
+        fd_nr=0;fd_nz=0;fd_nq=0
+    end subroutine
+end module
+
+
 Program hypic
     use the_whole_varibles
     implicit none

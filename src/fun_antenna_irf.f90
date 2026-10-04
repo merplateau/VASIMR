@@ -262,7 +262,7 @@ subroutine antenna(build_modal_source)
     endif
     !-----Dual-strip right helical antenna----------!
 
-    if(fdfdConservativeInterface==1.and.m==0)then
+    if((fdfdConservativeInterface==1.or.fdfdConservativeInterface==3).and.m==0)then
         ja_m_nor=(0d0,0d0)
         do ir=1,nr
             overlap_r=max(0d0,min(r(ir)+dr/2d0,ra1)-max(r(ir)-dr/2d0,ra))

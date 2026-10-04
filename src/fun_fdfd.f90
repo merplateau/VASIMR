@@ -109,7 +109,7 @@ subroutine fdfd_ini
         write(*,*) 'Mode 2 replaces the smooth-axis row with a pathological axis-point PDE.'
         error stop 53
     endif
-    if(fdfdConservativeInterface<0.or.fdfdConservativeInterface>1)error stop 210
+    if(fdfdConservativeInterface<0.or.fdfdConservativeInterface>3.or.fdfdConservativeInterface==2)error stop 210
     if(fdfdConservativeInterface==1.and.solverType==1.and. &
         quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3)then
         write(*,*) 'FATAL: conservative interface supports cold or paper E+ only.'
@@ -2924,4 +2924,803 @@ subroutine rf_record_conservative_balance
     close(unit_id)
     write(*,'(a,3es14.6)')'RF_CONSERVATIVE source, species, relative balance: ', &
         psource*scale,sum(ptotal_species)*scale,abs(closure)/max(abs(psource),tiny(1d0))
+end subroutine
+
+subroutine rf_fd_stencil(ir0,iz0,component,orientation,nc,columns,weights)
+    use the_whole_varibles,only: nrp,nz,rf_row_free
+    implicit none
+    integer,intent(in) :: ir0,iz0,component,orientation
+    integer,intent(out) :: nc,columns(3)
+    real*8,intent(out) :: weights(3)
+    integer :: indices(3),last,target,a,b,row
+    real*8 :: offsets(3),coefficient
+    columns=0;weights=0d0;nc=0
+    if(component==2)then
+        row=3*((ir0-1)*nz+iz0)-1
+        if(rf_row_free(row))then
+            nc=1;columns(1)=row;weights(1)=1d0
+        endif
+        return
+    endif
+    if(component==1.and.ir0==1)return ! Physical m=0 Er on the axis is zero.
+    if(component==1)then
+        target=ir0;last=nrp-1
+    else
+        target=iz0;last=nz-1
+    endif
+    if(orientation==1)then
+        indices=(/target-1,target,target+1/)
+    else
+        indices=(/target,target-1,target-2/)
+    endif
+    ! One-sided quadratic FD traces at the physical domain ends. A radial
+    ! plasma trace never contains an electric sample on the vacuum side.
+    if(minval(indices)<1)indices=(/1,2,3/)
+    if(maxval(indices)>last)indices=(/last,last-1,last-2/)
+    offsets=dble(indices-target)+0.5d0
+    do a=1,3
+        coefficient=1d0
+        do b=1,3
+            if(a/=b)coefficient=coefficient*(-offsets(b))/(offsets(a)-offsets(b))
+        enddo
+        if(component==1)then
+            row=3*((indices(a)-1)*nz+iz0)-2
+        else
+            row=3*((ir0-1)*nz+indices(a))
+        endif
+        if(.not.rf_row_free(row))cycle
+        nc=nc+1;columns(nc)=row;weights(nc)=coefficient
+    enddo
+end subroutine
+
+subroutine rf_fd_prepare
+    use rf_fd_state
+    use the_whole_varibles,only: nrp,nz,b0_DC,si_species,plasma_node_rz_weight,t_depo,vl_closure_prev, &
+        ni_in_FDFD,qi,mi,epson0,om,q_mass_i,qe_abs,i,TminLim
+    implicit none
+    integer :: ir0,iz0,q,branch,sr,sz,component,nc,columns(3),a,slot
+    real*8 :: weights(3),tp
+    complex*16 :: polarization(3)
+    fd_nr=nrp;fd_nz=nz;fd_nq=fd_nr*fd_nz
+    allocate(fd_mass(fd_nq),fd_br(fd_nq),fd_bz(fd_nq),fd_babs(fd_nq),fd_anis(fd_nq),fd_flow(fd_nq), &
+        fd_vth(fd_nq),fd_scale(fd_nq),fd_c0(fd_nq),fd_chi(fd_nq),fd_sumw(fd_nq,4))
+    allocate(fd_ncols(4,fd_nq),fd_cols(7,4,fd_nq),fd_shape(3,7,4,fd_nq), &
+        fd_projection(7,4,fd_nq),fd_sigma(3,3,2,fd_nq))
+    fd_ncols=0;fd_cols=0;fd_shape=0d0;fd_projection=0d0;fd_sumw=0d0
+    allocate(fd_component_power(fd_nq,3));fd_component_power=0d0
+    do ir0=1,fd_nr
+        do iz0=1,fd_nz
+            q=(ir0-1)*fd_nz+iz0
+            fd_mass(q)=plasma_node_rz_weight(ir0,iz0)
+            fd_babs(q)=b0_DC(ir0,iz0,4);fd_br(q)=b0_DC(ir0,iz0,1)/fd_babs(q);fd_bz(q)=b0_DC(ir0,iz0,3)/fd_babs(q)
+            fd_sigma(:,:,1,q)=si_species(ir0,iz0,1,:,:);fd_sigma(:,:,2,q)=si_species(ir0,iz0,2,:,:)
+            fd_chi(q)=(i*fd_sigma(2,2,1,q)+fd_bz(q)*fd_sigma(1,2,1,q)-fd_br(q)*fd_sigma(3,2,1,q))/(epson0*om)
+            tp=max(t_depo(ir0,iz0,1),TminLim)
+            fd_anis(q)=max(t_depo(ir0,iz0,2),TminLim)/tp;fd_flow(q)=vl_closure_prev(ir0,iz0)
+            fd_vth(q)=sqrt(2d0*qe_abs*tp/mi);fd_scale(q)=qi**2*ni_in_FDFD(ir0,iz0)/(epson0*mi*om**2)
+            fd_c0(q)=fd_anis(q)+(1d0-fd_anis(q))*q_mass_i*fd_babs(q)/om
+            polarization=(/dcmplx(fd_bz(q),0d0),i,dcmplx(-fd_br(q),0d0)/)/sqrt(2d0)
+            do branch=1,4
+                sr=1-2*mod(branch-1,2);sz=1-2*((branch-1)/2)
+                slot=0
+                do component=1,3
+                    call rf_fd_stencil(ir0,iz0,component,merge(sr,sz,component==1),nc,columns,weights)
+                    do a=1,nc
+                        slot=slot+1;fd_cols(slot,branch,q)=columns(a)
+                        fd_shape(component,slot,branch,q)=weights(a)
+                        fd_projection(slot,branch,q)=polarization(component)*weights(a)
+                    enddo
+                enddo
+                fd_ncols(branch,q)=slot
+            enddo
+        enddo
+    enddo
+end subroutine
+
+subroutine rf_fd_project(field,eplus,branch)
+    use rf_fd_state
+    implicit none
+    integer,intent(in) :: branch
+    complex*16,intent(in) :: field(*)
+    complex*16,intent(out) :: eplus(fd_nq)
+    integer :: q,a
+    eplus=0d0
+    do q=1,fd_nq
+        do a=1,fd_ncols(branch,q)
+            eplus(q)=eplus(q)+fd_projection(a,branch,q)*field(fd_cols(a,branch,q))
+        enddo
+    enddo
+end subroutine
+
+subroutine rf_fd_inject(current,response,branch)
+    use rf_fd_state
+    use the_whole_varibles,only:nr,nz,rf_row_mass
+    implicit none
+    integer,intent(in) :: branch
+    complex*16,intent(in) :: current(fd_nq)
+    complex*16,intent(out) :: response(3*nr*nz)
+    integer :: q,a,row
+    response=0d0
+    do q=1,fd_nq
+        do a=1,fd_ncols(branch,q)
+            row=fd_cols(a,branch,q)
+            response(row)=response(row)+0.25d0*fd_mass(q)/rf_row_mass(row)*conjg(fd_projection(a,branch,q))*current(q)
+        enddo
+    enddo
+end subroutine
+
+subroutine rf_fd_assemble(warm,preconditioning)
+    use the_whole_varibles
+    use rf_fd_state
+    implicit none
+    logical,intent(in) :: warm,preconditioning
+    complex*16 :: tensor(3,3),uplus(3),delta_sigma
+    integer :: q,branch,aa,bb
+    integer :: ir_local,iz_local,node_index,component,row_index,capacity
+    integer :: p_count(3),p_cols(2,3),a,b,k,l
+    integer :: curl_columns(4)
+    complex*16 :: p_weights(2,3),curl_values(4),coefficient
+    real*8 :: wb,wp,rhalf,wr,wz
+
+    if(m/=0.or.iswitch_wall_expansion/=0.or.quanboOpenBoundary/=0.or. &
+        iswitch_baffle/=0.or.switch_z_boundary/=1.or.iswitch_antenna_type/=0.or. &
+        rs/=0d0.or.nrp<4.or.nrp>nr-2.or.nz<4)then
+        write(*,*) 'FATAL: conservative RF interface scope is m=0 straight cylinder, PEC, loop source.'
+        error stop 211
+    endif
+    omc2=om*om*epson0*mu0 ! Use the same eps0/mu0 as conductivity and source work.
+    capacity=480*nr*nz
+    if(size(A_helicon.row)<capacity)then
+        deallocate(A_helicon.row,A_helicon.col,A_helicon.val)
+        allocate(A_helicon.row(capacity),A_helicon.col(capacity),A_helicon.val(capacity))
+    endif
+    A_helicon.n=3*nr*nz;A_helicon.nzmax=0
+    A_helicon.row=0;A_helicon.col=0;A_helicon.val=(0d0,0d0)
+    call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion)
+    open(unit=545,file=trim(outputDir)//'Region.txt',status='replace')
+    do ir_local=1,nr
+        do iz_local=1,nz
+            write(545,'(3i5)')ir_local,iz_local,FindRegion(ir_local,iz_local)
+            node_index=nz*(ir_local-1)+iz_local
+            do component=1,3
+                row_index=3*node_index-3+component
+                if(rf_e_free(ir_local,iz_local,component))then
+                    call setTriplet(row_index,row_index,dcmplx(-omc2,0d0),A_helicon)
+                else
+                    call setTriplet(row_index,row_index,(1d0,0d0),A_helicon)
+                    eq_b(row_index)=(0d0,0d0)
+                endif
+            enddo
+        enddo
+    enddo
+    close(545)
+
+    ! Exactly W_E^-1 C^H W_B C. Fixed PEC dofs are eliminated in both rows
+    ! and columns, leaving a real volume-self-adjoint vacuum operator.
+    do ir_local=1,nr
+        do iz_local=1,nz-1
+            node_index=nz*(ir_local-1)+iz_local
+            wb=rf_e_mass(ir_local,iz_local,3)
+            curl_columns(1:2)=(/3*node_index-1,3*(node_index+1)-1/)
+            curl_values(1:2)=(/dcmplx(1d0/dz,0d0),dcmplx(-1d0/dz,0d0)/)
+            call add_curl(2,wb)
+        enddo
+    enddo
+    do ir_local=1,nr-1
+        rhalf=r(ir_local)+dr/2d0
+        do iz_local=1,nz-1
+            node_index=nz*(ir_local-1)+iz_local
+            curl_columns=(/3*node_index-2,3*(node_index+1)-2, &
+                3*node_index,3*(node_index+nz)/)
+            curl_values=(/dcmplx(-1d0/dz,0d0),dcmplx(1d0/dz,0d0), &
+                dcmplx(1d0/dr,0d0),dcmplx(-1d0/dr,0d0)/)
+            call add_curl(4,rhalf*dr*dz)
+        enddo
+        do iz_local=1,nz
+            node_index=nz*(ir_local-1)+iz_local
+            wb=rf_e_mass(ir_local,iz_local,1)
+            curl_columns(1:2)=(/3*node_index-1,3*(node_index+nz)-1/)
+            curl_values(1:2)=(/dcmplx(-r(ir_local)/(dr*rhalf),0d0), &
+                dcmplx(r(ir_local+1)/(dr*rhalf),0d0)/)
+            call add_curl(2,wb)
+        enddo
+    enddo
+
+    ! Three-point finite-difference sampling; average complete response
+    ! operators, never average the four input fields before the response.
+    do q=1,fd_nq
+        ir_local=(q-1)/nz+1;iz_local=mod(q-1,nz)+1
+        wp=fd_mass(q)
+        if(preconditioning.and.warm)then
+            call quanbo_conservative_schur_tensor(ir_local,iz_local,tensor)
+        else
+            tensor=fd_sigma(:,:,1,q)+fd_sigma(:,:,2,q)
+            if(warm)then
+                uplus=(/dcmplx(fd_bz(q),0d0),-i,dcmplx(-fd_br(q),0d0)/)/sqrt(2d0)
+                delta_sigma=-i*epson0*om*(fd_scale(q)*(fd_anis(q)-1d0)-fd_chi(q))
+                do a=1,3
+                    do b=1,3
+                        tensor(a,b)=tensor(a,b)+delta_sigma*uplus(a)*conjg(uplus(b))
+                    enddo
+                enddo
+            endif
+        endif
+        do branch=1,4
+            do aa=1,fd_ncols(branch,q)
+                row_index=fd_cols(aa,branch,q)
+                do bb=1,fd_ncols(branch,q)
+                    coefficient=-i*om*mu0*0.25d0*wp/rf_row_mass(row_index)* &
+                        sum(conjg(fd_shape(:,aa,branch,q))*matmul(tensor,fd_shape(:,bb,branch,q)))
+                    call setTriplet(row_index,fd_cols(bb,branch,q),coefficient,A_helicon)
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(A_helicon)
+contains
+    subroutine add_curl(ncols,magnetic_mass)
+        integer, intent(in) :: ncols
+        real*8, intent(in) :: magnetic_mass
+        integer :: u,v,rr
+        do u=1,ncols
+            rr=curl_columns(u)
+            if(.not.rf_row_free(rr))cycle
+            do v=1,ncols
+                if(.not.rf_row_free(curl_columns(v)))cycle
+                call setTriplet(rr,curl_columns(v),magnetic_mass/rf_row_mass(rr) &
+                    *dconjg(curl_values(u))*curl_values(v),A_helicon)
+            enddo
+        enddo
+    end subroutine
+end subroutine
+
+
+subroutine rf_fd_to_csr(coo,csr)
+    use types
+    implicit none
+    type(sparse_complex),intent(inout) :: coo
+    type(sparse_complex),intent(out) :: csr
+    csr%n=coo%n;csr%nzmax=coo%nzmax
+    allocate(csr%row(csr%n+1),csr%col(csr%nzmax),csr%val(csr%nzmax))
+    call coo_to_csr(coo,csr)
+end subroutine rf_fd_to_csr
+
+subroutine rf_fd_csr_matvec(csr,x,y)
+    use types
+    implicit none
+    type(sparse_complex),intent(in) :: csr
+    complex*16,intent(in) :: x(csr%n)
+    complex*16,intent(out) :: y(csr%n)
+    integer :: row,k
+    do row=1,csr%n
+        y(row)=(0d0,0d0)
+        do k=csr%row(row),csr%row(row+1)-1
+            y(row)=y(row)+csr%val(k)*x(csr%col(k))
+        enddo
+    enddo
+end subroutine rf_fd_csr_matvec
+
+subroutine rf_fd_d_stencil(ir0,iz0,orientation,nc,columns,values)
+    use rf_fd_state
+    use the_whole_varibles,only:dr,dz
+    implicit none
+    integer,intent(in) :: ir0,iz0,orientation
+    integer,intent(out) :: nc,columns(3)
+    real*8,intent(out) :: values(3)
+    integer :: q,neighbor
+    real*8 :: coefficient,center
+    q=(ir0-1)*fd_nz+iz0;nc=0;columns=0;values=0d0;center=0d0
+    neighbor=ir0+orientation
+    if(neighbor>=1.and.neighbor<=fd_nr)then
+        coefficient=orientation*fd_br(q)/dr;nc=nc+1
+        columns(nc)=(neighbor-1)*fd_nz+iz0;values(nc)=coefficient;center=center-coefficient
+    endif
+    neighbor=iz0+orientation
+    if(neighbor>=1.and.neighbor<=fd_nz)then
+        coefficient=orientation*fd_bz(q)/dz;nc=nc+1
+        columns(nc)=(ir0-1)*fd_nz+neighbor;values(nc)=coefficient;center=center-coefficient
+    endif
+    nc=nc+1;columns(nc)=q;values(nc)=center
+end subroutine
+
+subroutine rf_fd_parallel_operators(kmat,lmat)
+    use types
+    use rf_fd_state
+    implicit none
+    type(sparse_complex),intent(out) :: kmat,lmat
+    type(sparse_complex) :: kcoo,lcoo
+    integer :: ir0,iz0,q,orientation,nc,columns(3),a,b
+    real*8 :: values(3),ratio
+    kcoo%n=fd_nq;kcoo%nzmax=0;lcoo%n=fd_nq;lcoo%nzmax=0
+    allocate(kcoo%row(8*fd_nq),kcoo%col(8*fd_nq),kcoo%val(8*fd_nq))
+    allocate(lcoo%row(20*fd_nq),lcoo%col(20*fd_nq),lcoo%val(20*fd_nq))
+    kcoo%row=0;kcoo%col=0;kcoo%val=0d0;lcoo%row=0;lcoo%col=0;lcoo%val=0d0
+    ! Same native forward/backward FD bulk closure as the previous paper
+    ! auxiliary operator. The m=0 axis value is explicitly Dirichlet zero.
+    do ir0=2,fd_nr
+        do iz0=1,fd_nz
+            q=(ir0-1)*fd_nz+iz0
+            do orientation=-1,1,2
+                call rf_fd_d_stencil(ir0,iz0,orientation,nc,columns,values)
+                do a=1,nc
+                    if(columns(a)<=fd_nz)cycle
+                    if(orientation==1)then
+                        call setTriplet(q,columns(a),dcmplx(0d0,-0.5d0*values(a)),kcoo)
+                        call setTriplet(columns(a),q,dcmplx(0d0,0.5d0*values(a)*fd_mass(q)/fd_mass(columns(a))),kcoo)
+                    endif
+                    do b=1,nc
+                        if(columns(b)<=fd_nz)cycle
+                        ratio=fd_mass(q)/fd_mass(columns(a))
+                        call setTriplet(columns(a),columns(b),dcmplx(0.5d0*ratio*values(a)*values(b),0d0),lcoo)
+                    enddo
+                enddo
+            enddo
+        enddo
+    enddo
+    call findnzmax(kcoo);call findnzmax(lcoo)
+    call rf_fd_to_csr(kcoo,kmat);call rf_fd_to_csr(lcoo,lmat)
+    deallocate(kcoo%row,kcoo%col,kcoo%val,lcoo%row,lcoo%col,lcoo%val)
+end subroutine
+
+subroutine rf_fd_auxiliary_matrix(jpole,kmat,lmat,coo)
+    use types
+    use rf_fd_state
+    use the_whole_varibles,only: quanbo_paper_helmholtz_count,quanbo_fit_pole,quanbo_paper_alpha,quanbo_paper_beta,om,q_mass_i
+    implicit none
+    integer,intent(in) :: jpole
+    type(sparse_complex),intent(in) :: kmat,lmat
+    type(sparse_complex),intent(out) :: coo
+    integer :: nh,q,entry,h,phiq,capacity
+    complex*16 :: pole
+    nh=quanbo_paper_helmholtz_count;pole=quanbo_fit_pole(jpole)
+    coo%n=(1+nh)*fd_nq;coo%nzmax=0
+    capacity=fd_nq*(1+3*nh)+kmat%nzmax+nh*lmat%nzmax
+    allocate(coo%row(capacity),coo%col(capacity),coo%val(capacity));coo%row=0;coo%col=0;coo%val=0d0
+    do q=1,fd_nq
+        if(q<=fd_nz)then
+            call setTriplet(q,q,(1d0,0d0),coo)
+            do h=1,nh
+                call setTriplet(h*fd_nq+q,h*fd_nq+q,(1d0,0d0),coo)
+            enddo
+            cycle
+        endif
+        call setTriplet(q,q,dcmplx(1d0-q_mass_i*fd_babs(q)/om,0d0)-pole*fd_vth(q)/om*sum(quanbo_paper_alpha),coo)
+        do entry=kmat%row(q),kmat%row(q+1)-1
+            call setTriplet(q,kmat%col(entry),-fd_flow(q)/om*kmat%val(entry),coo)
+        enddo
+        do h=1,nh
+            phiq=h*fd_nq+q
+            call setTriplet(q,phiq,pole*fd_vth(q)/om*quanbo_paper_alpha(h)*quanbo_paper_beta(h)**2,coo)
+            call setTriplet(phiq,q,(-1d0,0d0),coo)
+            call setTriplet(phiq,phiq,dcmplx(quanbo_paper_beta(h)**2,0d0),coo)
+            do entry=lmat%row(q),lmat%row(q+1)-1
+                call setTriplet(phiq,h*fd_nq+lmat%col(entry),lmat%val(entry),coo)
+            enddo
+        enddo
+    enddo
+    call findnzmax(coo)
+end subroutine
+
+subroutine rf_fd_factorize(factor,coo,label,out_of_core)
+    use types
+    use rf_fd_state
+    use the_whole_varibles, only: outputDir
+    use omp_lib
+    use ifport, only: setenvqq
+    implicit none
+    type(fd_factor),intent(inout) :: factor
+    type(sparse_complex),intent(inout) :: coo
+    character*(*),intent(in) :: label
+    logical,intent(in) :: out_of_core
+    integer :: phase,err
+    logical :: env_status
+    call rf_fd_to_csr(coo,factor%a)
+    allocate(factor%perm(factor%a%n),factor%rhs(factor%a%n),factor%sol(factor%a%n))
+    factor%perm=0;factor%rhs=0d0;factor%sol=0d0;factor%pt=0_8
+    call pardisoinit(factor%pt,13,factor%iparm)
+    factor%iparm(3)=omp_get_max_threads();factor%iparm(8)=2
+    if(out_of_core)then
+        factor%iparm(60)=2
+        env_status=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(outputDir)//'fd_factor_'//trim(label))
+        if(.not.env_status)error stop 'Cannot set unique PARDISO factor file prefix'
+    endif
+    phase=11
+    call pardiso(factor%pt,1,1,13,phase,factor%a%n,factor%a%val,factor%a%row,factor%a%col, &
+        factor%perm,1,factor%iparm,0,factor%rhs,factor%sol,err)
+    if(err/=0)then
+        write(*,*)'FD PARDISO analysis failed: ',label,err
+        error stop 231
+    endif
+    write(*,'(a,a,a,3i12)')'FD factor ',label,' analysis memory kB (symbolic, permanent, OOC extra): ', &
+        factor%iparm(15),factor%iparm(16),factor%iparm(63)
+    flush(6)
+    phase=22
+    call pardiso(factor%pt,1,1,13,phase,factor%a%n,factor%a%val,factor%a%row,factor%a%col, &
+        factor%perm,1,factor%iparm,0,factor%rhs,factor%sol,err)
+    if(err/=0)then
+        write(*,*)'FD PARDISO factorization failed: ',label,err
+        error stop 232
+    endif
+    factor%ready=.true.
+    write(*,'(a,a)')'FD factor complete: ',label
+    flush(6)
+end subroutine rf_fd_factorize
+
+subroutine rf_fd_factor_solve(factor,rhs,solution)
+    use rf_fd_state
+    implicit none
+    type(fd_factor),intent(inout) :: factor
+    complex*16,intent(in) :: rhs(factor%a%n)
+    complex*16,intent(out) :: solution(factor%a%n)
+    integer :: err
+    factor%rhs=rhs
+    call pardiso(factor%pt,1,1,13,33,factor%a%n,factor%a%val,factor%a%row,factor%a%col, &
+        factor%perm,1,factor%iparm,0,factor%rhs,factor%sol,err)
+    if(err/=0)error stop 'FD PARDISO backsolve failed'
+    solution=factor%sol
+end subroutine rf_fd_factor_solve
+
+subroutine rf_fd_factor_release(factor)
+    use rf_fd_state
+    implicit none
+    type(fd_factor),intent(inout) :: factor
+    integer :: err
+    if(.not.factor%ready)return
+    call pardiso(factor%pt,1,1,13,-1,factor%a%n,factor%a%val,factor%a%row,factor%a%col, &
+        factor%perm,1,factor%iparm,0,factor%rhs,factor%sol,err)
+    if(err/=0)error stop 'FD PARDISO release failed'
+    deallocate(factor%a%row,factor%a%col,factor%a%val,factor%perm,factor%rhs,factor%sol)
+    factor%ready=.false.
+end subroutine rf_fd_factor_release
+
+subroutine rf_fd_solve(warm,solution)
+    use types
+    use rf_fd_state
+    use the_whole_varibles,only: nr,nz,A_helicon,eq_b,omc2,om,quanbo_fit_state_count,quanbo_fit_residue, &
+        quanboGmresRestart,quanboGmresMaxIterations,quanboGmresTolerance,quanbo_linear_iterations, &
+        quanbo_preconditioned_residual,fdfd_relative_residual_max,outputDir
+    implicit none
+    logical,intent(in) :: warm
+    complex*16,intent(out) :: solution(3*nr*nz)
+    type(sparse_complex) :: field,kmat,lmat,coo
+    type(fd_factor) :: field_factor
+    type(fd_factor),allocatable :: aux_factor(:)
+    complex*16,allocatable :: basis(:,:),hessenberg(:,:),hcopy(:,:),least_rhs(:),lapack_work(:)
+    complex*16,allocatable :: residual(:),field_work(:),field_pre(:),combination(:),eplus(:), &
+        auxiliary_rhs(:),auxiliary_solution(:),ksum(:),injection(:),auxiliary_residual(:)
+    real*8 :: beta,rhs_norm,actual,full_actual,aux_error_squared,basis_norm,estimate
+    integer :: n,restart,iterations,jp,k,project,used,info,limit,lwork,unit_id,branch
+    complex*16 :: projection
+    character*16 :: label
+    n=3*nr*nz;restart=quanboGmresRestart;lwork=max(1,4*(restart+1)**2)
+    call rf_fd_to_csr(A_helicon,field)
+    call rf_fd_assemble(warm,.true.)
+    call rf_fd_factorize(field_factor,A_helicon,'field',.false.)
+    if(.not.warm)then
+        call rf_fd_factor_solve(field_factor,eq_b,solution)
+        allocate(field_work(n));call rf_fd_csr_matvec(field,solution,field_work)
+        actual=sqrt(sum(abs(field_work-eq_b)**2)/max(sum(abs(eq_b)**2),tiny(1d0)))
+        fdfd_relative_residual_max=max(fdfd_relative_residual_max,actual)
+        if(actual>quanboGmresTolerance)error stop 'FD cold residual gate failed'
+        open(newunit=unit_id,file=trim(outputDir)//'rf_fd_solver.dat',status='replace')
+        write(unit_id,'(a,i0)')'iterations=',0
+        write(unit_id,'(a,es25.16)')'full_relative_residual=',actual
+        close(unit_id)
+        call rf_fd_factor_release(field_factor)
+        deallocate(field_work,field%row,field%col,field%val)
+        return
+    endif
+    call rf_fd_parallel_operators(kmat,lmat)
+    allocate(aux_factor(quanbo_fit_state_count))
+    do jp=1,quanbo_fit_state_count
+        call rf_fd_auxiliary_matrix(jp,kmat,lmat,coo)
+        write(label,'(a,i2.2)')'pole_',jp
+        call rf_fd_factorize(aux_factor(jp),coo,label,.false.)
+        deallocate(coo%row,coo%col,coo%val)
+    enddo
+    allocate(basis(n,restart+1),hessenberg(restart+1,restart),hcopy(restart+1,restart),least_rhs(restart+1),lapack_work(lwork))
+    allocate(residual(n),field_work(n),field_pre(n),combination(n),injection(n),eplus(fd_nq),ksum(fd_nq))
+    allocate(auxiliary_rhs(aux_factor(1)%a%n),auxiliary_solution(aux_factor(1)%a%n),auxiliary_residual(aux_factor(1)%a%n))
+    rhs_norm=sqrt(sum(abs(eq_b)**2));solution=0d0;iterations=0;actual=1d0;estimate=1d0
+    if(rhs_norm<=tiny(1d0))then
+        actual=0d0
+    else
+        do while(iterations<quanboGmresMaxIterations.and.actual>quanboGmresTolerance)
+            call schur_apply(solution,field_work)
+            residual=eq_b-field_work;beta=sqrt(sum(abs(residual)**2));actual=beta/rhs_norm
+            if(actual<=quanboGmresTolerance)exit
+            basis=0d0;hessenberg=0d0;basis(:,1)=residual/beta
+            limit=min(restart,quanboGmresMaxIterations-iterations);used=0
+            do k=1,limit
+                call rf_fd_factor_solve(field_factor,basis(:,k),field_pre)
+                call schur_apply(field_pre,field_work)
+                do project=1,k
+                    projection=sum(conjg(basis(:,project))*field_work)
+                    hessenberg(project,k)=projection;field_work=field_work-projection*basis(:,project)
+                enddo
+                do project=1,k
+                    projection=sum(conjg(basis(:,project))*field_work)
+                    hessenberg(project,k)=hessenberg(project,k)+projection
+                    field_work=field_work-projection*basis(:,project)
+                enddo
+                basis_norm=sqrt(sum(abs(field_work)**2));hessenberg(k+1,k)=basis_norm
+                used=k;iterations=iterations+1
+                if(basis_norm<=100d0*epsilon(1d0))exit
+                basis(:,k+1)=field_work/basis_norm
+            enddo
+            hcopy=hessenberg;least_rhs=0d0;least_rhs(1)=beta
+            call zgels('N',used+1,used,1,hcopy,restart+1,least_rhs,restart+1,lapack_work,lwork,info)
+            if(info/=0)error stop 'FD GMRES least-squares solve failed'
+            estimate=abs(least_rhs(used+1))/rhs_norm
+            combination=matmul(basis(:,:used),least_rhs(:used))
+            call rf_fd_factor_solve(field_factor,combination,field_pre)
+            solution=solution+field_pre
+            call schur_apply(solution,field_work)
+            actual=sqrt(sum(abs(field_work-eq_b)**2))/rhs_norm
+            write(*,'(a,i0,2(a,es17.9))')'FD_GMRES iterations=',iterations, &
+                ', actual residual=',actual,', inner estimate=',estimate
+            flush(6)
+            call rf_fd_checkpoint(warm,solution,iterations,actual)
+            if(used==0)exit
+        enddo
+    endif
+    ! Verify the ORIGINAL coupled field/auxiliary equations after backsolves;
+    ! a Schur estimate alone never accepts a result.
+    aux_error_squared=0d0;call rf_fd_csr_matvec(field,solution,field_work)
+    do branch=1,4
+        call rf_fd_project(solution,eplus,branch)
+        auxiliary_rhs=0d0;auxiliary_rhs(:fd_nq)=eplus;fd_sumw(:,branch)=0d0
+        do jp=1,quanbo_fit_state_count
+            call rf_fd_factor_solve(aux_factor(jp),auxiliary_rhs,auxiliary_solution)
+            call rf_fd_csr_matvec(aux_factor(jp)%a,auxiliary_solution,auxiliary_residual)
+            aux_error_squared=aux_error_squared+sum(abs(auxiliary_residual-auxiliary_rhs)**2)
+            fd_sumw(:,branch)=fd_sumw(:,branch)+quanbo_fit_residue(jp)*auxiliary_solution(:fd_nq)
+        enddo
+        call rf_fd_csr_matvec(kmat,fd_sumw(:,branch),ksum)
+        call rf_fd_inject(fd_scale*(fd_c0*fd_sumw(:,branch)-fd_anis*fd_flow/om*ksum),injection,branch)
+        field_work=field_work-omc2*injection
+    enddo
+    full_actual=sqrt((sum(abs(field_work-eq_b)**2)+aux_error_squared)/max(rhs_norm**2,tiny(1d0)))
+    write(*,'(a,i0,2(a,es25.16))')'FD_FULL_RESIDUAL iterations=',iterations, &
+        ', residual=',full_actual,', auxiliary squared norm=',aux_error_squared
+    open(newunit=unit_id,file=trim(outputDir)//'rf_fd_solver.dat',status='replace')
+    write(unit_id,'(a,i0)')'iterations=',iterations
+    write(unit_id,'(a,es25.16)')'full_relative_residual=',full_actual
+    write(unit_id,'(a,es25.16)')'Schur_relative_residual=',actual
+    write(unit_id,'(a,es25.16)')'auxiliary_residual_squared=',aux_error_squared
+    close(unit_id)
+    if(full_actual>quanboGmresTolerance)error stop 'FD full augmented residual gate failed'
+    quanbo_linear_iterations=iterations;quanbo_preconditioned_residual=estimate
+    fdfd_relative_residual_max=max(fdfd_relative_residual_max,full_actual)
+    call rf_fd_factor_release(field_factor)
+    do jp=1,quanbo_fit_state_count
+        call rf_fd_factor_release(aux_factor(jp))
+    enddo
+    deallocate(aux_factor,field%row,field%col,field%val,kmat%row,kmat%col,kmat%val,lmat%row,lmat%col,lmat%val)
+    deallocate(basis,hessenberg,hcopy,least_rhs,lapack_work,residual,field_work,field_pre,combination,injection,eplus,ksum)
+    deallocate(auxiliary_rhs,auxiliary_solution,auxiliary_residual)
+contains
+    subroutine schur_apply(x,y)
+        complex*16,intent(in) :: x(n)
+        complex*16,intent(out) :: y(n)
+        integer :: pole_index,branch_index
+        call rf_fd_csr_matvec(field,x,y)
+        do branch_index=1,4
+            call rf_fd_project(x,eplus,branch_index)
+            auxiliary_rhs=0d0;auxiliary_rhs(:fd_nq)=eplus;fd_sumw(:,branch_index)=0d0
+            do pole_index=1,quanbo_fit_state_count
+                call rf_fd_factor_solve(aux_factor(pole_index),auxiliary_rhs,auxiliary_solution)
+                fd_sumw(:,branch_index)=fd_sumw(:,branch_index)+quanbo_fit_residue(pole_index)*auxiliary_solution(:fd_nq)
+            enddo
+            call rf_fd_csr_matvec(kmat,fd_sumw(:,branch_index),ksum)
+            call rf_fd_inject(fd_scale*(fd_c0*fd_sumw(:,branch_index)-fd_anis*fd_flow/om*ksum),injection,branch_index)
+            y=y-omc2*injection
+        enddo
+    end subroutine
+end subroutine rf_fd_solve
+
+subroutine rf_fd_evaluate(warm,solution,samples,powers,native_current)
+    use rf_fd_state
+    use the_whole_varibles,only:nr,nz,om,epson0,i,rf_row_mass
+    implicit none
+    logical,intent(in) :: warm
+    complex*16,intent(in) :: solution(3*nr*nz)
+    complex*16,intent(out) :: samples(3,fd_nq,4),native_current(3*nr*nz,2)
+    real*8,intent(out) :: powers(2,fd_nq,4)
+    type(sparse_complex) :: kmat,lmat
+    complex*16 :: ep,up(3),current(3),scalar
+    complex*16,allocatable :: ksum(:)
+    integer :: branch,q,a,s,row
+    allocate(ksum(fd_nq));samples=0d0;native_current=0d0;powers=0d0
+    fd_component_power=0d0
+    if(warm)call rf_fd_parallel_operators(kmat,lmat)
+    do branch=1,4
+        ksum=0d0
+        if(warm)call rf_fd_csr_matvec(kmat,fd_sumw(:,branch),ksum)
+        do q=1,fd_nq
+            do a=1,fd_ncols(branch,q)
+                samples(:,q,branch)=samples(:,q,branch)+fd_shape(:,a,branch,q)*solution(fd_cols(a,branch,q))
+            enddo
+            ep=(fd_bz(q)*samples(1,q,branch)+i*samples(2,q,branch)-fd_br(q)*samples(3,q,branch))/sqrt(2d0)
+            up=(/dcmplx(fd_bz(q),0d0),-i,dcmplx(-fd_br(q),0d0)/)/sqrt(2d0)
+            do s=1,2
+                current=matmul(fd_sigma(:,:,s,q),samples(:,q,branch))
+                if(warm.and.s==1)then
+                    scalar=fd_scale(q)*((fd_anis(q)-1d0)*ep+fd_c0(q)*fd_sumw(q,branch) &
+                        -fd_anis(q)*fd_flow(q)/om*ksum(q))-fd_chi(q)*ep
+                    current=current-i*epson0*om*scalar*up
+                endif
+                powers(s,q,branch)=0.5d0*real(sum(conjg(samples(:,q,branch))*current),8)
+                fd_component_power(q,:)=fd_component_power(q,:)+0.125d0*real(conjg(samples(:,q,branch))*current,8)
+                do a=1,fd_ncols(branch,q)
+                    row=fd_cols(a,branch,q)
+                    native_current(row,s)=native_current(row,s)+0.25d0*fd_mass(q)/rf_row_mass(row) &
+                        *sum(conjg(fd_shape(:,a,branch,q))*current)
+                enddo
+            enddo
+        enddo
+    enddo
+    if(warm)deallocate(kmat%row,kmat%col,kmat%val,lmat%row,lmat%col,lmat%val)
+    deallocate(ksum)
+end subroutine
+
+subroutine rf_fd_write_raw(warm,solution,filename,iterations,residual,accepted)
+    use rf_fd_state
+    use the_whole_varibles,only:nr,nz,nrp,r,z,outputDir,i_now,pi,rf_row_mass,eq_b,om,mu0
+    implicit none
+    logical,intent(in) :: warm,accepted
+    complex*16,intent(in) :: solution(3*nr*nz)
+    character*(*),intent(in) :: filename
+    integer,intent(in) :: iterations
+    real*8,intent(in) :: residual
+    complex*16,allocatable :: samples(:,:,:),current(:,:)
+    real*8,allocatable :: powers(:,:,:)
+    real*8 :: source,work(2),edgework(2)
+    integer :: unit_id,q,s,row
+    allocate(samples(3,fd_nq,4),powers(2,fd_nq,4),current(3*nr*nz,2))
+    call rf_fd_evaluate(warm,solution,samples,powers,current)
+    work=0d0;edgework=0d0;source=0d0
+    do s=1,2
+        do q=1,fd_nq
+            work(s)=work(s)+0.25d0*2d0*pi*fd_mass(q)*sum(powers(s,q,:))
+        enddo
+        do row=1,3*nr*nz
+            edgework(s)=edgework(s)+pi*rf_row_mass(row)*real(conjg(solution(row))*current(row,s),8)
+        enddo
+    enddo
+    do row=1,3*nr*nz
+        source=source-pi/(om*mu0)*rf_row_mass(row)*aimag(conjg(solution(row))*eq_b(row))
+    enddo
+    open(newunit=unit_id,file=trim(outputDir)//trim(filename)//'.bin',form='unformatted',access='stream',status='replace')
+    write(unit_id)nr,nz,nrp,iterations,residual,merge(1,0,accepted),r,z,fd_mass,solution*i_now, &
+        samples*i_now,powers*i_now**2,fd_br,fd_bz,fd_babs,current*i_now
+    close(unit_id)
+    open(newunit=unit_id,file=trim(outputDir)//trim(filename)//'.dat',status='replace')
+    write(unit_id,'(a,l1)')'accepted=',accepted
+    write(unit_id,'(a,i0)')'iterations=',iterations
+    write(unit_id,'(a,es25.16)')'field_relative_residual=',residual
+    write(unit_id,'(a,es25.16)')'source_work_W=',source*i_now**2
+    write(unit_id,'(a,es25.16)')'ion_work_W=',work(1)*i_now**2
+    write(unit_id,'(a,es25.16)')'electron_work_W=',work(2)*i_now**2
+    write(unit_id,'(a,es25.16)')'relative_power_closure=',abs(source-sum(work))/max(abs(source),tiny(1d0))
+    write(unit_id,'(a,es25.16)')'sample_edge_work_relative_error=',maxval(abs(edgework-work))/max(maxval(abs(work)),tiny(1d0))
+    close(unit_id)
+    if(maxval(abs(edgework-work))/max(maxval(abs(work)),tiny(1d0))>1d-10)error stop 'FD sample/edge work identity failed'
+    if(accepted.and.abs(source-sum(work))/max(abs(source),tiny(1d0))>1d-6)error stop 'FD power closure failed'
+    deallocate(samples,powers,current)
+end subroutine
+
+subroutine rf_fd_checkpoint(warm,solution,iterations,residual)
+    use the_whole_varibles,only:nr,nz
+    implicit none
+    logical :: warm
+    complex*16 :: solution(3*nr*nz)
+    integer :: iterations
+    real*8 :: residual
+    call rf_fd_write_raw(warm,solution,'rf_fd_checkpoint',iterations,residual,.false.)
+end subroutine
+
+subroutine rf_fd_outputs(warm,solution)
+    use the_whole_varibles
+    use rf_fd_state
+    implicit none
+    logical,intent(in) :: warm
+    complex*16,intent(in) :: solution(3*nr*nz)
+    complex*16,allocatable :: samples(:,:,:),current(:,:),eplus(:),lw(:)
+    real*8,allocatable :: powers(:,:,:)
+    type(sparse_complex) :: kmat,lmat
+    real*8 :: work(2),qe_norm,k_norm
+    integer :: q,ir0,iz0,s,branch,row,a,k
+    allocate(samples(3,fd_nq,4),powers(2,fd_nq,4),current(3*nr*nz,2),eplus(fd_nq),lw(fd_nq))
+    call rf_fd_evaluate(warm,solution,samples,powers,current)
+    call rf_fd_write_raw(warm,solution,'rf_fd_final',quanbo_linear_iterations,fdfd_relative_residual_max,.true.)
+    power_depo_species_m=0d0;power_depo_rthz=0d0;work=0d0
+    ptotal_species_positive=0d0;ptotal_species_negative=0d0
+    jp_m=0d0
+    do row=1,nr*nz
+        ir0=(row-1)/nz+1;iz0=mod(row-1,nz)+1
+        e_m(ir0,iz0,:)=solution(3*row-2:3*row)
+        jp_m(ir0,iz0,:)=current(3*row-2:3*row,1)+current(3*row-2:3*row,2)
+    enddo
+    e_int(:,:,1)=e_m(:,:,1);e_int(:,:,2)=e_m(:,:,2);e_int(:,:,3)=e_m(:,:,3)
+    do q=1,fd_nq
+        ir0=(q-1)/nz+1;iz0=mod(q-1,nz)+1
+        e_int(ir0,iz0,:)=samples(:,q,1) ! Explicit branch 1, never a ripple-filtering average.
+        power_depo_rthz(ir0,iz0,:)=2d0*pi*fd_component_power(q,:)
+        do s=1,2
+            power_depo_species_m(ir0,iz0,s,0)=0.25d0*2d0*pi*sum(powers(s,q,:))
+            work(s)=work(s)+real(power_depo_species_m(ir0,iz0,s,0),8)*fd_mass(q)
+            ptotal_species_positive(s)=ptotal_species_positive(s)+0.25d0*2d0*pi*fd_mass(q)*sum(max(powers(s,q,:),0d0))
+            ptotal_species_negative(s)=ptotal_species_negative(s)+0.25d0*2d0*pi*fd_mass(q)*sum(min(powers(s,q,:),0d0))
+        enddo
+    enddo
+    power_depo_2D=real(sum(power_depo_species_m(:,:,1:2,0),dim=3),8)
+    ptotal_species=work;ptotal_species_applied=work;ptotal=sum(work);ptotal_applied=ptotal
+    ptotal_m=0d0;ptotal_m(0)=ptotal;ptotal_boundary=0d0
+    do ir0=max(2,nint(0.8d0*dble(nrp-1))+1),nrp
+        do iz0=1,nz
+            ptotal_boundary=ptotal_boundary+power_depo_2D(ir0,iz0)*plasma_node_rz_weight(ir0,iz0)
+        enddo
+    enddo
+    ptotal_inside=ptotal-ptotal_boundary
+    if(warm)then
+        call rf_fd_parallel_operators(kmat,lmat);qe_norm=0d0;k_norm=0d0
+        do branch=1,4
+            call rf_fd_project(solution,eplus,branch);call rf_fd_csr_matvec(lmat,eplus,lw)
+            qe_norm=qe_norm+0.25d0*sum(fd_mass*abs(eplus)**2)
+            k_norm=k_norm+0.25d0*real(sum(fd_mass*conjg(eplus)*lw),8)
+        enddo
+        quanbo_kappa_rms_max=sqrt(max(k_norm,0d0)/max(qe_norm,tiny(1d0)))
+        quanbo_out_of_band_energy_bound_max=min(1d0,max(k_norm,0d0)/max(quanbo_fit_kappa_max**2*qe_norm,tiny(1d0)))
+        deallocate(kmat%row,kmat%col,kmat%val,lmat%row,lmat%col,lmat%val)
+    endif
+    call findb
+    e_output(0,:,:,:)=e_int;max_eth(0)=maxval(abs(e_int(1:nrp,:,2)))
+    do k=1,nth
+        e_AC(:,k,:,:)=e_int;b_AC(:,k,:,:)=b_m;ja_AC(:,k,:,:)=ja_m_nor;jp_AC(:,k,:,:)=jp_m
+    enddo
+    deallocate(samples,powers,current,eplus,lw)
+end subroutine
+
+subroutine maxwell_rf_fd_repair
+    use the_whole_varibles
+    use rf_fd_state
+    implicit none
+    logical :: warm
+    integer :: requested_dielectric
+    complex*16,allocatable :: solution(:)
+    if(m_start/=0.or.m_end/=0.or.iswitch_antenna_type/=0.or.iswitch_wall_expansion/=0.or. &
+        iswitch_baffle/=0.or.quanboOpenBoundary/=0.or.switch_z_boundary/=1.or.rs/=0d0.or.dev_Only4CalE/=1) &
+        error stop 'FD repair scope: frozen m=0 cylinder, loop, PEC boundaries'
+    warm=solverType==1.and.quanboPhysicsLevel==3
+    if(solverType==1.and.quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3) &
+        error stop 'FD repair response supports cold or paper Eplus kinetics'
+    if(iswitch_dielectric/=1.and..not.warm)error stop 'FD cold run requires collisional cold dielectric'
+    call find_func_cputime_1_of_2
+    om=2d0*pi*frequency;iom=i*om*mu0;omc2=om**2*epson0*mu0
+    call dev_FDFD_pre
+    requested_dielectric=iswitch_dielectric;iswitch_dielectric=1
+    call find_Dielectric_tensor
+    call set_0
+    if(warm)then
+        call quanbo_read_paper_eplus_fit_file
+        call quanbo_validate_paper_eplus_background
+    endif
+    m=0;m_real=0d0;im=(0d0,0d0)
+    call antenna(.true.);call calculate_antenna_source_norm;call set_eq_b
+    call rf_fd_prepare
+    call rf_fd_assemble(warm,.false.)
+    allocate(solution(3*nr*nz));call rf_fd_solve(warm,solution)
+    eq_xlast(0,:)=solution;call rf_fd_outputs(warm,solution)
+    if(warm.and.quanbo_out_of_band_energy_bound_max>quanboMaxOutOfBandEnergyFraction)then
+        quanbo_kappa_outside_fit=1
+        if(quanboFullAccess/=1)error stop 'FD physical k-band gate failed'
+        write(*,*)'WARNING: original FULL_ACCESS extrapolation retained; bound=',quanbo_out_of_band_energy_bound_max
+    endif
+    call update_and_calculate
+    call record_antenna_source_history
+    maxwellcount=maxwellcount+1
+    call record_loading_history(2);call record_dielectric_health_history
+    iswitch_dielectric=requested_dielectric
+    deallocate(solution);call fd_clear;call dev_FDFD_post
 end subroutine

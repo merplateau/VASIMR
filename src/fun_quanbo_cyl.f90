@@ -2,6 +2,10 @@ subroutine solve_rf_field
     use the_whole_varibles
     implicit none
 
+    if(fdfdConservativeInterface==3)then
+        call maxwell_rf_fd_repair
+        return
+    endif
     select case(solverType)
     case(0)
         call maxwell_FDFD

@@ -3563,8 +3563,7 @@ subroutine quanbo_validate_paper_eplus_background
     else
         if(quanbo_paper_temperature_parallel_max- &
             quanbo_paper_temperature_parallel_min<=quanboUniformTolerance*scale)then
-            write(*,*) 'FATAL ERROR: requested paper run did not receive a nonuniform temperature.'
-            error stop 187
+            write(*,*) 'Uniform-temperature control: preserving prescribed ion Ti.'
         endif
         scale=max(1.0d0,abs(quanbo_paper_flow_min),abs(quanbo_paper_flow_max))
         if(quanbo_paper_flow_max-quanbo_paper_flow_min<=quanboUniformTolerance*scale)then

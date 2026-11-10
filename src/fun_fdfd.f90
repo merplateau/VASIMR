@@ -197,7 +197,7 @@ subroutine fdfd_ini
         write(*,*) 'FATAL ERROR: quanboLinearSolver must be 0, 1, or 2.'
         error stop 60
     endif
-    if(quanboGmresRestart<5 .or. quanboGmresRestart>400 .or. &
+    if(quanboGmresRestart<5 .or. quanboGmresRestart>merge(1000,400,region9AuditVariant==7) .or. &
         quanboGmresMaxIterations<quanboGmresRestart .or. &
         quanboGmresTolerance<=0.0d0 .or. quanboGmresTolerance>=1.0d0)then
         write(*,*) 'FATAL ERROR: invalid QuanBO-CYL GMRES controls.'

@@ -548,7 +548,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
     allocate(krylov_basis(krylov_n,quanboGmresRestart+1))
     right_preconditioning=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
-    if(right_preconditioning)then
+    if(right_preconditioning.and..not.reduced_field)then
         allocate(preconditioned_basis(krylov_n,quanboGmresRestart))
     endif
     allocate(hessenberg(quanboGmresRestart+1,quanboGmresRestart))
@@ -565,6 +565,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         converged=.true.
     else
         call build_block_preconditioner
+        if(reduced_field)call load_initial_field
         if(right_preconditioning)then
             preconditioned_rhs_norm=rhs_norm
         else
@@ -606,7 +607,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         do inner_index=1,inner_limit
             if(reduced_field)then
                 call apply_field_preconditioner(krylov_basis(:,inner_index),ax_value)
-                preconditioned_basis(:,inner_index)=ax_value(1:krylov_n)
                 call csr_field_matvec(ax_value,work)
             elseif(right_preconditioning)then
                 call apply_block_preconditioner(krylov_basis(:,inner_index), &
@@ -710,6 +710,17 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
                 endif
                 small_solution(inner_index)=temporary/hessenberg(inner_index,inner_index)
             enddo
+            if(reduced_field)then
+                ! P is fixed and linear: sum_j y_j P^-1 v_j = P^-1 sum_j y_j v_j.
+                ! Store only V, not a second equally large P^-1 V history.
+                work(1:krylov_n)=0d0
+                do inner_index=1,used_columns
+                    work(1:krylov_n)=work(1:krylov_n)+small_solution(inner_index)*krylov_basis(:,inner_index)
+                enddo
+                preconditioner_blocks(1)%rhs=work(1:krylov_n)
+                call solve_preconditioner_block(1)
+                x_value(1:krylov_n)=x_value(1:krylov_n)+preconditioner_blocks(1)%solution
+            else
             do inner_index=1,used_columns
                 if(right_preconditioning)then
                     x_value(1:krylov_n)=x_value(1:krylov_n)+small_solution(inner_index) &
@@ -718,6 +729,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
                     x_value(1:krylov_n)=x_value(1:krylov_n)+small_solution(inner_index)*krylov_basis(:,inner_index)
                 endif
             enddo
+            endif
         endif
         if(reduced_field)call recover_auxiliary(x_value)
         call csr_matvec(x_value,ax_value)
@@ -1004,6 +1016,24 @@ contains
         enddo
         !$omp end parallel do
     end subroutine apply_block_preconditioner
+
+    subroutine load_initial_field
+        implicit none
+        character*1024::path
+        integer::status,nchar,u,rr,zz,mm,previous_iterations
+        real*8::previous_residual
+        call get_environment_variable('VASIMR_INITIAL_FIELD_PATH',path,length=nchar,status=status)
+        if(status/=0.or.nchar==0)return
+        open(newunit=u,file=path(1:nchar),access='stream',form='unformatted',status='old',action='read')
+        read(u)rr,zz,mm,previous_iterations,previous_residual
+        if(rr/=nr.or.zz/=nz.or.mm/=m)error stop 225
+        read(u)x_value(1:krylov_n)
+        close(u)
+        call recover_auxiliary(x_value)
+        write(*,'(a,i0,a,es12.4)')'ITERATIVE initial field loaded from step ',previous_iterations, &
+            ', prior full residual=',previous_residual
+        flush(6)
+    end subroutine
 
     subroutine apply_field_preconditioner(input_field,full_value)
         implicit none

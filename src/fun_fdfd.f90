@@ -276,6 +276,7 @@ subroutine maxwell_FDFD
         call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
         call totalsolve
         call record_region9_audit
+        call record_region9_vacuum_operator
         if(fdfdConservativeInterface==1)call rf_record_conservative_balance
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
     enddo
@@ -3789,3 +3790,28 @@ subroutine record_region9_audit
     write(audit_u)eq_b
     close(audit_u)
 end subroutine record_region9_audit
+
+subroutine record_region9_vacuum_operator
+    use the_whole_varibles
+    implicit none
+    type(sparse_complex) :: audit_original_A
+    complex*16,allocatable :: audit_original_ep(:,:,:),audit_original_rhs(:)
+    real*8,allocatable :: audit_original_r(:)
+    integer,allocatable :: audit_original_regions(:,:)
+    integer :: audit_u,audit_indices(3)
+    character*32 :: audit_mode
+    audit_original_A=A_helicon
+    audit_original_ep=ep;audit_original_rhs=eq_b;audit_original_r=r
+    audit_original_regions=FindRegion;audit_indices=(/ir,iz,Region/)
+    ep=(0d0,0d0);ep(:,:,1)=1d0;ep(:,:,5)=1d0;ep(:,:,9)=1d0
+    call set_A
+    write(audit_mode,'(i0)')m
+    open(newunit=audit_u,file=trim(outputDir)//'region9_vacuum_operator_m'//trim(audit_mode)//'.bin', &
+      access='stream',form='unformatted',status='new')
+    write(audit_u)nr,nz,m,region9AuditVariant,A_helicon.nzmax
+    write(audit_u)A_helicon.row(:A_helicon.nzmax),A_helicon.col(:A_helicon.nzmax),A_helicon.val(:A_helicon.nzmax)
+    close(audit_u)
+    A_helicon=audit_original_A
+    ep=audit_original_ep;eq_b=audit_original_rhs;r=audit_original_r
+    FindRegion=audit_original_regions;ir=audit_indices(1);iz=audit_indices(2);Region=audit_indices(3)
+end subroutine record_region9_vacuum_operator

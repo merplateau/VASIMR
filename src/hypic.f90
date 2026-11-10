@@ -62,6 +62,9 @@ module the_whole_varibles
     Integer :: switch_source_type,switch_plasma_vacuum_boundary,switch_divE
     Integer :: switch_boundary_half_variables,switch_r_0_boundary
     integer :: fdfdConservativeInterface=0
+    ! Diagnostic branch: 0 preserves main; 1 removes only Region 9 div row;
+    ! 2 uses curl-curl on Region 9; 3 also uses curl-curl in ordinary vacuum.
+    integer :: region9AuditVariant=0
     Integer :: Region,jieshu,iswitch_output_Region,nzmax_pt=0
     Integer, allocatable :: FindRegion(:,:)
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max

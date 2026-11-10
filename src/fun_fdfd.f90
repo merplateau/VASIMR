@@ -10,7 +10,7 @@ subroutine fdfd_ini
         & m_specific, &
         & iswitch_vacum_dielectric_type, &
         & solverType, &
-        & fdfdConservativeInterface, &
+        & fdfdConservativeInterface, region9AuditVariant, &
         & quanboPhysicsLevel, &
         & quanboFullAccess, &
         & quanboOpenBoundary, &
@@ -44,6 +44,7 @@ subroutine fdfd_ini
     ! Omitted selectors in historical NML files must retain the legacy FDFD
     ! path exactly.
     solverType=0
+    region9AuditVariant=0
     fdfdConservativeInterface=0
     quanboPhysicsLevel=0
     quanboFullAccess=0
@@ -274,6 +275,7 @@ subroutine maxwell_FDFD
         call do_reallocate
         call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
         call totalsolve
+        call record_region9_audit
         if(fdfdConservativeInterface==1)call rf_record_conservative_balance
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
     enddo
@@ -1275,7 +1277,8 @@ subroutine set_A
             if(iswitch_output_Region==1)then
                 write(545,"(I5,I5,I5)")ir,iz,Region!TEST
             endif
-            if(Region==1)then
+            if(Region==1.or.(Region==9.and.region9AuditVariant>=2).or. &
+                (Region==2.and.region9AuditVariant==3))then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
                 call set(lcount,0,m_real**2/r(ir)**2+pml_z_second_diagonal-omc2*(ep(ir+1,iz,1)+ep(ir,iz,1))/2.0e0+0.0e0*i,A_helicon)!Er(ir,iz)
@@ -1319,7 +1322,7 @@ subroutine set_A
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
 
-                if(Region==9)then
+                if(Region==9.and.region9AuditVariant/=1)then
                     local_plasma_radius=r(ir)-0.5d0*dr
                     call set(lcount,0+3*nz,1.0D0/(2.0D0*(local_plasma_radius+dr))+1.0D0/dr+0.0D0*i,A_helicon)
                     call set(lcount,0,1.0D0/(2.0D0*(local_plasma_radius+dr))-1.0D0/dr+0.0D0*i,A_helicon)
@@ -3753,3 +3756,36 @@ subroutine maxwell_rf_fd_repair
     iswitch_dielectric=requested_dielectric
     deallocate(solution);call fd_clear;call dev_FDFD_post
 end subroutine
+
+subroutine record_region9_audit
+    use the_whole_varibles
+    implicit none
+    integer :: audit_u,audit_ir,audit_iz,audit_c
+    character*32 :: audit_mode
+    real*8,allocatable :: audit_mass(:,:,:),audit_plasma(:,:)
+    allocate(audit_mass(nr,nz,3),audit_plasma(nr,nz))
+    do audit_iz=1,nz
+      do audit_ir=1,nr
+        audit_plasma(audit_ir,audit_iz)=plasma_node_area(audit_ir,audit_iz)*dz/(2d0*pi)
+        do audit_c=1,3
+          if(audit_c==1)then
+            audit_mass(audit_ir,audit_iz,audit_c)=(r(audit_ir)+dr/2d0)*dr*dz
+            if(audit_ir==nr)audit_mass(audit_ir,audit_iz,audit_c)=0d0
+          else
+            audit_mass(audit_ir,audit_iz,audit_c)= &
+              (min(r(nr),r(audit_ir)+dr/2d0)**2-max(0d0,r(audit_ir)-dr/2d0)**2)*dz/2d0
+          endif
+        enddo
+      enddo
+    enddo
+    write(audit_mode,'(i0)')m
+    open(newunit=audit_u,file=trim(outputDir)//'region9_audit_m'//trim(audit_mode)//'.bin', &
+      access='stream',form='unformatted',status='new')
+    write(audit_u)nr,nz,m,region9AuditVariant,A_helicon.nzmax
+    write(audit_u)om,mu0,i_now
+    write(audit_u)r,z,audit_plasma,audit_mass,e_m,e_int,ja_m_nor,b_m,si_species
+    write(audit_u)FindRegion,nr_wall,ep
+    write(audit_u)A_helicon.row(:A_helicon.nzmax),A_helicon.col(:A_helicon.nzmax),A_helicon.val(:A_helicon.nzmax)
+    write(audit_u)eq_b
+    close(audit_u)
+end subroutine record_region9_audit

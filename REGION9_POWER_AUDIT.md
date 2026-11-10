@@ -121,3 +121,86 @@ With Python + NumPy + SciPy:
 The two JSON reports are included alongside the analysis script. The reported
 vacuum Ampere residual is an additional native finite-difference diagnostic,
 not a certified continuum-error estimate or a replacement for grid refinement.
+
+## Exact same-field decomposition (v6.1.3, 2026-11-10)
+
+Commit a14cee2529a35e424de3b4aca8e96e46379ccadb adds only a cold diagnostic:
+copy the actual sparse matrix, temporarily assemble ep=I on exactly the same
+region map, save A0, and restore matrix, ep, RHS, radius, region map and indices.
+No alternative field is solved for the decomposition. Build executable SHA256:
+7ab0b709b8eadcecef89b57f2857b0c0a5238c188d6d40440b8c6ad31ef4202e.
+New closed-PEC runs 6.1.3@1 and @2 reproduce the entire native double audit
+binary of 6.1.2@21 and @31 byte-for-byte. Exported fields, signed deposition,
+background and dielectric moments are also exactly equal. Transfer archive
+SHA256 c2e986f614c2de5feaef2ae249e43709767a838ffc067d6d710be670340b5068.
+
+Let M be the native electric cylindrical volume weights, e the native field,
+A the solved matrix, A0 its same-geometry ep=I counterpart, T the actual field
+interpolation, V the plasma-node integration weights, and sigma the summed
+species conductivity. Define
+
+    Pgeo = -pi/(omega*mu0) Im[e^H M A0 e]
+    Pmat = -pi/(omega*mu0) Im[e^H M (A-A0) e]
+    Pspecies = pi Re[(T e)^H V sigma (T e)]
+
+Actual algebraic residual establishes Psource=Pgeo+Pmat to rounding precision.
+This is a diagnostic split under these explicit weights, NOT a unique local
+heat decomposition or a new conservation law for the legacy stencils.
+
+| Closed-PEC case | Source W | Species W | Pgeo W | Pmat W | Pmat-Pspecies W |
+|---|---:|---:|---:|---:|---:|
+| Plasma, @1 | 0.191409089770 | 0.009047956439 | 0.184407511260 | 0.007001578511 | -0.002046377928 |
+| Lossless vacuum, @2 | 0.003283576851 | 0 | 0.003283576851 | 0 | 0 |
+
+For plasma the entire 0.182361133331-W gap equals
+0.184407511260 - 0.002046377928 W. Source vs actual matrix work differs by
+4.44e-16 W; relative linear residual is 2.40e-14. Thus tightening the solver
+cannot remove this accounting failure. Vacuum has zero conductivity and
+PEC has zero physical outgoing flux: its 3.28358 mW is an artificial real-work
+defect, not wall absorption, radiation, or reactive energy storage.
+
+Grouping A0 entries by symmetric (unordered) node pairs makes conjugate
+partners fall into the same category. In plasma, pairs touching Region 9
+contribute +0.191491571200 W; remaining pairs sum -0.007084059940 W.
+Their sum is Pgeo. In vacuum, Region-9 pairs contribute +0.003279919508 W,
+99.889% of its positive net real-work defect. These coupling contributions
+can have either sign; the plasma Region-9 contribution exceeds the final
+net defect, so they must not be described as positive heat fractions.
+
+### Concrete code mechanism
+
+In src/fun_fdfd.f90:set_A, Region 1 uses component curl-curl rows, Region 2
+uses vector-Helmholtz rows, and Region 9 replaces the radial Maxwell row
+with a first-order divergence constraint. The neighboring equations retain
+their original second-order Maxwell couplings. This mixed assembly does not
+supply a mutually compatible interface flux/work identity. At r=0.035 m,
+z=0, coupling from the interface radial row to the next radial field has
+A0_ij=+413.3333333, whereas reverse A0_ji=-154838.7096774. Their weighted
+values are +0.0003745833333 versus -0.1500000000000. Constraint rows need
+not individually be Hermitian; this coefficient example documents the mixed
+row construction, while the lossless on-solution nonzero real work is the
+actual conservation counterexample. Ordinary vacuum and plasma bulk rows
+also have the smaller coupling-adjoint errors documented above. Replacing
+only one interface row therefore does not constitute a full repair.
+
+There is a second, smaller inconsistency: the material action M(A-A0)e is
+not -i*omega*mu0*T^H*V*sigma*T*e. The reconstructed interpolation T matches
+the dumped interpolated field exactly. Applying its explicit volume adjoint
+recovers Pspecies to 5e-18 W, but the actual material matrix gives
+0.00700158 W rather than 0.00904796 W. Native matrix assembly interpolates
+permittivity coefficients and staggered fields with different recipes from
+the point-field extraction used by the species power routine. Hence merely
+changing the output integration cannot make both operators consistent.
+The material-action vector discrepancy is 35.6% on this field (not a global
+operator norm, and not a dissipation-error percentage).
+
+This controlled cold case identifies an interface-dominated geometric
+failure plus a distinct material work mismatch. Its numerical percentages
+must not be transferred to the kinetic VASIMR case. The earlier full-device
+same-field audit independently located most of that case's gap in the
+vacuum/geometric work budget. A production repair and full-device regression
+remain outstanding; no candidate is merged into main or used in the paper.
+
+Reproduce with tools/region9_audit/decompose.py --results PATH
+--plasma-baseline PATH_TO_6.1.2@21 --vacuum-baseline PATH_TO_6.1.2@31
+--output OUTPUT. Full values are in decomposition.json.

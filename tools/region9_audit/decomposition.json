@@ -1,0 +1,102 @@
+[
+  {
+    "case": "6.1.3@1",
+    "source_W": 0.19140908977031412,
+    "species_W": 0.009047956439246573,
+    "geometry_W": 0.18440751125955268,
+    "matrix_material_W": 0.00700157851076245,
+    "source_vs_matrix_W": -4.440892098500626e-16,
+    "relative_linear_residual": 2.4042853447554427e-14,
+    "geometry_pair_groups_W": {
+      "axis_neighborhood": -0.00068557150958512,
+      "other": -2.7359175846620438e-05,
+      "outer_PEC_or_end": 0.0001024579464243968,
+      "plasma_interior": -0.0064005129004878,
+      "vacuum_interior": -7.307430056877336e-05,
+      "wall_interface_Region9": 0.19149157119961827
+    },
+    "interpolation_relative_error": 0.0,
+    "Region9_Er_radial_pair": {
+      "r_interface_m": 0.035,
+      "r_neighbor_m": 0.0375,
+      "z_m": 0.0,
+      "forward": [
+        413.3333333333333,
+        0.0
+      ],
+      "reverse": [
+        -154838.70967741936,
+        0.0
+      ],
+      "weighted_forward": [
+        0.0003745833333333334,
+        0.0
+      ],
+      "weighted_adjoint_reverse": [
+        -0.15000000000000002,
+        -0.0
+      ]
+    },
+    "volume_adjoint_species_work_W": 0.009047956439246578,
+    "material_operator_vs_volume_adjoint_relative_difference": 0.3560723239029306,
+    "material_work_mismatch_W": -0.0020463779284841223,
+    "total_defect_W": 0.18236113333106754,
+    "native_double_dump_unchanged": true,
+    "exported_regression_relative_difference": {
+      "Erf_all_m_0.dat": 0.0,
+      "deposition_0.dat": 0.0,
+      "dielectric_stat_0.dat": 0.0,
+      "plasma_0.dat": 0.0
+    }
+  },
+  {
+    "case": "6.1.3@2",
+    "source_W": 0.003283576850923907,
+    "species_W": 0.0,
+    "geometry_W": 0.0032835768509239063,
+    "matrix_material_W": -0.0,
+    "source_vs_matrix_W": 8.673617379884035e-19,
+    "relative_linear_residual": 8.051393202454021e-15,
+    "geometry_pair_groups_W": {
+      "axis_neighborhood": -2.706352548243983e-07,
+      "other": 9.355766862540998e-09,
+      "outer_PEC_or_end": 2.068290394549549e-13,
+      "plasma_interior": -2.5015692940468787e-07,
+      "vacuum_interior": 4.168779117092378e-06,
+      "wall_interface_Region9": 0.003279919508017559
+    },
+    "interpolation_relative_error": 0.0,
+    "Region9_Er_radial_pair": {
+      "r_interface_m": 0.035,
+      "r_neighbor_m": 0.0375,
+      "z_m": 0.0,
+      "forward": [
+        413.3333333333333,
+        0.0
+      ],
+      "reverse": [
+        -154838.70967741936,
+        0.0
+      ],
+      "weighted_forward": [
+        0.0003745833333333334,
+        0.0
+      ],
+      "weighted_adjoint_reverse": [
+        -0.15000000000000002,
+        -0.0
+      ]
+    },
+    "volume_adjoint_species_work_W": 0.0,
+    "material_operator_vs_volume_adjoint_relative_difference": 0.0,
+    "material_work_mismatch_W": -0.0,
+    "total_defect_W": 0.003283576850923907,
+    "native_double_dump_unchanged": true,
+    "exported_regression_relative_difference": {
+      "Erf_all_m_0.dat": 0.0,
+      "deposition_0.dat": 0.0,
+      "dielectric_stat_0.dat": 0.0,
+      "plasma_0.dat": 0.0
+    }
+  }
+]

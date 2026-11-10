@@ -2079,6 +2079,8 @@ subroutine ptotalsolve
                             if(iz==1.or.iz==nz)node_weight=.5d0*node_weight
                         endif
                         species_cell_power=real(power_depo_species_m(ir,iz,i_species,m))*node_weight
+                        if(region9AuditVariant==4.or.region9AuditVariant==5) &
+                            species_cell_power=real(power_depo_species_m(ir,iz,i_species,m),kind=8)*node_weight
                         ptotal_species(i_species)=ptotal_species(i_species)+species_cell_power
                         if(species_cell_power>=0.0d0)then
                             ptotal_species_positive(i_species)=ptotal_species_positive(i_species)+species_cell_power

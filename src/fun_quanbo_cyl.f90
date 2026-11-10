@@ -516,7 +516,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     complex*16, intent(out) :: x_value(A.n)
     complex*16, intent(in) :: rhs_value(A.n)
     type(sparse_complex) :: A_csr
-    integer*4 :: inner_index,projection_index
+    integer*4 :: inner_index,projection_index,krylov_n
     integer*4 :: inner_limit,used_columns,total_iterations
     real*8 :: rhs_norm,preconditioned_rhs_norm,beta
     real*8 :: actual_residual,estimated_residual,vector_norm,rotation_norm
@@ -528,18 +528,28 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     complex*16, allocatable :: rotated_rhs(:),small_solution(:)
     real*8, allocatable :: rotation_c(:)
     type(quanbo_pardiso_block), allocatable :: preconditioner_blocks(:)
-    logical :: converged,breakdown,right_preconditioning
+    logical :: converged,breakdown,right_preconditioning,reduced_field
 
+    reduced_field=region9AuditVariant==7.and.quanboPhysicsLevel==3
+    krylov_n=A.n
+    if(reduced_field)then
+        if(maxval(abs(rhs_value(3*nr*nz+1:A.n)))>0d0)reduced_field=.false.
+    endif
+    if(reduced_field)then
+        krylov_n=3*nr*nz
+        write(*,'(a,i0,a,i0)')'ITERATIVE exact auxiliary elimination: Krylov size=',krylov_n,', full size=',A.n
+        flush(6)
+    endif
     call findnzmax(A)
     allocate(A_csr.row(A.n+1),A_csr.col(A.nzmax),A_csr.val(A.nzmax))
     A_csr.n=A.n
     A_csr.nzmax=A.nzmax
     call coo_to_csr(A,A_csr)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
-    allocate(krylov_basis(A.n,quanboGmresRestart+1))
+    allocate(krylov_basis(krylov_n,quanboGmresRestart+1))
     right_preconditioning=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
     if(right_preconditioning)then
-        allocate(preconditioned_basis(A.n,quanboGmresRestart))
+        allocate(preconditioned_basis(krylov_n,quanboGmresRestart))
     endif
     allocate(hessenberg(quanboGmresRestart+1,quanboGmresRestart))
     allocate(rotation_s(quanboGmresRestart),rotation_c(quanboGmresRestart))
@@ -579,7 +589,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
             call apply_block_preconditioner(residual,work)
             residual=work
         endif
-        beta=sqrt(sum(abs(residual)**2))
+        beta=sqrt(sum(abs(residual(1:krylov_n))**2))
         if(beta<=tiny(1.0d0))exit
         krylov_basis=(0.0d0,0.0d0)
         hessenberg=(0.0d0,0.0d0)
@@ -587,14 +597,18 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         rotation_c=0.0d0
         rotated_rhs=(0.0d0,0.0d0)
         rotated_rhs(1)=dcmplx(beta,0.0d0)
-        krylov_basis(:,1)=residual/beta
+        krylov_basis(:,1)=residual(1:krylov_n)/beta
         inner_limit=min(quanboGmresRestart, &
             quanboGmresMaxIterations-total_iterations)
         used_columns=0
         breakdown=.false.
 
         do inner_index=1,inner_limit
-            if(right_preconditioning)then
+            if(reduced_field)then
+                call apply_field_preconditioner(krylov_basis(:,inner_index),ax_value)
+                preconditioned_basis(:,inner_index)=ax_value(1:krylov_n)
+                call csr_field_matvec(ax_value,work)
+            elseif(right_preconditioning)then
                 call apply_block_preconditioner(krylov_basis(:,inner_index), &
                     preconditioned_basis(:,inner_index))
                 call csr_matvec(preconditioned_basis(:,inner_index),work)
@@ -604,22 +618,22 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
                 work=ax_value
             endif
             do projection_index=1,inner_index
-                projection=sum(dconjg(krylov_basis(:,projection_index))*work)
+                projection=sum(dconjg(krylov_basis(:,projection_index))*work(1:krylov_n))
                 hessenberg(projection_index,inner_index)=projection
-                work=work-projection*krylov_basis(:,projection_index)
+                work(1:krylov_n)=work(1:krylov_n)-projection*krylov_basis(:,projection_index)
             enddo
             ! One reorthogonalization pass prevents loss of basis quality for
             ! the strongly row-scaled Maxwell/auxiliary arrow matrix.
             do projection_index=1,inner_index
-                projection=sum(dconjg(krylov_basis(:,projection_index))*work)
+                projection=sum(dconjg(krylov_basis(:,projection_index))*work(1:krylov_n))
                 hessenberg(projection_index,inner_index)= &
                     hessenberg(projection_index,inner_index)+projection
-                work=work-projection*krylov_basis(:,projection_index)
+                work(1:krylov_n)=work(1:krylov_n)-projection*krylov_basis(:,projection_index)
             enddo
-            vector_norm=sqrt(sum(abs(work)**2))
+            vector_norm=sqrt(sum(abs(work(1:krylov_n))**2))
             hessenberg(inner_index+1,inner_index)=dcmplx(vector_norm,0.0d0)
             if(vector_norm>100.0d0*epsilon(1.0d0))then
-                krylov_basis(:,inner_index+1)=work/vector_norm
+                krylov_basis(:,inner_index+1)=work(1:krylov_n)/vector_norm
             else
                 breakdown=.true.
             endif
@@ -670,6 +684,11 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
             used_columns=inner_index
             estimated_residual=abs(rotated_rhs(inner_index+1)) &
                 /max(preconditioned_rhs_norm,tiny(1.0d0))
+            if(reduced_field.and.mod(total_iterations,20)==0)then
+                write(*,'(a,i0,a,es12.4)')'GMRES field-Schur iterations=',total_iterations, &
+                    ', estimated residual=',estimated_residual
+                flush(6)
+            endif
             ! The block-preconditioned norm can be a few times smaller than
             ! the unscaled physical residual.  Use it only as an inner-loop
             ! predictor and demand one decade of margin; acceptance below is
@@ -693,13 +712,14 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
             enddo
             do inner_index=1,used_columns
                 if(right_preconditioning)then
-                    x_value=x_value+small_solution(inner_index) &
+                    x_value(1:krylov_n)=x_value(1:krylov_n)+small_solution(inner_index) &
                         *preconditioned_basis(:,inner_index)
                 else
-                    x_value=x_value+small_solution(inner_index)*krylov_basis(:,inner_index)
+                    x_value(1:krylov_n)=x_value(1:krylov_n)+small_solution(inner_index)*krylov_basis(:,inner_index)
                 endif
             enddo
         endif
+        if(reduced_field)call recover_auxiliary(x_value)
         call csr_matvec(x_value,ax_value)
         actual_residual=sqrt(sum(abs(ax_value-rhs_value)**2))/rhs_norm
         converged=actual_residual<=quanboGmresTolerance
@@ -985,6 +1005,45 @@ contains
         !$omp end parallel do
     end subroutine apply_block_preconditioner
 
+    subroutine apply_field_preconditioner(input_field,full_value)
+        implicit none
+        complex*16,intent(in)::input_field(krylov_n)
+        complex*16,intent(out)::full_value(A.n)
+        full_value=0d0
+        preconditioner_blocks(1)%rhs=input_field
+        call solve_preconditioner_block(1)
+        full_value(1:krylov_n)=preconditioner_blocks(1)%solution
+        call recover_auxiliary(full_value)
+    end subroutine
+
+    subroutine recover_auxiliary(full_value)
+        implicit none
+        complex*16,intent(inout)::full_value(A.n)
+        integer::block_index,first_index,last_index,local_row,global_row,local_entry,global_column
+        !$omp parallel do default(shared) &
+        !$omp& private(block_index,first_index,last_index,local_row,global_row,local_entry,global_column) &
+        !$omp& schedule(static)
+        do block_index=2,size(preconditioner_blocks)
+            first_index=preconditioner_blocks(block_index)%offset+1
+            last_index=preconditioner_blocks(block_index)%offset+preconditioner_blocks(block_index)%n
+            preconditioner_blocks(block_index)%rhs=rhs_value(first_index:last_index)
+            do local_row=1,preconditioner_blocks(block_index)%n
+                global_row=preconditioner_blocks(block_index)%offset+local_row
+                do local_entry=A_csr.row(global_row),A_csr.row(global_row+1)-1
+                    global_column=A_csr.col(local_entry)
+                    if(global_column<=krylov_n)then
+                        preconditioner_blocks(block_index)%rhs(local_row)= &
+                            preconditioner_blocks(block_index)%rhs(local_row) &
+                            -A_csr.val(local_entry)*full_value(global_column)
+                    endif
+                enddo
+            enddo
+            call solve_preconditioner_block(block_index)
+            full_value(first_index:last_index)=preconditioner_blocks(block_index)%solution
+        enddo
+        !$omp end parallel do
+    end subroutine
+
     subroutine solve_preconditioner_block(block_index)
         implicit none
         integer*4, intent(in) :: block_index
@@ -1046,6 +1105,23 @@ contains
         enddo
         deallocate(preconditioner_blocks)
     end subroutine release_block_preconditioner
+
+    subroutine csr_field_matvec(input_value,output_value)
+        implicit none
+        complex*16,intent(in)::input_value(A_csr.n)
+        complex*16,intent(out)::output_value(A_csr.n)
+        integer::local_row,local_entry
+        complex*16::v
+        !$omp parallel do default(shared) private(local_row,local_entry,v) schedule(static)
+        do local_row=1,krylov_n
+            v=0d0
+            do local_entry=A_csr.row(local_row),A_csr.row(local_row+1)-1
+                v=v+A_csr.val(local_entry)*input_value(A_csr.col(local_entry))
+            enddo
+            output_value(local_row)=v
+        enddo
+        !$omp end parallel do
+    end subroutine
 
     subroutine csr_matvec(input_value,output_value)
         implicit none

@@ -351,7 +351,7 @@ subroutine quanbo_rebuild_power_ledger
     ptotal_species_negative=0.0d0
     ptotal_m=0.0d0
 
-    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1)then
+    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.region9AuditVariant==7)then
         do node_iz=1,nz
             if(.not.quanbo_pml_physical_node(node_iz))cycle
             z_width=0.0d0
@@ -753,7 +753,7 @@ contains
         endif
         use_cold_field_block=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
         if(use_cold_field_block)then
-            if(fdfdConservativeInterface==1.and.quanboPhysicsLevel==3)then
+            if((fdfdConservativeInterface==1.or.region9AuditVariant==7).and.quanboPhysicsLevel==3)then
                 call quanbo_build_conservative_schur_csr(cold_field_csr)
             else
             call findnzmax(A_helicon)
@@ -4655,6 +4655,10 @@ subroutine quanbo_build_conservative_schur_csr(field_csr)
     complex*16, allocatable :: saved_sigma(:,:,:,:)
     complex*16 :: tensor_value(3,3)
     integer :: node_ir,node_iz
+    if(region9AuditVariant==7)then
+        call region9_device_schur_csr(field_csr)
+        return
+    endif
     allocate(saved_sigma(nr,nz,3,3));saved_sigma=si
     saved_field.n=A_helicon.n;saved_field.nzmax=A_helicon.nzmax
     call move_alloc(A_helicon.row,saved_field.row)

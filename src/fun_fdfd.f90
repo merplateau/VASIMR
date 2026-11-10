@@ -4516,3 +4516,46 @@ subroutine region9_device_audit(solution)
       ', native balance error=',p_cv_source-(pcv-pgeo_cv)-pout
     flush(6)
 end subroutine region9_device_audit
+
+! Local-symbol Schur approximation only. The assembled A_quanbo and its
+! full residual gate are untouched; this changes convergence, not the model.
+subroutine region9_device_schur_csr(field_csr)
+    use types,only:sparse_complex
+    use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask
+    implicit none
+    type(sparse_complex),intent(out)::field_csr
+    type(sparse_complex)::saved_field
+    complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:)
+    complex*16::tensor(3,3)
+    integer::rr,zz,a,b
+    saved_ep=ep;saved_rhs=eq_b
+    saved_field.n=A_helicon.n;saved_field.nzmax=A_helicon.nzmax
+    call move_alloc(A_helicon.row,saved_field.row)
+    call move_alloc(A_helicon.col,saved_field.col)
+    call move_alloc(A_helicon.val,saved_field.val)
+    allocate(A_helicon.row(1),A_helicon.col(1),A_helicon.val(1))
+    do rr=1,nr
+      do zz=1,nz
+        if(.not.plasma_active_mask(rr,zz))cycle
+        call quanbo_conservative_schur_tensor(rr,zz,tensor)
+        do a=1,3
+          do b=1,3
+            ep(rr,zz,3*(a-1)+b)=i*tensor(a,b)/(epson0*om)
+            if(a==b)ep(rr,zz,3*(a-1)+b)=ep(rr,zz,3*(a-1)+b)+1d0
+          enddo
+        enddo
+      enddo
+    enddo
+    call region9_compatible_device_A
+    field_csr.n=A_helicon.n;field_csr.nzmax=A_helicon.nzmax
+    allocate(field_csr.row(field_csr.n+1),field_csr.col(field_csr.nzmax),field_csr.val(field_csr.nzmax))
+    call coo_to_csr(A_helicon,field_csr)
+    deallocate(A_helicon.row,A_helicon.col,A_helicon.val)
+    call move_alloc(saved_field.row,A_helicon.row)
+    call move_alloc(saved_field.col,A_helicon.col)
+    call move_alloc(saved_field.val,A_helicon.val)
+    A_helicon.n=saved_field.n;A_helicon.nzmax=saved_field.nzmax
+    ep=saved_ep;eq_b=saved_rhs
+    write(*,*)'COMPATIBLE DEVICE: local-symbol warm Schur preconditioner (operator unchanged).'
+    flush(6)
+end subroutine

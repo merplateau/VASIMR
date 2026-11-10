@@ -1,0 +1,215 @@
+[
+  {
+    "case": "6.1.2@21",
+    "mode": 1,
+    "variant": 0,
+    "source_W": 0.19140908977031412,
+    "source_complex_abs_VA": 1.1309605165585221,
+    "species_W": [
+      0.0008399341492035527,
+      0.008208022290043025
+    ],
+    "gap_W": 0.18236113333106754,
+    "relative_gap": 0.9527297452273354,
+    "gap_over_complex_source": 0.1612444737558008,
+    "linear_residual": 2.4042853447554427e-14,
+    "axis_relative_error": 1.6551308415223878e-16,
+    "max_native_E_Vm": 4.038374776749345,
+    "max_point_E_Vm": 5.0079515326764055,
+    "matrix_work_W": 0.19140908977031457,
+    "source_divergence_relative": 1.213783594443392
+  },
+  {
+    "case": "6.1.7@1",
+    "mode": 1,
+    "variant": 5,
+    "source_W": 0.010578244420400024,
+    "source_complex_abs_VA": 1.0021826597487828,
+    "species_W": [
+      0.0007809669573743128,
+      0.009797277463026083
+    ],
+    "gap_W": -3.712308238590367e-16,
+    "relative_gap": 3.5093802818841023e-14,
+    "gap_over_complex_source": 3.704223179755407e-16,
+    "linear_residual": 2.2725645840261485e-14,
+    "axis_relative_error": 1.7248758305282187e-16,
+    "max_native_E_Vm": 4.789980620429255,
+    "max_point_E_Vm": 6.069534803105655,
+    "matrix_work_W": 0.010578244420402415,
+    "geometry_work_W": 1.0850963594547625e-15,
+    "material_matrix_work_W": 0.010578244420400673,
+    "vacuum_free_operator_adjoint_relative_error": 1.5318960155549935e-15,
+    "source_divergence_relative": 8.648866079497492e-16,
+    "internal_species_W": [
+      0.0007809669573743118,
+      0.009797277463026072
+    ],
+    "internal_total_gap_W": -3.5908775952719907e-16
+  },
+  {
+    "case": "6.1.6@2",
+    "mode": 1,
+    "variant": 5,
+    "source_W": 1.6894362225227843e-16,
+    "source_complex_abs_VA": 1.002280148099669,
+    "species_W": [
+      0.0,
+      0.0
+    ],
+    "gap_W": 1.6894362225227843e-16,
+    "relative_gap": 1.0,
+    "gap_over_complex_source": 1.6855928212545848e-16,
+    "linear_residual": 9.948126198577273e-15,
+    "axis_relative_error": 1.0556647425242891e-16,
+    "max_native_E_Vm": 4.372755665932425,
+    "max_point_E_Vm": 6.18401036770543,
+    "matrix_work_W": 3.4922587892787365e-17,
+    "geometry_work_W": -6.949274101685573e-17,
+    "material_matrix_work_W": 2.3399616886306876e-32,
+    "vacuum_free_operator_adjoint_relative_error": 1.5318960155549935e-15,
+    "source_divergence_relative": 8.648866079497492e-16
+  },
+  {
+    "case": "6.1.7@3",
+    "mode": -1,
+    "variant": 5,
+    "source_W": 0.1596359355388199,
+    "source_complex_abs_VA": 0.986841710269332,
+    "species_W": [
+      0.03936837384701019,
+      0.12026756169180924
+    ],
+    "gap_W": 4.718447854656915e-16,
+    "relative_gap": 2.9557554436165744e-15,
+    "gap_over_complex_source": 4.781362406509086e-16,
+    "linear_residual": 1.0925383232719788e-14,
+    "axis_relative_error": 2.581041594766074e-16,
+    "max_native_E_Vm": 8.822803137600724,
+    "max_point_E_Vm": 8.90575080221265,
+    "matrix_work_W": 0.15963593553881847,
+    "geometry_work_W": 2.3029097666673215e-16,
+    "material_matrix_work_W": 0.15963593553881883,
+    "vacuum_free_operator_adjoint_relative_error": 1.5318960155549935e-15,
+    "source_divergence_relative": 8.648866079497492e-16,
+    "internal_species_W": [
+      0.039368373847010266,
+      0.12026756169180916
+    ],
+    "internal_total_gap_W": 4.718447854656915e-16
+  },
+  {
+    "case": "6.1.6@4",
+    "mode": -1,
+    "variant": 5,
+    "source_W": -1.6894362225227843e-16,
+    "source_complex_abs_VA": 1.002280148099669,
+    "species_W": [
+      0.0,
+      0.0
+    ],
+    "gap_W": -1.6894362225227843e-16,
+    "relative_gap": 1.0,
+    "gap_over_complex_source": 1.6855928212545848e-16,
+    "linear_residual": 9.948126198577273e-15,
+    "axis_relative_error": 1.0556647425242891e-16,
+    "max_native_E_Vm": 4.372755665932425,
+    "max_point_E_Vm": 6.18401036770543,
+    "matrix_work_W": -3.4922587892787365e-17,
+    "geometry_work_W": 6.949274101685573e-17,
+    "material_matrix_work_W": -2.3399616886306876e-32,
+    "vacuum_free_operator_adjoint_relative_error": 1.5318960155549935e-15,
+    "source_divergence_relative": 8.648866079497492e-16
+  },
+  {
+    "case": "6.1.6@6",
+    "mode": 1,
+    "variant": 0,
+    "source_W": 0.19140908977031412,
+    "source_complex_abs_VA": 1.1309605165585221,
+    "species_W": [
+      0.0008399341492035527,
+      0.008208022290043025
+    ],
+    "gap_W": 0.18236113333106754,
+    "relative_gap": 0.9527297452273354,
+    "gap_over_complex_source": 0.1612444737558008,
+    "linear_residual": 2.4042853447554427e-14,
+    "axis_relative_error": 1.6551308415223878e-16,
+    "max_native_E_Vm": 4.038374776749345,
+    "max_point_E_Vm": 5.0079515326764055,
+    "matrix_work_W": 0.19140908977031457,
+    "geometry_work_W": 0.18440751125955268,
+    "material_matrix_work_W": 0.00700157851076245
+  },
+  {
+    "case": "6.1.6@5",
+    "mode": 1,
+    "variant": 6,
+    "source_W": 0.010710622271255608,
+    "source_complex_abs_VA": 0.9288197717787842,
+    "species_W": [
+      0.0006451126500402072,
+      0.0073094831668132285
+    ],
+    "gap_W": 0.002756026454402172,
+    "relative_gap": 0.2573171179604192,
+    "gap_over_complex_source": 0.002967234912672134,
+    "linear_residual": 1.763007925803589e-14,
+    "axis_relative_error": 1.6766829545008193e-16,
+    "max_native_E_Vm": 3.5495607452982063,
+    "max_point_E_Vm": 4.532637198754797,
+    "matrix_work_W": 0.0107106222712541,
+    "geometry_work_W": 0.004000315611518754,
+    "material_matrix_work_W": 0.006710306659735398,
+    "source_divergence_relative": 8.648866079497492e-16
+  },
+  {
+    "case": "6.1.5@1",
+    "mode": 1,
+    "variant": 4,
+    "source_W": 33.19396912676968,
+    "source_complex_abs_VA": 1308911.2892405395,
+    "species_W": [
+      3.431188173536762,
+      29.75863129826056
+    ],
+    "gap_W": 0.004149654972358974,
+    "relative_gap": 0.0001250123164395075,
+    "gap_over_complex_source": 3.1703103231439764e-09,
+    "linear_residual": 1.5479492997458856e-08,
+    "axis_relative_error": 1.665442603053517e-16,
+    "max_native_E_Vm": 64674335.98644079,
+    "max_point_E_Vm": 42500954.95654237,
+    "matrix_work_W": 33.190810728463966,
+    "geometry_work_W": 0.0007309728172398479,
+    "material_matrix_work_W": 33.18981947179645,
+    "source_divergence_relative": 1.213783594443392
+  },
+  {
+    "case": "6.1.6@7",
+    "mode": 1,
+    "variant": 6,
+    "source_W": -2.9838693145932975e-08,
+    "source_complex_abs_VA": 0.9924196624973121,
+    "species_W": [
+      0.0,
+      0.0
+    ],
+    "gap_W": -2.9838693145932975e-08,
+    "relative_gap": 1.0,
+    "gap_over_complex_source": 3.0066608183525174e-08,
+    "linear_residual": 5.2713326684568365e-15,
+    "axis_relative_error": 1.7037812846396657e-16,
+    "max_native_E_Vm": 1.6072507606631494,
+    "max_point_E_Vm": 1.8416323107247752,
+    "matrix_work_W": -2.9838693057794254e-08,
+    "geometry_work_W": -2.9838693057794254e-08,
+    "material_matrix_work_W": -0.0,
+    "source_divergence_relative": 8.648866079497492e-16
+  },
+  {
+    "legacy_regression_exact": true,
+    "cold_background_and_dielectric_moments_unchanged": true
+  }
+]

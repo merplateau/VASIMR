@@ -1,5 +1,9 @@
 # Region 9 power investigation
 
+Update: a compatible cold straight-tube repair and crossed source controls
+are now documented in [REGION9_COMPATIBLE_FIX.md](REGION9_COMPATIBLE_FIX.md).
+The sections below retain the earlier diagnostic evidence and chronology.
+
 User-requested branch `fix-gonglv-bu-shouheng`, based on unified main
 3f9c8d686ea772a2a78cae38a61eaf550dfbda9b. Worktree:
 `D:/Projects/VASIMR-fix-gonglv-bu-shouheng`.

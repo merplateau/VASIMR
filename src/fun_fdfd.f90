@@ -4684,3 +4684,18 @@ subroutine region9_device_direct(A,x,rhs)
         enddo
     enddo
 end subroutine region9_device_direct
+
+subroutine region9_device_checkpoint(solution,iterations,residual)
+    use the_whole_varibles,only:nr,nz,m,outputDir
+    implicit none
+    complex*16,intent(in)::solution(*)
+    integer,intent(in)::iterations
+    real*8,intent(in)::residual
+    integer::u
+    character*32::mode_str
+    write(mode_str,'(i0)')m
+    open(newunit=u,file=trim(outputDir)//'iterative_checkpoint_m'//trim(mode_str)//'.bin', &
+      access='stream',form='unformatted',status='replace')
+    write(u)nr,nz,m,iterations,residual,solution(1:3*nr*nz)
+    close(u)
+end subroutine

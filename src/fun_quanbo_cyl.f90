@@ -502,6 +502,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     use types
     use the_whole_varibles
     use omp_lib
+    use ifport,only:setenvqq
     implicit none
     type :: quanbo_pardiso_block
         integer*4 :: n=0,offset=0,nzmax=0
@@ -702,6 +703,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         call csr_matvec(x_value,ax_value)
         actual_residual=sqrt(sum(abs(ax_value-rhs_value)**2))/rhs_norm
         converged=actual_residual<=quanboGmresTolerance
+        if(region9AuditVariant==7)call region9_device_checkpoint(x_value,total_iterations,actual_residual)
         if(maxwellcount==0)then
             write(*,'(a,i4,a,i0,2(a,es12.4))') 'QuanBO-CYL GMRES progress mode ',m, &
                 ': iterations=',total_iterations,', relative residual=',actual_residual, &
@@ -736,7 +738,9 @@ contains
         integer*4 :: local_entry,write_entry,block_count,node_count,base_unknowns
         integer*4 :: auxiliary_block_size
         integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
-        logical :: use_cold_field_block
+        logical :: use_cold_field_block,device_ooc_field,env_ok
+        character*1024 :: factor_prefix
+        character*32 :: factor_mode
 
         node_count=nr*nz
         base_unknowns=3*node_count
@@ -838,6 +842,17 @@ contains
             endif
             preconditioner_blocks(block_index)%pt=0_8
             preconditioner_blocks(block_index)%iparm=0
+            device_ooc_field=region9AuditVariant==7.and.block_index==1
+            if(device_ooc_field)then
+                call pardisoinit(preconditioner_blocks(block_index)%pt,13,preconditioner_blocks(block_index)%iparm)
+                preconditioner_blocks(block_index)%iparm(1)=1
+                preconditioner_blocks(block_index)%iparm(60)=2
+                preconditioner_blocks(block_index)%iparm(18)=-1
+                write(factor_mode,'(i0)')m
+                factor_prefix=trim(outputDir)//'precond_field_m'//trim(factor_mode)
+                env_ok=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(factor_prefix))
+                if(.not.env_ok)error stop 223
+            endif
             preconditioner_blocks(block_index)%iparm(3)=omp_get_max_threads()
             preconditioner_blocks(block_index)%perm=0
             preconditioner_blocks(block_index)%rhs=(0.0d0,0.0d0)
@@ -848,6 +863,23 @@ contains
             phase=12
             msglvl=0
             nrhs=1
+            if(device_ooc_field)then
+                phase=11
+                call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
+                    preconditioner_blocks(block_index)%n,preconditioner_blocks(block_index)%val, &
+                    preconditioner_blocks(block_index)%row,preconditioner_blocks(block_index)%col, &
+                    preconditioner_blocks(block_index)%perm,nrhs,preconditioner_blocks(block_index)%iparm, &
+                    msglvl,preconditioner_blocks(block_index)%rhs,preconditioner_blocks(block_index)%solution,pardiso_error)
+                if(pardiso_error/=0)then
+                    write(*,*)'ITERATIVE field symbolic analysis error=',pardiso_error
+                    error stop 224
+                endif
+                write(*,'(a,4i15)')'ITERATIVE field preconditioner memory KB symbolic/permanent/factor/OOCextra: ', &
+                    preconditioner_blocks(block_index)%iparm(15),preconditioner_blocks(block_index)%iparm(16), &
+                    preconditioner_blocks(block_index)%iparm(17),preconditioner_blocks(block_index)%iparm(63)
+                flush(6)
+                phase=22
+            endif
             call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
                 preconditioner_blocks(block_index)%n, &
                 preconditioner_blocks(block_index)%val, &
@@ -863,6 +895,10 @@ contains
                 error stop 153
             endif
             preconditioner_blocks(block_index)%factored=.true.
+            if(region9AuditVariant==7)then
+                write(*,'(a,i0)')'ITERATIVE preconditioner block ready: ',block_index
+                flush(6)
+            endif
         enddo
         if(use_cold_field_block)then
             deallocate(cold_field_csr.row,cold_field_csr.col,cold_field_csr.val)

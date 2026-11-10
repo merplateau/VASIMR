@@ -4699,3 +4699,109 @@ subroutine region9_device_checkpoint(solution,iterations,residual)
     write(u)nr,nz,m,iterations,residual,solution(1:3*nr*nz)
     close(u)
 end subroutine
+
+! Reconstruct the original eight auxiliary responses for a saved electric
+! field, one pole at a time. This is deposition postprocessing, not a new
+! Maxwell solve. Each D_j is the exact original assembled auxiliary block.
+subroutine region9_response_from_field(A,x,rhs,path)
+    use types,only:sparse_complex
+    use the_whole_varibles,only:nr,nz,m,outputDir,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
+        quanbo_linear_iterations,fdfd_relative_residual_max
+    use ifport,only:setenvqq
+    implicit none
+    type(sparse_complex),intent(inout)::A
+    complex*16,intent(out)::x(A.n)
+    complex*16,intent(in)::rhs(A.n)
+    character*(*),intent(in)::path
+    type(sparse_complex)::csr
+    integer::u,rr,zz,mm,it,base,nb,block,off,row,grow,k,col,count,phase,err
+    integer::ip(64),maxfct,mnum,mtype,nrhs,verbose
+    integer*8::pt(64)
+    integer,allocatable::drw(:),dcl(:),perm(:),small_col(:)
+    complex*16,allocatable::dv(:),db(:),dx(:),small_val(:)
+    complex*16::v
+    real*8::old_res,res,rn,rs
+    character*64::suffix
+    logical::ok
+    base=3*nr*nz;x=0d0
+    open(newunit=u,file=path,access='stream',form='unformatted',status='old',action='read')
+    read(u)rr,zz,mm,it,old_res
+    if(rr/=nr.or.zz/=nz.or.mm/=m)error stop 226
+    read(u)x(1:base);close(u)
+    call findnzmax(A)
+    allocate(csr.row(A.n+1),csr.col(A.nzmax),csr.val(A.nzmax))
+    csr.n=A.n;csr.nzmax=A.nzmax;call coo_to_csr(A,csr)
+    allocate(small_col(csr.nzmax),small_val(csr.nzmax))
+    small_col=csr.col(1:csr.nzmax);small_val=csr.val(1:csr.nzmax)
+    call move_alloc(small_col,csr.col);call move_alloc(small_val,csr.val)
+    deallocate(A.row,A.col,A.val)
+    allocate(A.row(1),A.col(1),A.val(1));A.row=0;A.col=0;A.val=0d0;A.nzmax=0
+    nb=(1+quanbo_paper_helmholtz_count)*nr*nz
+    do block=1,quanbo_fit_state_count
+        off=base+(block-1)*nb;count=0
+        allocate(drw(nb+1),db(nb),dx(nb),perm(nb));drw(1)=1;db=0d0;dx=0d0;perm=0
+        do row=1,nb
+            grow=off+row
+            do k=csr.row(grow),csr.row(grow+1)-1
+                col=csr.col(k)
+                if(col<=base)then
+                    db(row)=db(row)-csr.val(k)*x(col)
+                elseif(col>off.and.col<=off+nb)then
+                    count=count+1
+                elseif(abs(csr.val(k))>0d0)then
+                    error stop 227
+                endif
+            enddo
+            drw(row+1)=count+1
+        enddo
+        allocate(dcl(count),dv(count));count=0
+        do row=1,nb
+            grow=off+row
+            do k=csr.row(grow),csr.row(grow+1)-1
+                col=csr.col(k)
+                if(col>off.and.col<=off+nb)then
+                    count=count+1;dcl(count)=col-off;dv(count)=csr.val(k)
+                endif
+            enddo
+        enddo
+        pt=0_8;call pardisoinit(pt,13,ip);ip(1)=1;ip(60)=2;ip(8)=10
+        write(suffix,'(a,i0,a,i0)')'response_m',m,'_pole',block
+        ok=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(outputDir)//trim(suffix))
+        if(.not.ok)error stop 228
+        maxfct=1;mnum=1;mtype=13;nrhs=1;verbose=0;phase=13
+        write(*,'(a,i0)')'DEPOSITION RESPONSE: restoring exact pole ',block;flush(6)
+        call pardiso(pt,maxfct,mnum,mtype,phase,nb,dv,drw,dcl,perm,nrhs,ip,verbose,db,dx,err)
+        if(err/=0)then
+            write(*,*)'DEPOSITION auxiliary response error=',block,err
+            error stop 229
+        endif
+        x(off+1:off+nb)=dx
+        phase=-1
+        call pardiso(pt,maxfct,mnum,mtype,phase,nb,dv,drw,dcl,perm,nrhs,ip,verbose,db,dx,err)
+        deallocate(drw,dcl,dv,db,dx,perm)
+    enddo
+    rn=sum(abs(rhs)**2);rs=0d0
+    do row=1,A.n
+        v=0d0
+        do k=csr.row(row),csr.row(row+1)-1
+            v=v+csr.val(k)*x(csr.col(k))
+        enddo
+        rs=rs+abs(v-rhs(row))**2
+    enddo
+    res=sqrt(rs/max(rn,tiny(1d0)))
+    fdfd_relative_residual_max=max(fdfd_relative_residual_max,res)
+    quanbo_linear_iterations=it
+    deallocate(A.row,A.col,A.val);allocate(A.row(csr.nzmax),A.col(csr.nzmax),A.val(csr.nzmax))
+    A.nzmax=csr.nzmax;A.col=csr.col;A.val=csr.val
+    do row=1,A.n
+        A.row(csr.row(row):csr.row(row+1)-1)=row
+    enddo
+    open(newunit=u,file=trim(outputDir)//'response_only_info.dat',status='new')
+    write(u,'(a)')'kind=intermediate_deposition_response_only'
+    write(u,'(a,i0)')'source_iteration=',it
+    write(u,'(a,es25.16e3)')'source_recorded_residual=',old_res
+    write(u,'(a,es25.16e3)')'reconstructed_full_residual=',res
+    close(u)
+    write(*,'(a,i0,a,es12.4)')'DEPOSITION response restored; source iteration=',it,', full residual=',res
+    flush(6)
+end subroutine

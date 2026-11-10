@@ -471,8 +471,17 @@ subroutine quanbo_solve_linear_system(A,x_value,rhs_value)
     type(sparse_complex) :: A
     complex*16, intent(out) :: x_value(A.n)
     complex*16, intent(in) :: rhs_value(A.n)
-    integer*4 :: effective_solver
+    integer*4 :: effective_solver,response_status,response_length
+    character*1024 :: response_path
 
+    if(region9AuditVariant==7)then
+        call get_environment_variable('VASIMR_DEPOSITION_ONLY_FIELD',response_path, &
+            length=response_length,status=response_status)
+        if(response_status==0.and.response_length>0)then
+            call region9_response_from_field(A,x_value,rhs_value,response_path(1:response_length))
+            return
+        endif
+    endif
     effective_solver=quanboLinearSolver
     if(effective_solver==0)then
         if(quanboPhysicsLevel<=1)then

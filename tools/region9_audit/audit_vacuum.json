@@ -1,0 +1,182 @@
+{
+  "baseline_field_deposition_moment_regression": {},
+  "backgrounds_identical": true,
+  "controls": [
+    {
+      "case": "6.1.2@31",
+      "variant": 0,
+      "pml": false,
+      "mode": 1,
+      "grid": [
+        61,
+        101
+      ],
+      "native_relative_residual": 8.051393202454021e-15,
+      "lossless_vacuum_pair_adjoint_check": {
+        "r_m": 0.05,
+        "z_m": 0.0,
+        "Er_to_Etheta_mass_weighted": [
+          0.0,
+          0.0004878048780487805
+        ],
+        "adjoint_reverse": [
+          0.0,
+          0.0005000000000000004
+        ],
+        "relative_mismatch": 0.024390243902439893
+      },
+      "vacuum_native_Ampere_relative_defect": 0.04772613538714348,
+      "source_work_W": 0.003283576850923891,
+      "species_work_W": [
+        0.0,
+        0.0
+      ],
+      "outgoing_axial_flux_W": 0.0,
+      "defect_W": 0.003283576850923891,
+      "source_real_fraction_of_complex_power": 0.0033276274891626424,
+      "max_sigma_abs": 0.0,
+      "relative_defect": 1.0,
+      "operator_quadratic_W": 0.0032835768509239137,
+      "source_vs_matrix_work_W": -2.2551405187698492e-17,
+      "max_abs_native_E_Vm": 1.8169236886814002,
+      "source_X_engineering_mOhm": 1973.5133706355402,
+      "exported_species_work_W": [
+        0.0,
+        0.0
+      ],
+      "scope": "Cold diagnostic stencil experiment, not a validated production result"
+    },
+    {
+      "case": "6.1.2@32",
+      "variant": 1,
+      "pml": false,
+      "mode": 1,
+      "grid": [
+        61,
+        101
+      ],
+      "native_relative_residual": 1.965275398558723e-14,
+      "lossless_vacuum_pair_adjoint_check": {
+        "r_m": 0.05,
+        "z_m": 0.0,
+        "Er_to_Etheta_mass_weighted": [
+          0.0,
+          0.0004878048780487805
+        ],
+        "adjoint_reverse": [
+          0.0,
+          0.0005000000000000004
+        ],
+        "relative_mismatch": 0.024390243902439893
+      },
+      "vacuum_native_Ampere_relative_defect": 0.27163895135706495,
+      "source_work_W": -0.002873356393429881,
+      "species_work_W": [
+        0.0,
+        0.0
+      ],
+      "outgoing_axial_flux_W": 0.0,
+      "defect_W": -0.002873356393429881,
+      "source_real_fraction_of_complex_power": 0.0019576561473994376,
+      "max_sigma_abs": 0.0,
+      "relative_defect": -1.0,
+      "operator_quadratic_W": -0.0028733563934279322,
+      "source_vs_matrix_work_W": -1.9489618252599428e-15,
+      "max_abs_native_E_Vm": 2.775672418019185,
+      "source_X_engineering_mOhm": 2935.5011004264347,
+      "exported_species_work_W": [
+        0.0,
+        0.0
+      ],
+      "scope": "Cold diagnostic stencil experiment, not a validated production result"
+    },
+    {
+      "case": "6.1.2@33",
+      "variant": 2,
+      "pml": false,
+      "mode": 1,
+      "grid": [
+        61,
+        101
+      ],
+      "native_relative_residual": 1.9424722760450193e-14,
+      "lossless_vacuum_pair_adjoint_check": {
+        "r_m": 0.05,
+        "z_m": 0.0,
+        "Er_to_Etheta_mass_weighted": [
+          0.0,
+          0.0004878048780487805
+        ],
+        "adjoint_reverse": [
+          0.0,
+          0.0005000000000000004
+        ],
+        "relative_mismatch": 0.024390243902439893
+      },
+      "vacuum_native_Ampere_relative_defect": 0.2965875815371244,
+      "source_work_W": -0.002218515042534016,
+      "species_work_W": [
+        0.0,
+        0.0
+      ],
+      "outgoing_axial_flux_W": 0.0,
+      "defect_W": -0.002218515042534016,
+      "source_real_fraction_of_complex_power": 0.0014698647549609024,
+      "max_sigma_abs": 0.0,
+      "relative_defect": -1.0,
+      "operator_quadratic_W": -0.0022185150425346636,
+      "source_vs_matrix_work_W": 6.474855374083432e-16,
+      "max_abs_native_E_Vm": 2.9141174684871465,
+      "source_X_engineering_mOhm": 3018.6622796302076,
+      "exported_species_work_W": [
+        0.0,
+        0.0
+      ],
+      "scope": "Cold diagnostic stencil experiment, not a validated production result"
+    },
+    {
+      "case": "6.1.2@34",
+      "variant": 3,
+      "pml": false,
+      "mode": 1,
+      "grid": [
+        61,
+        101
+      ],
+      "native_relative_residual": 4.849891390100878e-10,
+      "lossless_vacuum_pair_adjoint_check": {
+        "r_m": 0.05,
+        "z_m": 0.0,
+        "Er_to_Etheta_mass_weighted": [
+          0.0,
+          -0.00975609756097561
+        ],
+        "adjoint_reverse": [
+          0.0,
+          -0.009750000000000009
+        ],
+        "relative_mismatch": 0.0006249999999991115
+      },
+      "vacuum_native_Ampere_relative_defect": 1.2467898409291926,
+      "source_work_W": -0.3736097078982327,
+      "species_work_W": [
+        0.0,
+        0.0
+      ],
+      "outgoing_axial_flux_W": 0.0,
+      "defect_W": -0.3736097078982327,
+      "source_real_fraction_of_complex_power": 4.8187893900269036e-05,
+      "max_sigma_abs": 0.0,
+      "relative_defect": -1.0,
+      "operator_quadratic_W": -0.3736140742273157,
+      "source_vs_matrix_work_W": 4.3663290829609736e-06,
+      "max_abs_native_E_Vm": 201280.48276476757,
+      "source_X_engineering_mOhm": 15506372.128970439,
+      "exported_species_work_W": [
+        0.0,
+        0.0
+      ],
+      "scope": "Cold diagnostic stencil experiment, not a validated production result"
+    }
+  ]
+}

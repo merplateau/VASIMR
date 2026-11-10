@@ -4559,3 +4559,128 @@ subroutine region9_device_schur_csr(field_csr)
     write(*,*)'COMPATIBLE DEVICE: local-symbol warm Schur preconditioner (operator unchanged).'
     flush(6)
 end subroutine
+
+! Full coupled sparse LU, with 64-bit PARDISO indices and bounded OOC RAM.
+! No auxiliary elimination approximation and no preconditioner are used.
+subroutine region9_device_direct(A,x,rhs)
+    use types,only:sparse_complex
+    use the_whole_varibles,only:outputDir,m,quanboGmresTolerance,fdfd_relative_residual_max
+    use ifport,only:setenvqq
+    implicit none
+    type(sparse_complex),intent(inout)::A
+    complex*16,intent(out)::x(A.n)
+    complex*16,intent(in)::rhs(A.n)
+    type(sparse_complex)::csr
+    integer*8::pt(64),ip(64),maxfct,mnum,mtype,phase,n,nrhs,verbosity,err
+    integer*8::minimum_kb,peak_ic_kb,j,k,entry,nnz64
+    integer*8,allocatable::rows(:),cols(:),perm(:)
+    integer*4::defaults(64),type32,u,env_status,env_len,analysis_only,core_mb
+    complex*16,allocatable::ax(:),values(:)
+    complex*16::v
+    real*8::residual,rhsnorm
+    logical::env_ok
+    character*1024::name,prefix,env_value
+    character*32::mode_str
+    analysis_only=0;core_mb=10240
+    call get_environment_variable('VASIMR_DIRECT_ANALYSIS_ONLY',env_value,length=env_len,status=env_status)
+    if(env_status==0.and.env_len>0)read(env_value(1:env_len),*)analysis_only
+    call get_environment_variable('MKL_PARDISO_OOC_MAX_CORE_SIZE',env_value,length=env_len,status=env_status)
+    if(env_status==0.and.env_len>0)read(env_value(1:env_len),*)core_mb
+    call findnzmax(A)
+    allocate(csr.row(A.n+1),csr.col(A.nzmax),csr.val(A.nzmax))
+    csr.n=A.n;csr.nzmax=A.nzmax
+    call coo_to_csr(A,csr)
+    n=int(csr.n,8);nnz64=int(csr.nzmax,8)
+    allocate(rows(n+1),cols(nnz64),values(nnz64),perm(n))
+    rows=int(csr.row,8);cols=int(csr.col(1:csr.nzmax),8);values=csr.val(1:csr.nzmax);perm=0_8
+    deallocate(csr.row,csr.col,csr.val)
+    ! Free the duplicate-rich COO storage before LU. Reconstruct the same
+    ! summed matrix from the solved CSR after PARDISO releases its factors.
+    deallocate(A.row,A.col,A.val)
+    allocate(A.row(1),A.col(1),A.val(1));A.row=0;A.col=0;A.val=0d0;A.nzmax=0
+    write(mode_str,'(i0)')m
+    prefix=trim(outputDir)//'direct_m'//trim(mode_str)
+    env_ok=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(prefix))
+    if(.not.env_ok)error stop 217
+    pt=0_8;type32=13
+    call pardisoinit(pt,type32,defaults)
+    ip=int(defaults,8);ip(1)=1;ip(8)=10;ip(18)=-1;ip(19)=-1;ip(27)=1;ip(60)=2
+    maxfct=1;mnum=1;mtype=13;nrhs=1;verbosity=0;x=0d0
+    phase=11
+    write(*,'(a,i0,a,i0,a,i0)')'DIRECT symbolic analysis: n=',n,', CSR nnz=',nnz64,', OOC core MB=',core_mb
+    flush(6)
+    call pardiso_64(pt,maxfct,mnum,mtype,phase,n,values,rows,cols,perm,nrhs,ip,verbosity,rhs,x,err)
+    if(err/=0)then
+        write(*,*)'DIRECT symbolic error=',err
+        error stop 218
+    endif
+    minimum_kb=max(ip(15),ip(16)+ip(63));peak_ic_kb=max(ip(15),ip(16)+ip(17))
+    name=trim(outputDir)//'direct_analysis_m'//trim(mode_str)//'.dat'
+    open(newunit=u,file=trim(name),status='new')
+    write(u,'(a,i0)')'unknowns=',n
+    write(u,'(a,i0)')'CSR_nnz=',nnz64
+    write(u,'(a,i0)')'symbolic_peak_KB=',ip(15)
+    write(u,'(a,i0)')'symbolic_permanent_KB=',ip(16)
+    write(u,'(a,i0)')'numeric_factor_KB=',ip(17)
+    write(u,'(a,i0)')'LU_nnz=',ip(18)
+    write(u,'(a,i0)')'factor_Mflop=',ip(19)
+    write(u,'(a,i0)')'minimum_OOC_RAM_KB=',minimum_kb
+    write(u,'(a,i0)')'peak_incore_RAM_KB=',peak_ic_kb
+    write(u,'(a,i0)')'OOC_core_budget_MB=',core_mb
+    write(u,'(a,i0)')'analysis_only=',analysis_only
+    close(u)
+    write(*,'(a,5i18)')'DIRECT analysis symbolic/permanent/factor/minOOC/LUnnz: ',ip(15),ip(16),ip(17),minimum_kb,ip(18)
+    flush(6)
+    if(analysis_only==1)then
+        phase=-1
+        call pardiso_64(pt,maxfct,mnum,mtype,phase,n,values,rows,cols,perm,nrhs,ip,verbosity,rhs,x,err)
+        write(*,*)'DIRECT ANALYSIS ONLY COMPLETE: no field solution computed.'
+        flush(6)
+        stop 0
+    endif
+    if(minimum_kb>=int(core_mb,8)*1024_8)then
+        write(*,*)'DIRECT minimum OOC RAM exceeds configured budget.'
+        error stop 219
+    endif
+    phase=22;write(*,*)'DIRECT numerical sparse LU factorization started.';flush(6)
+    call pardiso_64(pt,maxfct,mnum,mtype,phase,n,values,rows,cols,perm,nrhs,ip,verbosity,rhs,x,err)
+    if(err/=0)then
+        write(*,*)'DIRECT numerical factorization error=',err
+        error stop 220
+    endif
+    phase=33;write(*,*)'DIRECT solve and refinement started.';flush(6)
+    call pardiso_64(pt,maxfct,mnum,mtype,phase,n,values,rows,cols,perm,nrhs,ip,verbosity,rhs,x,err)
+    if(err/=0)then
+        write(*,*)'DIRECT solve error=',err
+        error stop 221
+    endif
+    allocate(ax(n));rhsnorm=sqrt(sum(abs(rhs)**2))
+    !$omp parallel do default(shared) private(j,entry,v) schedule(static)
+    do j=1,n
+        v=0d0
+        do entry=rows(j),rows(j+1)-1
+            v=v+values(entry)*x(cols(entry))
+        enddo
+        ax(j)=v
+    enddo
+    !$omp end parallel do
+    residual=sqrt(sum(abs(ax-rhs)**2))/max(rhsnorm,tiny(1d0))
+    fdfd_relative_residual_max=max(fdfd_relative_residual_max,residual)
+    write(*,'(a,es24.16)')'DIRECT actual full residual=',residual;flush(6)
+    name=trim(outputDir)//'direct_residual_m'//trim(mode_str)//'.dat'
+    open(newunit=u,file=trim(name),status='new');write(u,'(a,es25.16e3)')'relative_residual=',residual;close(u)
+    phase=-1
+    call pardiso_64(pt,maxfct,mnum,mtype,phase,n,values,rows,cols,perm,nrhs,ip,verbosity,rhs,x,err)
+    if(residual>quanboGmresTolerance)then
+        write(*,*)'DIRECT residual failed unchanged acceptance gate.'
+        error stop 222
+    endif
+    deallocate(A.row,A.col,A.val)
+    allocate(A.row(nnz64),A.col(nnz64),A.val(nnz64));A.nzmax=int(nnz64,4)
+    A.col=int(cols,4);A.val=values
+    do j=1,n
+        do entry=rows(j),rows(j+1)-1
+            A.row(entry)=int(j,4)
+        enddo
+    enddo
+end subroutine region9_device_direct

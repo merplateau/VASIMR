@@ -483,7 +483,11 @@ subroutine quanbo_solve_linear_system(A,x_value,rhs_value)
     endif
     select case(effective_solver)
     case(1)
-        call complex_coo_pardiso_solve(A,x_value,rhs_value)
+        if(region9AuditVariant==7)then
+            call region9_device_direct(A,x_value,rhs_value)
+        else
+            call complex_coo_pardiso_solve(A,x_value,rhs_value)
+        endif
         quanbo_linear_iterations=max(quanbo_linear_iterations,1)
     case(2)
         call quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)

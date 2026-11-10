@@ -1,3 +1,12 @@
+# Working on the paper
+
+Use the single main branch in D:/Projects/VASIMR.
+The unified validated numerical release is v6.1.1.
+See PAPER_MAIN.md and examples/paper for the four paper regression cases.
+Historical tags and data remain preserved; archived experiments are not merged.
+
+---
+
 # VASIMR / HYPIC ICRH 仿真
 
 本仓库使用 Intel oneAPI `ifx` 编译 Fortran 求解器。NML 根目录由

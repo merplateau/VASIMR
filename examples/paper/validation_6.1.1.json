@@ -1,0 +1,289 @@
+{
+  "tolerance": {
+    "field_relative_L2": 1e-06,
+    "power_relative": 1e-06
+  },
+  "cases": {
+    "vasimr_flow": {
+      "baseline": "D:\\Data\\6.0.31@9",
+      "output": "/tmp/vpaper_regression/vasimr_flow",
+      "passed": true,
+      "checks": {
+        "Erf_all_m_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "deposition_0.dat": {
+          "relative_L2": 4.59982974231049e-17,
+          "byte_identical": false,
+          "max_absolute_difference": 1.000000000001134e-12
+        },
+        "plasma_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "dielectric_stat_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "ion_power_W": {
+          "relative_difference": 7.739267850615672e-15,
+          "new": 0.03944964015525478,
+          "old": 0.03944964015525448
+        },
+        "electron_power_W": {
+          "relative_difference": 2.8504935451146207e-14,
+          "new": 0.027994197717687564,
+          "old": 0.027994197717688362
+        }
+      },
+      "solver": {
+        "t_s": 0.0,
+        "maxwellcount": 1.0,
+        "level": 3.0,
+        "J": 8.0,
+        "NH": 8.0,
+        "states": 72.0,
+        "solver": 2.0,
+        "iterations": 54.0,
+        "full_access": 0.0,
+        "k_outside_fit": 0.0,
+        "k_min_per_m": 2.0,
+        "k_max_per_m": 250.0,
+        "absolute_fit_error": 0.0002747766547814834,
+        "jpole_error": 3.830470198788536e-06,
+        "linear_relative_residual": 7.971628765923708e-10,
+        "scaled_relative_residual": 7.971650648023251e-10,
+        "axis_relative_error": 1.8491959870388758e-16,
+        "max_auxiliary": 145.45271165653037,
+        "max_delta_ion_current_Apm2": 798.3728427553306,
+        "ion_power_W": 0.03944964015525478,
+        "electron_power_W": 0.027994197717687564,
+        "k_L_rms_per_m": 16.0824552250668,
+        "high_k_energy_bound": 0.004138325857060454,
+        "Ti_parallel_min_eV": 0.8577413281633,
+        "Ti_parallel_max_eV": 29.20766666667,
+        "Ti_perp_min_eV": 0.8577413281633,
+        "Ti_perp_max_eV": 137.71,
+        "U_parallel_min_mps": 0.0,
+        "U_parallel_max_mps": 54055.0,
+        "anisotropy_min": 0.22931422115194305,
+        "anisotropy_max": 9.000481782595301
+      },
+      "baseline_solver": {
+        "t_s": 0.0,
+        "maxwellcount": 1.0,
+        "level": 3.0,
+        "J": 8.0,
+        "NH": 8.0,
+        "states": 72.0,
+        "solver": 2.0,
+        "iterations": 54.0,
+        "full_access": 0.0,
+        "k_outside_fit": 0.0,
+        "k_min_per_m": 2.0,
+        "k_max_per_m": 250.0,
+        "absolute_fit_error": 0.0002747766547814834,
+        "jpole_error": 3.830470198788536e-06,
+        "linear_relative_residual": 7.971691485913338e-10,
+        "scaled_relative_residual": 7.971649985942914e-10,
+        "axis_relative_error": 2.0050074012854813e-16,
+        "max_auxiliary": 145.4527116590743,
+        "max_delta_ion_current_Apm2": 798.3728427554142,
+        "ion_power_W": 0.03944964015525448,
+        "electron_power_W": 0.027994197717688362,
+        "k_L_rms_per_m": 16.082455225064237,
+        "high_k_energy_bound": 0.004138325857059136,
+        "Ti_parallel_min_eV": 0.8577413281633,
+        "Ti_parallel_max_eV": 29.20766666667,
+        "Ti_perp_min_eV": 0.8577413281633,
+        "Ti_perp_max_eV": 137.71,
+        "U_parallel_min_mps": 0.0,
+        "U_parallel_max_mps": 54055.0,
+        "anisotropy_min": 0.22931422115194305,
+        "anisotropy_max": 9.000481782595301
+      },
+      "validation_type": "complete_fresh_solve_vs_archived_result",
+      "full_rerun_completed": true,
+      "baseline_local_verified_copy": "/Users/merplateau/Projects/VPaper/data/vasimr_helical_continuous_6031_20261103/result_normal",
+      "new_case": "6.1.1@1",
+      "new_output": "D:\\Data\\6.1.1@1"
+    },
+    "vasimr_zero": {
+      "baseline": "D:\\Data\\6.0.31@10",
+      "output": "/tmp/vpaper_regression/vasimr_zero",
+      "passed": true,
+      "checks": {
+        "Erf_all_m_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "deposition_0.dat": {
+          "relative_L2": 4.384784536823153e-17,
+          "byte_identical": false,
+          "max_absolute_difference": 9.999999999994796e-13
+        },
+        "plasma_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "dielectric_stat_0.dat": {
+          "relative_L2": 0.0,
+          "byte_identical": true,
+          "max_absolute_difference": 0.0
+        },
+        "ion_power_W": {
+          "relative_difference": 3.11302783599751e-14,
+          "new": 0.031094347708745085,
+          "old": 0.031094347708744117
+        },
+        "electron_power_W": {
+          "relative_difference": 4.85165763615015e-14,
+          "new": 0.025886818295854673,
+          "old": 0.02588681829585593
+        }
+      },
+      "solver": {
+        "t_s": 0.0,
+        "maxwellcount": 1.0,
+        "level": 3.0,
+        "J": 8.0,
+        "NH": 8.0,
+        "states": 72.0,
+        "solver": 2.0,
+        "iterations": 21.0,
+        "full_access": 0.0,
+        "k_outside_fit": 0.0,
+        "k_min_per_m": 2.0,
+        "k_max_per_m": 250.0,
+        "absolute_fit_error": 0.0002747766547814834,
+        "jpole_error": 3.830470198788536e-06,
+        "linear_relative_residual": 9.064605731027941e-10,
+        "scaled_relative_residual": 9.064645633526079e-10,
+        "axis_relative_error": 1.4423191344895192e-16,
+        "max_auxiliary": 79.3987172799797,
+        "max_delta_ion_current_Apm2": 453.7103556360744,
+        "ion_power_W": 0.031094347708745085,
+        "electron_power_W": 0.025886818295854673,
+        "k_L_rms_per_m": 15.424777577061374,
+        "high_k_energy_bound": 0.0038067802128290452,
+        "Ti_parallel_min_eV": 0.8577413281633,
+        "Ti_parallel_max_eV": 29.20766666667,
+        "Ti_perp_min_eV": 0.8577413281633,
+        "Ti_perp_max_eV": 137.71,
+        "U_parallel_min_mps": 0.0,
+        "U_parallel_max_mps": 0.0,
+        "anisotropy_min": 0.22931422115194305,
+        "anisotropy_max": 9.000481782595301
+      },
+      "baseline_solver": {
+        "t_s": 0.0,
+        "maxwellcount": 1.0,
+        "level": 3.0,
+        "J": 8.0,
+        "NH": 8.0,
+        "states": 72.0,
+        "solver": 2.0,
+        "iterations": 21.0,
+        "full_access": 0.0,
+        "k_outside_fit": 0.0,
+        "k_min_per_m": 2.0,
+        "k_max_per_m": 250.0,
+        "absolute_fit_error": 0.0002747766547814834,
+        "jpole_error": 3.830470198788536e-06,
+        "linear_relative_residual": 9.064621671460921e-10,
+        "scaled_relative_residual": 9.064645633519963e-10,
+        "axis_relative_error": 1.5106921217731132e-16,
+        "max_auxiliary": 79.39871727997645,
+        "max_delta_ion_current_Apm2": 453.7103556361199,
+        "ion_power_W": 0.031094347708744117,
+        "electron_power_W": 0.02588681829585593,
+        "k_L_rms_per_m": 15.424777577060718,
+        "high_k_energy_bound": 0.003806780212828722,
+        "Ti_parallel_min_eV": 0.8577413281633,
+        "Ti_parallel_max_eV": 29.20766666667,
+        "Ti_perp_min_eV": 0.8577413281633,
+        "Ti_perp_max_eV": 137.71,
+        "U_parallel_min_mps": 0.0,
+        "U_parallel_max_mps": 0.0,
+        "anisotropy_min": 0.22931422115194305,
+        "anisotropy_max": 9.000481782595301
+      },
+      "validation_type": "complete_fresh_solve_vs_archived_result",
+      "full_rerun_completed": true,
+      "baseline_local_verified_copy": "/Users/merplateau/Projects/VPaper/data/vasimr_helical_continuous_6031_20261103/result_u0",
+      "new_case": "6.1.1@2",
+      "new_output": "D:\\Data\\6.1.1@2"
+    },
+    "mirror_3eV": {
+      "passed": true,
+      "validation_type": "source_and_input_equivalence_plus_80_iteration_checkpoint",
+      "full_rerun_completed": false,
+      "checkpoint_accepted_final_solution": false,
+      "relative_L2_by_observable": {
+        "r": 0.0,
+        "z": 0.0,
+        "weight": 0.0,
+        "Re_Eplus_branch1": 8.425171906254304e-09,
+        "ion_deposition": 1.1775690662843618e-11,
+        "electron_deposition": 9.960336734174675e-12,
+        "br": 0.0,
+        "bz": 0.0,
+        "B": 0.0
+      },
+      "new_checkpoint": {
+        "iterations": 80,
+        "relative_residual": 7.769478529644124e-05,
+        "accepted": 0
+      },
+      "archived_checkpoint": {
+        "iterations": 80,
+        "relative_residual": 7.769478526638315e-05,
+        "accepted": 0
+      },
+      "residual_absolute_difference": 3.005809576933638e-14,
+      "stopped_at_user_request": true,
+      "baseline": "D:\\Data\\6.0.55@0-mirror-fd-uniform-ti3-181x301-20261106",
+      "new_case": "6.1.1@3",
+      "new_output": "D:\\Data\\6.1.1@3"
+    },
+    "mirror_100eV": {
+      "passed": true,
+      "validation_type": "source_and_input_equivalence",
+      "full_rerun_completed": false,
+      "new_solve_started": false,
+      "same_mirror_operator_and_solver_as_v6_0_55": true,
+      "scientific_input_unchanged": true,
+      "baseline": "D:\\Data\\6.0.55@3-mirror-fd-uniform-ti100-tol6-181x301-20261106",
+      "new_case": "6.1.1@4",
+      "new_output": "D:\\Data\\6.1.1@4"
+    }
+  },
+  "passed": true,
+  "equivalence_supported": true,
+  "full_reruns_completed": 2,
+  "source_equivalence": {
+    "nonuniform_flow_validation_branch_not_executed_in_paper_mirror": true,
+    "only_changed_fortran_files": [
+      "src/fun_fdfd.f90",
+      "src/fun_quanbo_cyl.f90"
+    ],
+    "passed": true,
+    "original_data_and_resources_hashes_unchanged": true,
+    "mirror_baseline_commit": "afa9526033d1c83a203ced40e32078ad792fd261",
+    "source_commit": "91b8e09e39140d772c596fef9c00c868c872703c",
+    "mirror_numerical_operators_and_solver_unchanged": true,
+    "mirror_mode_one_replays_original_operations": true,
+    "all_four_inputs_identical_except_output_paths": true,
+    "mirror_replay_loop_bounds_unchanged_13": true
+  },
+  "source_commit": "91b8e09e39140d772c596fef9c00c868c872703c",
+  "release": "v6.1.1",
+  "user_requested_stop_of_slow_mirror_runs": true,
+  "scope": "Two complete VASIMR regressions; Mirror source/input equivalence and 80-iteration trajectory comparison. No claim of completed new Mirror final solves."
+}

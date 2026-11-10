@@ -573,6 +573,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         total_iterations=0
         converged=.true.
     else
+        total_iterations=0
         call build_block_preconditioner
         if(reduced_field)call load_initial_field
         if(right_preconditioning)then
@@ -1076,6 +1077,11 @@ contains
         implicit none
         integer*4, intent(in) :: block_index
         integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
+        integer::refine_step,refine_row,refine_entry
+        complex*16,allocatable::original_rhs(:),accumulated(:),correction_rhs(:)
+        complex*16::row_sum,compensation,term,updated
+        real*8::original_norm,relative_block_residual,initial_block_residual
+        volatile::row_sum,compensation,term,updated
 
         preconditioner_blocks(block_index)%solution=(0.0d0,0.0d0)
         maxfct=1
@@ -1097,6 +1103,53 @@ contains
             write(*,*) 'FATAL ERROR: QuanBO-CYL block preconditioner solve failed.'
             write(*,*) 'block,error = ',block_index,pardiso_error
             error stop 154
+        endif
+        if(region9AuditVariant==7.and.block_index>1)then
+            allocate(original_rhs(preconditioner_blocks(block_index)%n), &
+                accumulated(preconditioner_blocks(block_index)%n), &
+                correction_rhs(preconditioner_blocks(block_index)%n))
+            original_rhs=preconditioner_blocks(block_index)%rhs
+            accumulated=preconditioner_blocks(block_index)%solution
+            original_norm=sqrt(sum(abs(original_rhs)**2))
+            do refine_step=0,3
+                do refine_row=1,preconditioner_blocks(block_index)%n
+                    row_sum=0d0;compensation=0d0
+                    do refine_entry=preconditioner_blocks(block_index)%row(refine_row), &
+                        preconditioner_blocks(block_index)%row(refine_row+1)-1
+                        term=preconditioner_blocks(block_index)%val(refine_entry) &
+                            *accumulated(preconditioner_blocks(block_index)%col(refine_entry))-compensation
+                        updated=row_sum+term
+                        compensation=(updated-row_sum)-term
+                        row_sum=updated
+                    enddo
+                    correction_rhs(refine_row)=original_rhs(refine_row)-row_sum
+                enddo
+                relative_block_residual=sqrt(sum(abs(correction_rhs)**2)) &
+                    /max(original_norm,tiny(1d0))
+                if(refine_step==0)initial_block_residual=relative_block_residual
+                if(relative_block_residual<1d-13.or.refine_step==3)exit
+                preconditioner_blocks(block_index)%rhs=correction_rhs
+                preconditioner_blocks(block_index)%solution=0d0
+        call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
+            preconditioner_blocks(block_index)%n, &
+            preconditioner_blocks(block_index)%val, &
+            preconditioner_blocks(block_index)%row, &
+            preconditioner_blocks(block_index)%col, &
+            preconditioner_blocks(block_index)%perm,nrhs, &
+            preconditioner_blocks(block_index)%iparm,msglvl, &
+            preconditioner_blocks(block_index)%rhs, &
+            preconditioner_blocks(block_index)%solution,pardiso_error)
+                if(pardiso_error/=0)error stop 154
+                accumulated=accumulated+preconditioner_blocks(block_index)%solution
+            enddo
+            preconditioner_blocks(block_index)%rhs=original_rhs
+            preconditioner_blocks(block_index)%solution=accumulated
+            if(total_iterations==0)then
+                write(*,'(a,i0,2(a,es12.4))')'AUXILIARY precision block=',block_index, &
+                    ', residual before=',initial_block_residual,', after=',relative_block_residual
+                flush(6)
+            endif
+            deallocate(original_rhs,accumulated,correction_rhs)
         endif
     end subroutine solve_preconditioner_block
 
@@ -1139,12 +1192,14 @@ contains
         complex*16,intent(in)::input_value(A_csr.n)
         complex*16,intent(out)::output_value(A_csr.n)
         integer::local_row,local_entry
-        complex*16::v
-        !$omp parallel do default(shared) private(local_row,local_entry,v) schedule(static)
+        complex*16::v,compensation,term,updated
+        volatile::v,compensation,term,updated
+        !$omp parallel do default(shared) private(local_row,local_entry,v,compensation,term,updated) schedule(static)
         do local_row=1,krylov_n
-            v=0d0
+            v=0d0;compensation=0d0
             do local_entry=A_csr.row(local_row),A_csr.row(local_row+1)-1
-                v=v+A_csr.val(local_entry)*input_value(A_csr.col(local_entry))
+                term=A_csr.val(local_entry)*input_value(A_csr.col(local_entry))-compensation
+                updated=v+term;compensation=(updated-v)-term;v=updated
             enddo
             output_value(local_row)=v
         enddo
@@ -1156,14 +1211,15 @@ contains
         complex*16, intent(in) :: input_value(A_csr.n)
         complex*16, intent(out) :: output_value(A_csr.n)
         integer*4 :: local_row,local_entry
-        complex*16 :: local_sum
+        complex*16 :: local_sum,compensation,term,updated
+        volatile::local_sum,compensation,term,updated
 
-        !$omp parallel do default(shared) private(local_row,local_entry,local_sum) schedule(static)
+        !$omp parallel do default(shared) private(local_row,local_entry,local_sum,compensation,term,updated) schedule(static)
         do local_row=1,A_csr.n
-            local_sum=(0.0d0,0.0d0)
+            local_sum=0d0;compensation=0d0
             do local_entry=A_csr.row(local_row),A_csr.row(local_row+1)-1
-                local_sum=local_sum+A_csr.val(local_entry) &
-                    *input_value(A_csr.col(local_entry))
+                term=A_csr.val(local_entry)*input_value(A_csr.col(local_entry))-compensation
+                updated=local_sum+term;compensation=(updated-local_sum)-term;local_sum=updated
             enddo
             output_value(local_row)=local_sum
         enddo

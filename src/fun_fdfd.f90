@@ -269,6 +269,7 @@ subroutine maxwell_FDFD
         m_real=dble(m)
         im=dcmplx(0.0d0,1.0d0)*m
         call antenna(.true.)
+        if(region9AuditVariant==7)call region9_compatible_device_source
         if(region9AuditVariant==5.or.region9AuditVariant==6)call region9_compatible_antenna_source
         call calculate_antenna_source_norm
         call set_eq_b
@@ -1245,6 +1246,10 @@ subroutine set_A
     complex*16 :: pml_q_node,pml_q_lower,pml_q_upper
     complex*16 :: pml_z_second_diagonal,pml_z_second_lower,pml_z_second_upper
     complex*16, external :: quanbo_pml_inverse_stretch
+    if(region9AuditVariant==7)then
+        call region9_compatible_device_A
+        return
+    endif
     if((region9AuditVariant==4.or.region9AuditVariant==5))then
         call region9_compatible_cold_A
         return
@@ -1918,6 +1923,7 @@ subroutine totalsolve
     implicit none
     integer*4 :: kcount3,ndirec1,ndirec2
     real*8 :: ave_p
+    complex*16,external :: quanbo_device_q
     ave_p=0.5D0
 
     DO kcount3=1, nr*nz
@@ -1946,6 +1952,12 @@ subroutine totalsolve
         do iz=1,nz-1
             b_m(1,iz,1)=(im/dr*e_m(2,iz,3) &
                 -(e_m(1,iz+1,2)-e_m(1,iz,2))/dz)/(i*om)
+        enddo
+    endif
+    if(region9AuditVariant==7)then
+        do iz=1,nz-1
+            b_m(1,iz,1)=(im/dr*e_m(2,iz,3) &
+              -quanbo_device_q(dble(iz)+.5d0)*(e_m(1,iz+1,2)-e_m(1,iz,2))/dz)/(i*om)
         enddo
     endif
     call findjp
@@ -2068,18 +2080,18 @@ subroutine ptotalsolve
                 power_depo_species_m(:,iz,:,m)=(0.0d0,0.0d0)
             enddo
         endif
-        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5))then
+        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7))then
             do i_species=1,2
-                do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5)),nz
+                do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7)),nz
                     if(.not.quanbo_pml_physical_node(iz))cycle
                     do ir=1,nr_wall(iz)
                         node_weight=plasma_node_rz_weight(ir,iz)
-                        if((region9AuditVariant==4.or.region9AuditVariant==5))then
+                        if((region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7))then
                             node_weight=plasma_node_area(ir,iz)*dz/(2d0*pi)
                             if(iz==1.or.iz==nz)node_weight=.5d0*node_weight
                         endif
                         species_cell_power=real(power_depo_species_m(ir,iz,i_species,m))*node_weight
-                        if(region9AuditVariant==4.or.region9AuditVariant==5) &
+                        if(region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7) &
                             species_cell_power=real(power_depo_species_m(ir,iz,i_species,m),kind=8)*node_weight
                         ptotal_species(i_species)=ptotal_species(i_species)+species_cell_power
                         if(species_cell_power>=0.0d0)then
@@ -2123,13 +2135,13 @@ subroutine ptotalsolve
 
 
     ptotal_pt=ptotal
-    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5))then
-        do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5)),nz
+    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7))then
+        do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7)),nz
             if(.not.quanbo_pml_physical_node(iz))cycle
             local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)
             do ir=1,nr_wall(iz)
                 node_weight=plasma_node_rz_weight(ir,iz)
-                if((region9AuditVariant==4.or.region9AuditVariant==5))then
+                if((region9AuditVariant==4.or.region9AuditVariant==5.or.region9AuditVariant==7))then
                     node_weight=plasma_node_area(ir,iz)*dz/(2d0*pi)
                     if(iz==1.or.iz==nz)node_weight=.5d0*node_weight
                 endif
@@ -4052,3 +4064,455 @@ subroutine region9_compatible_antenna_source
         enddo
     enddo
 end subroutine region9_compatible_antenna_source
+
+subroutine region9_compatible_device_A
+    use the_whole_varibles, only: m,iswitch_wall_expansion,quanboOpenBoundary,iswitch_baffle, &
+        switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
+        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi, &
+        rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant
+    implicit none
+    integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
+    integer :: cc(4),nc,ac(8),an,indices(2),np
+    complex*16 :: cw(4),aw(8),wa(4),wb(4),pw(2),tensor(3,3),coef
+    complex*16,allocatable :: brhs(:)
+    real*8 :: rw,zw,wt,rm,rm0,wr
+    complex*16,external :: quanbo_pml_stretch,quanbo_pml_inverse_stretch
+    if(abs(m)/=1.or.(iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2).or. &
+       iswitch_baffle/=0.or.switch_z_boundary/=1.or.rs/=0d0.or. &
+       solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or.fdfdConservativeInterface/=0)then
+        write(*,*)'FATAL: device path supports |m|=1 cold/paper-E+ cylindrical metal box only.'
+        error stop 212
+    endif
+    call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion)
+    if(iswitch_wall_expansion==2)call repair_coupled_step_interface_regions(FindRegion)
+    cap=600*nr*nz
+    if(size(A_helicon.row)<cap)then
+        deallocate(A_helicon.row,A_helicon.col,A_helicon.val)
+        allocate(A_helicon.row(cap),A_helicon.col(cap),A_helicon.val(cap))
+    endif
+    A_helicon.n=3*nr*nz;A_helicon.nzmax=0
+    A_helicon.row=0;A_helicon.col=0;A_helicon.val=0d0
+    allocate(brhs(3*nr*nz));brhs=0d0
+    omc2=om*om*epson0*mu0
+    ! Congruent elimination P^H[... ]P: fixed PEC, axis Etheta=i*m*Er_axis,
+    ! and the zero-volume top Ez ghost reflected into its last physical edge.
+    do ir0=1,nr
+      do iz0=1,nz
+        do c0=1,3
+          row0=idx(ir0,iz0,c0)
+          wt=rf_e_mass(ir0,iz0,c0)
+          call proj(row0,np,indices,pw)
+          if(wt>0d0.and.np>0)then
+            do a=1,np
+              brhs(indices(a))=brhs(indices(a))+conjg(pw(a))*wt*i*om*mu0*ja_m_nor(ir0,iz0,c0)*native_s(ir0,iz0,c0)
+            enddo
+            call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0))
+          endif
+          if(.not.free(row0))then
+            call setTriplet(row0,row0,dcmplx(1d0/dr**2,0d0),A_helicon)
+            do a=1,np
+              call setTriplet(row0,indices(a),-pw(a)/dr**2,A_helicon)
+            enddo
+          endif
+        enddo
+      enddo
+    enddo
+    ! Br on radial nodes, axial edges. Axis uses the regular |m|=1 limit.
+    do ir0=1,nr
+      rw=(min(r(nr),r(ir0)+dr/2d0)**2-max(0d0,r(ir0)-dr/2d0)**2)/2d0
+      do iz0=1,nz-1
+        cc(1:2)=(/idx(ir0,iz0,2),idx(ir0,iz0+1,2)/)
+        cw(1:2)=(/dcmplx(1d0/dz,0d0),dcmplx(-1d0/dz,0d0)/)
+        nc=3
+        if(ir0==1)then
+          cc(3)=idx(2,iz0,3);cw(3)=i*dble(m)/dr
+        else
+          cc(3)=idx(ir0,iz0,3);cw(3)=i*dble(m)/r(ir0)
+        endif
+        call curl_form(nc,cc,cw,rw*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0))
+      enddo
+    enddo
+    do ir0=1,nr-1
+      rm=r(ir0)+dr/2d0
+      do iz0=1,nz-1
+        cc=(/idx(ir0,iz0,1),idx(ir0,iz0+1,1),idx(ir0,iz0,3),idx(ir0+1,iz0,3)/)
+        cw=(/dcmplx(-1d0/dz,0d0),dcmplx(1d0/dz,0d0),dcmplx(1d0/dr,0d0),dcmplx(-1d0/dr,0d0)/)
+        call curl_form(4,cc,cw,rm*dr*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0))
+      enddo
+      do iz0=1,nz
+        zw=dz;if(iz0==1.or.iz0==nz)zw=dz/2d0
+        cc(1:3)=(/idx(ir0,iz0,2),idx(ir0+1,iz0,2),idx(ir0,iz0,1)/)
+        cw(1:3)=(/dcmplx(-r(ir0)/(rm*dr),0d0),dcmplx(r(ir0+1)/(rm*dr),0d0),-i*dble(m)/rm/)
+        call curl_form(3,cc,cw,rm*dr*zw*quanbo_pml_stretch(dble(iz0)))
+      enddo
+    enddo
+    ! Same point interpolation and physical volume as the independent J.E audit.
+    ! Use ep-I so the saved ep=I diagnostic genuinely has zero material action.
+    do ir0=1,nr-1
+      do iz0=1,nz
+        zw=1d0;if(iz0==1.or.iz0==nz)zw=.5d0
+        wt=plasma_node_area(ir0,iz0)*dz/(2d0*pi)*zw
+        do a=1,3
+          do b=1,3
+            coef=ep(ir0,iz0,3*(a-1)+b)
+            if(a==b)coef=coef-1d0
+            if(abs(coef)==0d0)cycle
+            call interp(ir0,iz0,a,na,ca,wa)
+            call interp(ir0,iz0,b,nb,cb,wb)
+            call outer(na,ca,wa,nb,cb,wb,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)))
+          enddo
+        enddo
+      enddo
+    enddo
+    eq_b=brhs
+    do row0=1,3*nr*nz
+      if(free(row0))eq_b(row0)=eq_b(row0)/rf_row_mass(row0)
+    enddo
+    call findnzmax(A_helicon)
+contains
+    integer function idx(rr,zz,comp)
+      integer,intent(in)::rr,zz,comp
+      idx=3*((rr-1)*nz+zz)-3+comp
+    end function
+    logical function free(row)
+      integer,intent(in)::row
+      integer::rr,zz,comp,node
+      node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
+      free=rf_e_free(rr,zz,comp)
+      if(comp==3.and.rr==1)free=.false.
+    end function
+    subroutine proj(row,n,cols,weights)
+      integer,intent(in)::row
+      integer,intent(out)::n,cols(2)
+      complex*16,intent(out)::weights(2)
+      integer::rr,zz,comp,node
+      n=0;cols=0;weights=0d0
+      node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
+      if(free(row))then
+        n=1;cols(1)=row;weights(1)=1d0
+      elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
+        n=2;cols=(/idx(1,zz,1),idx(2,zz,1)/)
+        weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
+      elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
+        n=1;cols(1)=idx(rr,nz-1,3);weights(1)=1d0
+      endif
+    end subroutine
+    subroutine expand(n,cols,weights,ne,ce,we)
+      integer,intent(in)::n,cols(n)
+      complex*16,intent(in)::weights(n)
+      integer,intent(out)::ne,ce(*)
+      complex*16,intent(out)::we(*)
+      integer::j,t,nt,ct(2)
+      complex*16::wtmp(2)
+      ne=0
+      do j=1,n
+        call proj(cols(j),nt,ct,wtmp)
+        do t=1,nt
+          ne=ne+1;ce(ne)=ct(t);we(ne)=weights(j)*wtmp(t)
+        enddo
+      enddo
+    end subroutine
+    subroutine outer(nu,cu,wu,nv,cv,wv,factor)
+      integer,intent(in)::nu,nv,cu(nu),cv(nv)
+      complex*16,intent(in)::wu(nu),wv(nv),factor
+      integer::u,v
+      do u=1,nu
+        do v=1,nv
+          call setTriplet(cu(u),cv(v),factor*conjg(wu(u))*wv(v)/rf_row_mass(cu(u)),A_helicon)
+        enddo
+      enddo
+    end subroutine
+    ! Coordinate-transformed Maxwell Hodge stars: B transverse 1/s,
+    ! B axial s; E cochain pullback D=(1,1,s). Analytic D on both sides
+    ! continues the PML; conjugating s here would cancel its absorption.
+    complex*16 function native_s(rr,zz,comp)
+      integer,intent(in)::rr,zz,comp
+      native_s=quanbo_pml_stretch(dble(zz)+merge(.5d0,0d0,comp==3))
+    end function
+    complex*16 function pullback(row)
+      integer,intent(in)::row
+      integer::node,zz,comp
+      node=(row-1)/3;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
+      pullback=1d0
+      if(comp==3)pullback=quanbo_pml_stretch(dble(zz)+.5d0)
+    end function
+    subroutine curl_form(n,cols,weights,mass)
+      integer,intent(in)::n,cols(n)
+      complex*16,intent(in)::weights(n),mass
+      integer::ne,ce(8),u,v
+      complex*16::we(8)
+      call expand(n,cols,weights,ne,ce,we)
+      do u=1,ne
+        do v=1,ne
+          call setTriplet(ce(u),ce(v),mass*conjg(we(u))*we(v)*pullback(ce(u)) &
+              *pullback(ce(v))/rf_row_mass(ce(u)),A_helicon)
+        enddo
+      enddo
+    end subroutine
+    subroutine interp(rr,zz,comp,n,cols,weights)
+      integer,intent(in)::rr,zz,comp
+      integer,intent(out)::n,cols(4)
+      complex*16,intent(out)::weights(4)
+      integer::n0,c(2)
+      complex*16::w0(2)
+      n0=2;w0=.5d0
+      select case(comp)
+      case(1)
+        if(rr==1)then
+          c=(/idx(1,zz,1),idx(2,zz,1)/);w0=(/dcmplx(1.5d0,0d0),dcmplx(-.5d0,0d0)/)
+        else
+          c=(/idx(rr,zz,1),idx(rr-1,zz,1)/)
+        endif
+      case(2)
+        n0=1;c(1)=idx(rr,zz,2);w0(1)=1d0
+      case(3)
+        if(zz==1)then
+          n0=1;c(1)=idx(rr,zz,3);w0(1)=1d0
+        else
+          c=(/idx(rr,zz,3),idx(rr,zz-1,3)/)
+        endif
+      end select
+      call expand(n0,c,w0,n,cols,weights)
+    end subroutine
+end subroutine region9_compatible_device_A
+! A closed type-11 winding with Jr=0 must satisfy im*Jtheta/r + Dz Jz=0.
+! Keep the existing axial strip current and its peak-I normalisation; obtain
+! the azimuthal winding/end-arc current on the actual staggered grid.
+subroutine region9_compatible_device_source
+    use the_whole_varibles,only: m,nr,nz,r,dz,i,ja_m_nor,iswitch_antenna_type, &
+        solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary
+    implicit none
+    integer :: rr,zz
+    if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
+       (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2))then
+        write(*,*)'FATAL: compatible source control supports closed cold straight |m|=1 type-11 only.'
+        error stop 213
+    endif
+    if(maxval(abs(ja_m_nor(:,:,1)))>0d0)error stop 214
+    ja_m_nor(:,:,2)=0d0
+    do rr=1,nr
+        do zz=2,nz-1
+            ja_m_nor(rr,zz,2)=i*r(rr)/dble(m)*(ja_m_nor(rr,zz,3)-ja_m_nor(rr,zz-1,3))/dz
+        enddo
+    enddo
+end subroutine region9_compatible_device_source
+
+! Power-adjoint traces for the new device path. All returned columns are
+! independent electric DOFs after PEC/axis/normal-ghost elimination.
+subroutine region9_device_trace(row,n,cols,weights)
+    use the_whole_varibles,only: nr,nz,m,i,rf_e_free
+    implicit none
+    integer,intent(in)::row
+    integer,intent(out)::n,cols(2)
+    complex*16,intent(out)::weights(2)
+    integer::rr,zz,comp,node
+    logical::isfree
+    node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
+    n=0;cols=0;weights=0d0
+    isfree=rf_e_free(rr,zz,comp)
+    if(comp==3.and.rr==1)isfree=.false.
+    if(isfree)then
+        n=1;cols(1)=row;weights(1)=1d0
+    elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
+        n=2;cols=(/3*zz-2,3*(nz+zz)-2/)
+        weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
+    elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
+        n=1;cols(1)=row-3;weights(1)=1d0
+    endif
+end subroutine
+
+subroutine region9_device_eplus_trace(rr,zz,n,cols,weights)
+    use the_whole_varibles,only:nr,nz,m,b0_DC,i
+    implicit none
+    integer,intent(in)::rr,zz
+    integer,intent(out)::n,cols(5)
+    complex*16,intent(out)::weights(5)
+    integer::rawcols(5),nt,ct(2),j,k,q,node
+    complex*16::raw(5),wt(2)
+    real*8::bz,br
+    n=0;cols=0;weights=0d0
+    if(rr<1.or.rr>=nr.or.zz<1.or.zz>nz)return
+    node=(rr-1)*nz+zz
+    bz=b0_DC(rr,zz,3)/b0_DC(rr,zz,4);br=b0_DC(rr,zz,1)/b0_DC(rr,zz,4)
+    rawcols=(/3*node-2,3*(node-nz)-2,3*node-1,3*node,3*(node-1)/)
+    raw=(/dcmplx(.5d0*bz,0d0),dcmplx(.5d0*bz,0d0),i,dcmplx(-.5d0*br,0d0),dcmplx(-.5d0*br,0d0)/)/sqrt(2d0)
+    if(rr==1)then
+        rawcols(2)=3*(node+nz)-2
+        raw(1)=1.5d0*bz/sqrt(2d0);raw(2)=-.5d0*bz/sqrt(2d0)
+    endif
+    if(zz==1)then
+        raw(4)=-br/sqrt(2d0);raw(5)=0d0
+    endif
+    do j=1,5
+        if(abs(raw(j))==0d0)cycle
+        call region9_device_trace(rawcols(j),nt,ct,wt)
+        do k=1,nt
+            do q=1,n
+                if(cols(q)==ct(k))exit
+            enddo
+            if(q>n)then
+                n=n+1;if(n>5)error stop 215
+                cols(n)=ct(k);weights(n)=0d0
+            endif
+            weights(q)=weights(q)+raw(j)*wt(k)
+        enddo
+    enddo
+end subroutine
+
+! Match the historical regular axis response: its signed W derivative is
+! 4/3 of the first interior trace minus 1/3 of the second interior trace.
+subroutine region9_device_signed_trace(rr,zz,n,cols,weights)
+    use the_whole_varibles,only:nz
+    implicit none
+    integer,intent(in)::rr,zz
+    integer,intent(out)::n,cols(16)
+    complex*16,intent(out)::weights(16)
+    integer::nc,cc(8),s,j,q
+    complex*16::wc(8)
+    real*8::factor
+    n=0;cols=0;weights=0d0
+    if(rr/=1)then
+        call quanbo_paper_signed_k_stencil(rr,zz,n,cols(1:8),weights(1:8))
+        return
+    endif
+    do s=2,3
+        factor=merge(4d0/3d0,-1d0/3d0,s==2)
+        call quanbo_paper_signed_k_stencil(s,zz,nc,cc,wc)
+        do j=1,nc
+            do q=1,n
+                if(cols(q)==cc(j))exit
+            enddo
+            if(q>n)then
+                n=n+1;if(n>16)error stop 216
+                cols(n)=cc(j);weights(n)=0d0
+            endif
+            weights(q)=weights(q)+factor*wc(j)
+        enddo
+    enddo
+end subroutine
+
+complex*16 function quanbo_device_q(x)
+    implicit none
+    real*8,intent(in)::x
+    complex*16,external :: quanbo_pml_inverse_stretch
+    quanbo_device_q=quanbo_pml_inverse_stretch(x)
+end function
+
+subroutine region9_device_audit(solution)
+    use types,only:sparse_complex
+    use the_whole_varibles,only:A_quanbo,A_helicon,nr,nz,m,om,mu0,i_now,region9AuditVariant, &
+        quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz, &
+        e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
+        pi,outputDir,fdfd_relative_residual_max
+    implicit none
+    complex*16,intent(in)::solution(A_quanbo.n)
+    type(sparse_complex)::saved_A
+    complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:),ax(:),av(:)
+    real*8,allocatable::weights(:),cv(:),pm(:,:)
+    integer,allocatable::saved_regions(:,:)
+    integer::row,rr,zz,comp,k,jl,jr,u,save_indices(3),count_pml
+    real*8::psource,pfull,pgeo,pgeo_cv,pcv,p_cv_source,p_species_cv(2),wz,wv
+    real*8::pout,flux_left,flux_right,radial,wflux,er_mass,theta_mass
+    complex*16::et,er,work_value
+    character*32::mode_str
+    count_pml=0;if(quanboOpenBoundary==1)count_pml=quanboPmlEffectiveCells
+    jl=max(2,count_pml+2);jr=min(nz-1,nz-count_pml-1)
+    allocate(weights(3*nr*nz),cv(3*nr*nz),ax(3*nr*nz),av(3*nr*nz),pm(nr,nz))
+    do rr=1,nr
+      do zz=1,nz
+        pm(rr,zz)=plasma_node_area(rr,zz)*dz/(2d0*pi)
+        do comp=1,3
+          row=3*((rr-1)*nz+zz)-3+comp
+          weights(row)=rf_e_mass(rr,zz,comp);cv(row)=0d0
+          if(comp/=3)then
+            if(zz>=jl.and.zz<=jr)cv(row)=1d0
+          else
+            if(zz>=jl.and.zz<jr)cv(row)=1d0
+            if(zz==jl-1.or.zz==jr)cv(row)=.5d0
+          endif
+        enddo
+      enddo
+    enddo
+    ax=0d0
+    do k=1,A_quanbo.nzmax
+      row=A_quanbo.row(k)
+      if(row<=3*nr*nz)ax(row)=ax(row)+A_quanbo.val(k)*solution(A_quanbo.col(k))
+    enddo
+    pfull=-pi/(om*mu0)*aimag(sum(conjg(solution(1:3*nr*nz))*weights*ax))
+    pcv=-pi/(om*mu0)*aimag(sum(conjg(solution(1:3*nr*nz))*weights*cv*ax))
+    psource=0d0;p_cv_source=0d0;p_species_cv=0d0
+    do rr=1,nr
+      do zz=1,nz
+        do comp=1,3
+          row=3*((rr-1)*nz+zz)-3+comp
+          work_value=conjg(e_m(rr,zz,comp))*ja_m_nor(rr,zz,comp)*weights(row)
+          psource=psource-pi*real(work_value,8)
+          p_cv_source=p_cv_source-pi*real(work_value,8)*cv(row)
+        enddo
+        if(zz>=jl.and.zz<=jr)then
+          p_species_cv=p_species_cv+pm(rr,zz)*power_depo_species_m(rr,zz,:,m)
+        endif
+      enddo
+    enddo
+    ! Evaluate geometry on this same field; restoring every changed global
+    ! keeps the warm response and output independent of this diagnostic.
+    saved_A=A_helicon;saved_ep=ep;saved_rhs=eq_b;saved_regions=FindRegion
+    save_indices=(/ir,iz,Region/)
+    ep=0d0;ep(:,:,1)=1d0;ep(:,:,5)=1d0;ep(:,:,9)=1d0
+    call set_A
+    av=0d0
+    do k=1,A_helicon.nzmax
+      row=A_helicon.row(k)
+      av(row)=av(row)+A_helicon.val(k)*solution(A_helicon.col(k))
+    enddo
+    pgeo=-pi/(om*mu0)*aimag(sum(conjg(solution(1:3*nr*nz))*weights*av))
+    pgeo_cv=-pi/(om*mu0)*aimag(sum(conjg(solution(1:3*nr*nz))*weights*cv*av))
+    A_helicon=saved_A;ep=saved_ep;eq_b=saved_rhs;FindRegion=saved_regions
+    ir=save_indices(1);iz=save_indices(2);Region=save_indices(3)
+    flux_left=0d0;flux_right=0d0
+    do rr=1,nr
+      radial=(min(r(nr),r(rr)+dr/2d0)**2-max(0d0,r(rr)-dr/2d0)**2)/2d0
+      et=.5d0*(e_m(rr,jl-1,2)+e_m(rr,jl,2))
+      flux_left=flux_left-pi/mu0*radial*real(et*conjg(b_m(rr,jl-1,1)),8)
+      et=.5d0*(e_m(rr,jr,2)+e_m(rr,jr+1,2))
+      flux_right=flux_right-pi/mu0*radial*real(et*conjg(b_m(rr,jr,1)),8)
+      if(rr==nr)cycle
+      er_mass=(r(rr)+dr/2d0)*dr
+      er=.5d0*(e_m(rr,jl-1,1)+e_m(rr,jl,1))
+      flux_left=flux_left+pi/mu0*er_mass*real(er*conjg(b_m(rr,jl-1,2)),8)
+      er=.5d0*(e_m(rr,jr,1)+e_m(rr,jr+1,1))
+      flux_right=flux_right+pi/mu0*er_mass*real(er*conjg(b_m(rr,jr,2)),8)
+    enddo
+    pout=flux_right-flux_left
+    write(mode_str,'(i0)')m
+    open(newunit=u,file=trim(outputDir)//'compatible_power_m'//trim(mode_str)//'.dat',status='new')
+    write(u,'(a,i0)')'mode=',m
+    write(u,'(a,es25.16e3)')'source_W=',psource
+    write(u,'(a,es25.16e3)')'matrix_total_work_W=',pfull
+    write(u,'(a,es25.16e3)')'matrix_total_source_error_W=',psource-pfull
+    write(u,'(a,es25.16e3)')'geometry_total_including_PML_W=',pgeo
+    write(u,'(a,es25.16e3)')'material_total_including_PML_W=',pfull-pgeo
+    write(u,'(a,es25.16e3)')'cv_left_face_z_m=',.5d0*(z(jl-1)+z(jl))
+    write(u,'(a,es25.16e3)')'cv_right_face_z_m=',.5d0*(z(jr)+z(jr+1))
+    write(u,'(a,es25.16e3)')'cv_source_W=',p_cv_source
+    write(u,'(a,es25.16e3)')'cv_native_material_work_W=',pcv-pgeo_cv
+    write(u,'(a,es25.16e3)')'cv_point_ion_work_W=',p_species_cv(1)
+    write(u,'(a,es25.16e3)')'cv_point_electron_work_W=',p_species_cv(2)
+    write(u,'(a,es25.16e3)')'cv_geometry_work_W=',pgeo_cv
+    write(u,'(a,es25.16e3)')'cv_poynting_out_W=',pout
+    write(u,'(a,es25.16e3)')'cv_native_balance_error_W=',p_cv_source-(pcv-pgeo_cv)-pout
+    write(u,'(a,es25.16e3)')'cv_point_balance_error_W=',p_cv_source-sum(p_species_cv)-pout
+    write(u,'(a,es25.16e3)')'cv_point_vs_native_material_W=',sum(p_species_cv)-(pcv-pgeo_cv)
+    write(u,'(a,es25.16e3)')'linear_relative_residual=',fdfd_relative_residual_max
+    close(u)
+    open(newunit=u,file=trim(outputDir)//'compatible_fields_m'//trim(mode_str)//'.bin', &
+      access='stream',form='unformatted',status='new')
+    write(u)nr,nz,m,region9AuditVariant,count_pml
+    write(u)om,mu0,i_now
+    write(u)r,z,pm,e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m(:,:,:,m)
+    close(u)
+    write(*,'(a,i0,4(a,es12.4))')'COMPATIBLE DEVICE m=',m,': source=',psource, &
+      ', point species CV=',sum(p_species_cv),', outward flux=',pout, &
+      ', native balance error=',p_cv_source-(pcv-pgeo_cv)-pout
+    flush(6)
+end subroutine region9_device_audit

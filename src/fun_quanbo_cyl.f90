@@ -3301,6 +3301,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         m_real=dble(m)
         im=dcmplx(0.0d0,1.0d0)*m
         call antenna(.true.)
+        if(region9AuditVariant==7)call region9_compatible_device_source
         call calculate_antenna_source_norm
         call set_eq_b
         call set_A
@@ -3325,6 +3326,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         call quanbo_audit_paper_parallel_spectrum
         call quanbo_apply_paper_eplus_current_and_power(quanbo_solution)
         if(fdfdConservativeInterface==1)call rf_record_conservative_balance
+        if(region9AuditVariant==7)call region9_device_audit(quanbo_solution)
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
         deallocate(quanbo_rhs,quanbo_solution)
         deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
@@ -3702,6 +3704,10 @@ subroutine quanbo_paper_eplus_source_stencil(node_ir,node_iz,stencil_count, &
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z
     logical, external :: quanbo_paper_is_interior
 
+    if(region9AuditVariant==7)then
+        call region9_device_eplus_trace(node_ir,node_iz,stencil_count,stencil_columns,stencil_weights)
+        return
+    endif
     if(fdfdConservativeInterface==1)then
         call rf_eplus_stencil(node_ir,node_iz,stencil_count,stencil_columns,stencil_weights)
         return
@@ -3913,10 +3919,10 @@ subroutine quanbo_assemble_paper_eplus_matrix
     integer*4 :: jpole_index,helmholtz_index,w_state,phi_state
     integer*4 :: auxiliary_row,auxiliary_column,source_index,output_index,source_count
     integer*4 :: source_columns(5),output_rows(5)
-    integer*4 :: signed_count,signed_nodes(8),signed_index
+    integer*4 :: signed_count,signed_nodes(16),signed_index
     integer*4 :: d_count,d_nodes(4),d_row,d_column,row_ir,row_iz,orientation
     integer(kind=8) :: interior_count,axis_regularity_count,capacity_estimate
-    complex*16 :: source_weights(5),output_weights(5),signed_values(8)
+    complex*16 :: source_weights(5),output_weights(5),signed_values(16)
     complex*16 :: d_values(4),pole_value,residue_value
     complex*16 :: chi_cold,field_line_theta_current,coupling,operator_value
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,delta_value
@@ -3929,6 +3935,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_phi_state
     integer*4, external :: quanbo_paper_state_unknown
 
+    complex*16,external :: quanbo_pml_stretch
     base_unknowns=3*nr*nz
     node_count=nr*nz
     total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
@@ -4106,9 +4113,14 @@ subroutine quanbo_assemble_paper_eplus_matrix
     ! Replace only the cold ion E+ projection.  Extraction occurs before the
     ! response and mass-adjoint injection after it, so varying b0 is never
     ! commuted through K_parallel.
-    do node_ir=2,nr-1
+    do node_ir=merge(1,2,region9AuditVariant==7),nr-1
         do node_iz=1,nz
-            if(.not.quanbo_level2_is_interior(node_ir,node_iz))cycle
+            if(node_ir==1)then
+                if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
+                if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
+            elseif(.not.quanbo_level2_is_interior(node_ir,node_iz))then
+                cycle
+            endif
             node_index=nz*(node_ir-1)+node_iz
             neighbor_index=node_index-nz
             b_abs=b0_DC(node_ir,node_iz,4)
@@ -4118,7 +4130,17 @@ subroutine quanbo_assemble_paper_eplus_matrix
             t_perp=t_depo(node_ir,node_iz,2)
             flow_speed=vl_closure_prev(node_ir,node_iz)
             anisotropy=t_perp/t_parallel
-            if(fdfdConservativeInterface==1)then
+            if(region9AuditVariant==7)then
+                call region9_device_eplus_trace(node_ir,node_iz,source_count,source_columns,source_weights)
+                output_rows=source_columns
+                output_weights=0d0;output_active=.false.
+                do output_index=1,source_count
+                    output_active(output_index)=.true.
+                    output_weights(output_index)=dconjg(source_weights(output_index)) &
+                        *plasma_node_area(node_ir,node_iz)*dz/(2d0*pi) &
+                        /rf_row_mass(output_rows(output_index))*quanbo_pml_stretch(dble(node_iz))
+                enddo
+            elseif(fdfdConservativeInterface==1)then
                 call rf_eplus_stencil(node_ir,node_iz,source_count,source_columns,source_weights)
                 output_rows=source_columns
                 output_weights=(0d0,0d0);output_active=.false.
@@ -4159,8 +4181,12 @@ subroutine quanbo_assemble_paper_eplus_matrix
             enddo
 
             c0=anisotropy+(1.0d0-anisotropy)*q_mass_i*b_abs/om
-            call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
-                signed_nodes,signed_values)
+            if(region9AuditVariant==7)then
+                call region9_device_signed_trace(node_ir,node_iz,signed_count,signed_nodes,signed_values)
+            else
+                call quanbo_paper_signed_k_stencil(node_ir,node_iz,signed_count, &
+                    signed_nodes(1:8),signed_values(1:8))
+            endif
             do jpole_index=1,quanbo_fit_state_count
                 w_state=quanbo_paper_w_state(jpole_index)
                 residue_value=quanbo_fit_residue(jpole_index)

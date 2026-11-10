@@ -59,7 +59,7 @@
     n_pic = 12
     z_inject_cener = -0.05d0
     z_resonance = 0.055d0
-    outputDir = 'D:\Data\6.1.0@1\'
+    outputDir = 'D:\Data\6.1.1@2\'
     b0Dir = 'D:\Data\resource\helical_continuous_6031_20261103_u0\B0_nr181_nz301.dat'
     kapDir = 'D:\Data\resource\helical_continuous_6031_20261103_u0\kap.dat'
     plasmaLoadDir = 'D:\Data\resource\helical_continuous_6031_20261103_u0\plasma_load.dat'
@@ -69,8 +69,8 @@
     dev_only_replay = 0
     replay_max_particles = 4096
     replay_record_stride = 10
-    replayFieldDir = 'D:\Data\6.1.0@1\'
-    replayTrajectoryDir = 'D:\Data\6.1.0@1\'
+    replayFieldDir = 'D:\Data\6.1.1@2\'
+    replayTrajectoryDir = 'D:\Data\6.1.1@2\'
 /
 
 &antennaConfig

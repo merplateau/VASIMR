@@ -316,7 +316,7 @@ end subroutine accumulate_axis_regularity
 subroutine dev_FDFD_pre
     use the_whole_varibles
     implicit none
-    integer :: snapshot_unit,snapshot_status,i_block
+    integer :: snapshot_unit,snapshot_status,i_block,last_snapshot_block
     real*8, allocatable :: snapshot_block(:,:)
 
     if(dev_fdfd_moment_override==0)return
@@ -359,7 +359,9 @@ subroutine dev_FDFD_pre
         write(*,*) 'FATAL ERROR: cannot open temperature snapshot: ',trim(dev_fdfd_temperature_snapshot)
         error stop 95
     endif
-    do i_block=1,13
+    last_snapshot_block=9
+    if(iswitch_mirror_mode==1)last_snapshot_block=13
+    do i_block=1,last_snapshot_block
         read(snapshot_unit,*,iostat=snapshot_status)snapshot_block
         if(snapshot_status/=0)then
             write(*,*) 'FATAL ERROR: malformed temperature snapshot block ',i_block
@@ -372,6 +374,10 @@ subroutine dev_FDFD_pre
     enddo
     close(snapshot_unit)
 
+    ! Mirror replays raw PIC statistics with its historical occupancy gate.
+    ! VASIMR paper snapshots already contain the prescribed effective closure.
+    ! Reapplying the mirror gate would change the archived VASIMR background.
+    if(iswitch_mirror_mode==1)then
     ! Snapshot replay must use the same effective closure as an online solve.
     ! Raw moment files can contain zeros and noisy drifts in cells below the
     ! Kish-occupancy gate; those cells use the configured physical floor and the
@@ -396,6 +402,8 @@ subroutine dev_FDFD_pre
         t_depo(:,:,1)=t_depo(:,:,2)
     end select
 
+    endif
+
     ! dielectric_stat block 6 is the field-aligned ion drift closure.
     open(newunit=snapshot_unit,file=trim(dev_fdfd_velocity_snapshot), &
         status='old',action='read',iostat=snapshot_status)
@@ -412,10 +420,14 @@ subroutine dev_FDFD_pre
     enddo
     close(snapshot_unit)
     nu_depo(:,:,6)=snapshot_block
+    if(iswitch_mirror_mode==1)then
     vl_closure_prev=0.0d0
     where(n_eff_depo>=closure_min_effective_particles .and. n_depo>=1.0d-10)
         vl_closure_prev=snapshot_block
     endwhere
+    else
+        vl_closure_prev=snapshot_block
+    endif
     nu_depo_in_FDFD(:,:,6)=vl_closure_prev
 
     ! Make the override deterministic: all nodes use the supplied moments,

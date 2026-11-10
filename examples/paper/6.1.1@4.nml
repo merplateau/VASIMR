@@ -55,7 +55,7 @@
     n_pic = 1
     z_inject_cener = 0.0d0
     z_resonance = 0.0d0
-    outputDir = 'D:\Data\6.1.0@3\'
+    outputDir = 'D:\Data\6.1.1@4\'
     b0Dir = 'D:\Data\resource\paper_fig6_cold_6p26_at28_20261003\B0_load.txt'
     kapDir = 'D:\Data\resource\paper_fig6_cold_6p26_at28_20261003\kap.dat'
     plasmaLoadDir = 'D:\Data\resource\paper_fig6_cold_6p26_at28_20261003\plasma_load.dat'
@@ -65,8 +65,8 @@
     dev_only_replay = 0
     replay_max_particles = 4096
     replay_record_stride = 10
-    replayFieldDir = 'D:\Data\6.1.0@3\'
-    replayTrajectoryDir = 'D:\Data\6.1.0@3\'
+    replayFieldDir = 'D:\Data\6.1.1@4\'
+    replayTrajectoryDir = 'D:\Data\6.1.1@4\'
 /
 
 &antennaConfig

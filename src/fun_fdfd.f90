@@ -269,6 +269,7 @@ subroutine maxwell_FDFD
         m_real=dble(m)
         im=dcmplx(0.0d0,1.0d0)*m
         call antenna(.true.)
+        if(region9AuditVariant==5.or.region9AuditVariant==6)call region9_compatible_antenna_source
         call calculate_antenna_source_norm
         call set_eq_b
         call set_A
@@ -1244,7 +1245,7 @@ subroutine set_A
     complex*16 :: pml_q_node,pml_q_lower,pml_q_upper
     complex*16 :: pml_z_second_diagonal,pml_z_second_lower,pml_z_second_upper
     complex*16, external :: quanbo_pml_inverse_stretch
-    if(region9AuditVariant==4)then
+    if((region9AuditVariant==4.or.region9AuditVariant==5))then
         call region9_compatible_cold_A
         return
     endif
@@ -1282,7 +1283,7 @@ subroutine set_A
             if(iswitch_output_Region==1)then
                 write(545,"(I5,I5,I5)")ir,iz,Region!TEST
             endif
-            if(Region==1.or.(Region==9.and.region9AuditVariant>=2).or. &
+            if(Region==1.or.(Region==9.and.region9AuditVariant>=2.and.region9AuditVariant<=3).or. &
                 (Region==2.and.region9AuditVariant==3))then
                 lcount=3*(nz*ir+iz-nz)-2!!!Er(ir,iz)
                 r(:)=r(:)+1.0D0/2.0D0 * dr
@@ -1941,7 +1942,7 @@ subroutine totalsolve
 
     if(fdfdConservativeInterface==1)call rf_interpolate_plasma_field
     call findb
-    if(region9AuditVariant==4)then
+    if((region9AuditVariant==4.or.region9AuditVariant==5))then
         do iz=1,nz-1
             b_m(1,iz,1)=(im/dr*e_m(2,iz,3) &
                 -(e_m(1,iz+1,2)-e_m(1,iz,2))/dz)/(i*om)
@@ -2067,13 +2068,13 @@ subroutine ptotalsolve
                 power_depo_species_m(:,iz,:,m)=(0.0d0,0.0d0)
             enddo
         endif
-        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.region9AuditVariant==4)then
+        if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5))then
             do i_species=1,2
-                do iz=merge(1,iz_inject_plane,region9AuditVariant==4),nz
+                do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5)),nz
                     if(.not.quanbo_pml_physical_node(iz))cycle
                     do ir=1,nr_wall(iz)
                         node_weight=plasma_node_rz_weight(ir,iz)
-                        if(region9AuditVariant==4)then
+                        if((region9AuditVariant==4.or.region9AuditVariant==5))then
                             node_weight=plasma_node_area(ir,iz)*dz/(2d0*pi)
                             if(iz==1.or.iz==nz)node_weight=.5d0*node_weight
                         endif
@@ -2120,13 +2121,13 @@ subroutine ptotalsolve
 
 
     ptotal_pt=ptotal
-    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.region9AuditVariant==4)then
-        do iz=merge(1,iz_inject_plane,region9AuditVariant==4),nz
+    if(iswitch_wall_expansion==2.or.fdfdConservativeInterface==1.or.(region9AuditVariant==4.or.region9AuditVariant==5))then
+        do iz=merge(1,iz_inject_plane,(region9AuditVariant==4.or.region9AuditVariant==5)),nz
             if(.not.quanbo_pml_physical_node(iz))cycle
             local_boundary=max(2,nint(0.8d0*real(nr_wall(iz)-1,8))+1)
             do ir=1,nr_wall(iz)
                 node_weight=plasma_node_rz_weight(ir,iz)
-                if(region9AuditVariant==4)then
+                if((region9AuditVariant==4.or.region9AuditVariant==5))then
                     node_weight=plasma_node_area(ir,iz)*dz/(2d0*pi)
                     if(iz==1.or.iz==nz)node_weight=.5d0*node_weight
                 endif
@@ -4027,3 +4028,25 @@ contains
       call expand(n0,c,w0,n,cols,weights)
     end subroutine
 end subroutine region9_compatible_cold_A
+
+! A closed type-11 winding with Jr=0 must satisfy im*Jtheta/r + Dz Jz=0.
+! Keep the existing axial strip current and its peak-I normalisation; obtain
+! the azimuthal winding/end-arc current on the actual staggered grid.
+subroutine region9_compatible_antenna_source
+    use the_whole_varibles,only: m,nr,nz,r,dz,i,ja_m_nor,iswitch_antenna_type, &
+        solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary
+    implicit none
+    integer :: rr,zz
+    if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.quanboPhysicsLevel/=0.or. &
+       iswitch_wall_expansion/=0.or.quanboOpenBoundary/=0)then
+        write(*,*)'FATAL: compatible source control supports closed cold straight |m|=1 type-11 only.'
+        error stop 213
+    endif
+    if(maxval(abs(ja_m_nor(:,:,1)))>0d0)error stop 214
+    ja_m_nor(:,:,2)=0d0
+    do rr=1,nr
+        do zz=2,nz-1
+            ja_m_nor(rr,zz,2)=i*r(rr)/dble(m)*(ja_m_nor(rr,zz,3)-ja_m_nor(rr,zz-1,3))/dz
+        enddo
+    enddo
+end subroutine region9_compatible_antenna_source

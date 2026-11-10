@@ -2042,8 +2042,10 @@ end subroutine findjp
 subroutine ptotalsolve
     use the_whole_varibles
     implicit none
-    integer*4 :: ndirec1,ndirec2,n_boundary,i_species,local_boundary
+    integer*4 :: ndirec1,ndirec2,n_boundary,i_species,local_boundary,qr,qz,qc
     real*8 :: ave_p,ptotal_pt,cell_power,species_cell_power,z_cell,node_weight
+    real*8 :: subcell_variance(nr,nz,3)
+    complex*16 :: subcell_power(nr,nz,3)
     logical, external :: quanbo_pml_enabled,quanbo_pml_physical_node
     logical, external :: quanbo_pml_physical_cell
     complex*16 :: power_mode_2D(nr,nz)     ! 本 m 这一份的 2D 沉积，只用于 ptotal 积分
@@ -2057,6 +2059,20 @@ subroutine ptotalsolve
             power_mode_2D(:,:)=power_mode_2D(:,:)+ave_p*2.0D0*pi*(si(:,:,ndirec2,ndirec1)*e_int(:,:,ndirec1)*DCONJG(e_int(:,:,ndirec2)))
         end do
     end do
+    subcell_variance=0d0
+    if(region9AuditVariant==7)then
+        do qr=1,nr-1
+            do qz=1,nz
+                if(qr>1)subcell_variance(qr,qz,1)=abs(e_m(qr,qz,1)-e_m(qr-1,qz,1))**2/12d0
+                if(qz>1)subcell_variance(qr,qz,3)=abs(e_m(qr,qz,3)-e_m(qr,qz-1,3))**2/12d0
+            enddo
+        enddo
+        do qc=1,3
+            subcell_power(:,:,qc)=pi*si(:,:,qc,qc)*subcell_variance(:,:,qc)
+        enddo
+        power_depo_rthz=power_depo_rthz+subcell_power
+        power_mode_2D=power_mode_2D+sum(subcell_power,dim=3)
+    endif
     if(quanbo_pml_enabled())then
         do iz=1,nz
             if(quanbo_pml_physical_node(iz))cycle
@@ -2074,6 +2090,14 @@ subroutine ptotalsolve
                 end do
             end do
         end do
+        if(region9AuditVariant==7)then
+            do i_species=1,2
+                do qc=1,3
+                    power_depo_species_m(:,:,i_species,m)=power_depo_species_m(:,:,i_species,m) &
+                        +pi*si_species(:,:,i_species,qc,qc)*subcell_variance(:,:,qc)
+                enddo
+            enddo
+        endif
         if(quanbo_pml_enabled())then
             do iz=1,nz
                 if(quanbo_pml_physical_node(iz))cycle
@@ -4162,6 +4186,22 @@ subroutine region9_compatible_device_A
             call outer(na,ca,wa,nb,cb,wb,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)))
           enddo
         enddo
+        ! Integrate the linear subcell reconstruction instead of sampling
+        ! its midpoint only.  Independent centred radial/axial coordinates
+        ! have variance 1/12 and zero cross moment in this nodal-volume rule.
+        ! Coefficients and plasma cut-volume are frozen at the same node.
+        ! The regular-axis and one-sided axial-end traces are left intact.
+        do c0=1,3,2
+          if(c0==1.and.ir0==1)cycle
+          if(c0==3.and.iz0==1)cycle
+          cc(1)=idx(ir0,iz0,c0)
+          if(c0==1)cc(2)=idx(ir0-1,iz0,c0)
+          if(c0==3)cc(2)=idx(ir0,iz0-1,c0)
+          cw(1)=1d0;cw(2)=-1d0
+          call expand(2,cc,cw,an,ac,aw)
+          coef=ep(ir0,iz0,3*(c0-1)+c0)-1d0
+          call outer(an,ac,aw,an,ac,aw,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0))/12d0)
+        enddo
       enddo
     enddo
     eq_b=brhs
@@ -4401,7 +4441,7 @@ end function
 subroutine region9_device_audit(solution)
     use types,only:sparse_complex
     use the_whole_varibles,only:A_quanbo,A_helicon,nr,nz,m,om,mu0,i_now,region9AuditVariant, &
-        quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz, &
+        quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max
     implicit none
@@ -4410,7 +4450,8 @@ subroutine region9_device_audit(solution)
     complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:),ax(:),av(:)
     real*8,allocatable::weights(:),cv(:),pm(:,:)
     integer,allocatable::saved_regions(:,:)
-    integer::row,rr,zz,comp,k,jl,jr,u,save_indices(3),count_pml
+    integer::row,rr,zz,comp,k,jl,jr,u,save_indices(3),count_pml,sp
+    real*8::qvariance(nr,nz,3),qpower(nr,nz,2)
     real*8::psource,pfull,pgeo,pgeo_cv,pcv,p_cv_source,p_species_cv(2),wz,wv
     real*8::pout,flux_left,flux_right,radial,wflux,er_mass,theta_mass
     complex*16::et,er,work_value
@@ -4503,6 +4544,7 @@ subroutine region9_device_audit(solution)
     write(u,'(a,es25.16e3)')'cv_native_balance_error_W=',p_cv_source-(pcv-pgeo_cv)-pout
     write(u,'(a,es25.16e3)')'cv_point_balance_error_W=',p_cv_source-sum(p_species_cv)-pout
     write(u,'(a,es25.16e3)')'cv_point_vs_native_material_W=',sum(p_species_cv)-(pcv-pgeo_cv)
+    write(u,'(a,i0)')'cold_material_linear_quadrature=',1
     write(u,'(a,es25.16e3)')'linear_relative_residual=',fdfd_relative_residual_max
     close(u)
     open(newunit=u,file=trim(outputDir)//'compatible_fields_m'//trim(mode_str)//'.bin', &
@@ -4510,6 +4552,23 @@ subroutine region9_device_audit(solution)
     write(u)nr,nz,m,region9AuditVariant,count_pml
     write(u)om,mu0,i_now
     write(u)r,z,pm,e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m(:,:,:,m)
+    close(u)
+    qvariance=0d0;qpower=0d0
+    do rr=1,nr-1
+      do zz=1,nz
+        if(rr>1)qvariance(rr,zz,1)=abs(e_m(rr,zz,1)-e_m(rr-1,zz,1))**2/12d0
+        if(zz>1)qvariance(rr,zz,3)=abs(e_m(rr,zz,3)-e_m(rr,zz-1,3))**2/12d0
+        do sp=1,2
+          do comp=1,3
+            qpower(rr,zz,sp)=qpower(rr,zz,sp)+pi*real(si_species(rr,zz,sp,comp,comp),8)*qvariance(rr,zz,comp)
+          enddo
+        enddo
+      enddo
+    enddo
+    open(newunit=u,file=trim(outputDir)//'material_quadrature_m'//trim(mode_str)//'.bin', &
+      access='stream',form='unformatted',status='new')
+    write(u)nr,nz,m
+    write(u)qpower
     close(u)
     write(*,'(a,i0,4(a,es12.4))')'COMPATIBLE DEVICE m=',m,': source=',psource, &
       ', point species CV=',sum(p_species_cv),', outward flux=',pout, &

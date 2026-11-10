@@ -3839,7 +3839,10 @@ end subroutine record_region9_vacuum_operator
 ! from a single curl and the exact volume adjoint of totalsolve interpolation.
 ! Scope is deliberately checked; this is not the kinetic/open-device solver.
 subroutine region9_compatible_cold_A
-    use the_whole_varibles
+    use the_whole_varibles, only: m,iswitch_wall_expansion,quanboOpenBoundary,iswitch_baffle, &
+        switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
+        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi, &
+        rf_e_mass,rf_e_free,rf_row_mass
     implicit none
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
     integer :: cc(4),nc,ac(8),an,indices(2),np

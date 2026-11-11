@@ -537,7 +537,10 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     complex*16, allocatable :: rotated_rhs(:),small_solution(:)
     real*8, allocatable :: rotation_c(:)
     type(quanbo_pardiso_block), allocatable :: preconditioner_blocks(:)
-    logical :: converged,breakdown,right_preconditioning,reduced_field
+    logical :: converged,breakdown,right_preconditioning,reduced_field,field_left_preconditioning
+    real*8 :: field_error_residual
+    character*16 :: field_left_env
+    integer :: field_left_status,field_left_length
 
     reduced_field=region9AuditVariant==7.and.quanboPhysicsLevel==3
     krylov_n=A.n
@@ -549,6 +552,17 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         write(*,'(a,i0,a,i0)')'ITERATIVE exact auxiliary elimination: Krylov size=',krylov_n,', full size=',A.n
         flush(6)
     endif
+    field_left_preconditioning=.false.
+    call get_environment_variable('VASIMR_FIELD_LEFT_PRECONDITIONING',field_left_env, &
+        length=field_left_length,status=field_left_status)
+    if(field_left_status==0.and.field_left_length>0.and.reduced_field)then
+        field_left_preconditioning=trim(field_left_env)=='1'
+    endif
+    if(field_left_preconditioning)then
+        write(*,*)'ITERATIVE left field preconditioning; physical and field-error residual gates both required.'
+        flush(6)
+    endif
+    field_error_residual=0d0
     call findnzmax(A)
     allocate(A_csr.row(A.n+1),A_csr.col(A.nzmax),A_csr.val(A.nzmax))
     A_csr.n=A.n
@@ -558,6 +572,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
     allocate(krylov_basis(krylov_n,quanboGmresRestart+1))
     right_preconditioning=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
+    if(field_left_preconditioning)right_preconditioning=.false.
     if(right_preconditioning)then
         allocate(preconditioned_basis(krylov_n,quanboGmresRestart))
     endif
@@ -576,7 +591,10 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     else
         call build_block_preconditioner
         if(reduced_field)call load_initial_field
-        if(right_preconditioning)then
+        if(field_left_preconditioning)then
+            call apply_field_inverse(rhs_value(1:krylov_n),work)
+            preconditioned_rhs_norm=sqrt(sum(abs(work(1:krylov_n))**2))
+        elseif(right_preconditioning)then
             preconditioned_rhs_norm=rhs_norm
         else
             call apply_block_preconditioner(rhs_value,work)
@@ -592,11 +610,19 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         call csr_matvec(x_value,ax_value)
         residual=rhs_value-ax_value
         actual_residual=sqrt(sum(abs(residual)**2))/rhs_norm
-        if(actual_residual<=quanboGmresTolerance)then
+        field_error_residual=0d0
+        if(field_left_preconditioning)then
+            call apply_field_inverse(residual(1:krylov_n),work)
+            field_error_residual=sqrt(sum(abs(work(1:krylov_n))**2)) &
+                /max(preconditioned_rhs_norm,tiny(1d0))
+        endif
+        if(actual_residual<=quanboGmresTolerance.and.field_error_residual<=quanboGmresTolerance)then
             converged=.true.
             exit
         endif
-        if(.not.right_preconditioning)then
+        if(field_left_preconditioning)then
+            residual=work
+        elseif(.not.right_preconditioning)then
             call apply_block_preconditioner(residual,work)
             residual=work
         endif
@@ -615,7 +641,14 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         breakdown=.false.
 
         do inner_index=1,inner_limit
-            if(reduced_field)then
+            if(reduced_field.and.field_left_preconditioning)then
+                ax_value=0d0
+                ax_value(1:krylov_n)=krylov_basis(:,inner_index)
+                call recover_auxiliary(ax_value)
+                call csr_field_matvec(ax_value,work)
+                call apply_field_inverse(work(1:krylov_n),ax_value)
+                work=ax_value
+            elseif(reduced_field)then
                 call apply_field_preconditioner(krylov_basis(:,inner_index),ax_value)
                 preconditioned_basis(:,inner_index)=ax_value(1:krylov_n)
                 call csr_field_matvec(ax_value,work)
@@ -733,7 +766,16 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         if(reduced_field)call recover_auxiliary(x_value)
         call csr_matvec(x_value,ax_value)
         actual_residual=sqrt(sum(abs(ax_value-rhs_value)**2))/rhs_norm
-        converged=actual_residual<=quanboGmresTolerance
+        field_error_residual=0d0
+        if(field_left_preconditioning)then
+            residual=rhs_value-ax_value
+            call apply_field_inverse(residual(1:krylov_n),work)
+            field_error_residual=sqrt(sum(abs(work(1:krylov_n))**2)) &
+                /max(preconditioned_rhs_norm,tiny(1d0))
+            write(*,'(a,es12.4)')'GMRES normalized left field-error residual=',field_error_residual
+            flush(6)
+        endif
+        converged=actual_residual<=quanboGmresTolerance.and.field_error_residual<=quanboGmresTolerance
         if(region9AuditVariant==7)call region9_device_checkpoint(x_value,total_iterations,actual_residual)
         if(maxwellcount==0)then
             write(*,'(a,i4,a,i0,2(a,es12.4))') 'QuanBO-CYL GMRES progress mode ',m, &
@@ -1033,6 +1075,19 @@ contains
         write(*,'(a,i0,a,es12.4)')'ITERATIVE initial field loaded from step ',previous_iterations, &
             ', prior full residual=',previous_residual
         flush(6)
+    end subroutine
+
+    ! The inverse maps a Maxwell equation residual to electric-field units.
+    ! No auxiliary recovery is needed for this residual norm.  In left GMRES
+    ! the exact Schur operator still recovers all auxiliaries before its matvec.
+    subroutine apply_field_inverse(input_field,full_value)
+        implicit none
+        complex*16,intent(in)::input_field(krylov_n)
+        complex*16,intent(out)::full_value(A.n)
+        full_value=0d0
+        preconditioner_blocks(1)%rhs=input_field
+        call solve_preconditioner_block(1)
+        full_value(1:krylov_n)=preconditioner_blocks(1)%solution
     end subroutine
 
     subroutine apply_field_preconditioner(input_field,full_value)

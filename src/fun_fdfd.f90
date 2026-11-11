@@ -4100,11 +4100,21 @@ subroutine region9_compatible_antenna_source
 end subroutine region9_compatible_antenna_source
 
 subroutine region9_compatible_device_A
+    use the_whole_varibles,only:nr,nz,ep
+    implicit none
+    complex*16::variance_ep(nr,nz,2)
+    variance_ep(:,:,1)=ep(:,:,1)
+    variance_ep(:,:,2)=ep(:,:,9)
+    call region9_compatible_device_A_core(variance_ep)
+end subroutine region9_compatible_device_A
+
+subroutine region9_compatible_device_A_core(variance_ep)
     use the_whole_varibles, only: m,iswitch_wall_expansion,quanboOpenBoundary,iswitch_baffle, &
         switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant
     implicit none
+    complex*16,intent(in)::variance_ep(nr,nz,2)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
     integer :: cc(4),nc,ac(8),an,indices(2),np
     complex*16 :: cw(4),aw(8),wa(4),wb(4),pw(2),tensor(3,3),coef
@@ -4211,7 +4221,7 @@ subroutine region9_compatible_device_A
           if(c0==3)cc(2)=idx(ir0,iz0-1,c0)
           cw(1)=1d0;cw(2)=-1d0
           call expand(2,cc,cw,an,ac,aw)
-          coef=ep(ir0,iz0,3*(c0-1)+c0)-1d0
+          coef=variance_ep(ir0,iz0,(c0+1)/2)-1d0
           call outer(an,ac,aw,an,ac,aw,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)) &
               /node_pullback(c0,iz0)**2/12d0,.true.)
         enddo
@@ -4342,7 +4352,7 @@ contains
       end select
       call expand(n0,c,w0,n,cols,weights)
     end subroutine
-end subroutine region9_compatible_device_A
+end subroutine region9_compatible_device_A_core
 ! A closed type-11 winding with Jr=0 must satisfy im*Jtheta/r + Dz Jz=0.
 ! Keep the existing axial strip current and its peak-I normalisation; obtain
 ! the azimuthal winding/end-arc current on the actual staggered grid.
@@ -4614,7 +4624,9 @@ subroutine region9_device_schur_csr(field_csr)
     type(sparse_complex)::saved_field
     complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:)
     complex*16::tensor(3,3)
-    integer::rr,zz,a,b
+    integer::rr,zz,a,b,variance_status,variance_length
+    character*16::variance_env
+    complex*16::cold_variance(nr,nz,2)
     saved_ep=ep;saved_rhs=eq_b
     saved_field.n=A_helicon.n;saved_field.nzmax=A_helicon.nzmax
     call move_alloc(A_helicon.row,saved_field.row)
@@ -4633,7 +4645,20 @@ subroutine region9_device_schur_csr(field_csr)
         enddo
       enddo
     enddo
-    call region9_compatible_device_A
+    call get_environment_variable('VASIMR_PRECONDITIONER_COLD_VARIANCE',variance_env, &
+        length=variance_length,status=variance_status)
+    if(variance_status==0.and.variance_length>0.and.trim(variance_env)=='1')then
+        ! The true warm operator changes the node-mean susceptibility only;
+        ! its 1/12 subcell variance remains the original cold material term.
+        ! Match that principal high-gradient term in M, without changing A.
+        cold_variance(:,:,1)=saved_ep(:,:,1)
+        cold_variance(:,:,2)=saved_ep(:,:,9)
+        call region9_compatible_device_A_core(cold_variance)
+        write(*,*)'PRECONDITIONER: cold subcell variance retained; warm node-mean symbol only.'
+        flush(6)
+    else
+        call region9_compatible_device_A
+    endif
     field_csr.n=A_helicon.n;field_csr.nzmax=A_helicon.nzmax
     allocate(field_csr.row(field_csr.n+1),field_csr.col(field_csr.nzmax),field_csr.val(field_csr.nzmax))
     call coo_to_csr(A_helicon,field_csr)

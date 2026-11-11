@@ -554,6 +554,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     A_csr.n=A.n
     A_csr.nzmax=A.nzmax
     call coo_to_csr(A,A_csr)
+    if(reduced_field)call quanbo_release_coo_for_krylov(A,A_csr)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
     allocate(krylov_basis(krylov_n,quanboGmresRestart+1))
     right_preconditioning=iswitch_electron_landau==1 .or. quanboPhysicsLevel==3
@@ -755,6 +756,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     endif
 
     if(allocated(preconditioner_blocks))call release_block_preconditioner
+    if(reduced_field)call quanbo_restore_coo_from_csr(A,A_csr)
     deallocate(A_csr.row,A_csr.col,A_csr.val)
     deallocate(residual,work,ax_value,krylov_basis,hessenberg)
     if(allocated(preconditioned_basis))deallocate(preconditioned_basis)
@@ -4860,3 +4862,60 @@ logical function region9_kinetic_pml_covariant()
     endif
     region9_kinetic_pml_covariant=enabled
 end function
+
+! Drop redundant triplet capacity only after the exact solver CSR exists.
+! The operator, residual and preconditioner mathematics are unchanged.
+subroutine quanbo_release_coo_for_krylov(A,csr)
+    use types,only:sparse_complex
+    use the_whole_varibles,only:A_helicon
+    implicit none
+    type(sparse_complex),intent(inout)::A,csr
+    integer,allocatable::cols(:)
+    complex*16,allocatable::vals(:)
+    integer*8::freed,before
+    if(A.n<=A_helicon.n)error stop 236
+    freed=24_8*size(A.val,kind=8)
+    deallocate(A.row,A.col,A.val)
+    if(size(csr.col)>csr.nzmax)then
+        freed=freed+20_8*(size(csr.col,kind=8)-int(csr.nzmax,8))
+        allocate(cols(csr.nzmax),vals(csr.nzmax))
+        cols=csr.col(1:csr.nzmax);vals=csr.val(1:csr.nzmax)
+        call move_alloc(cols,csr.col);call move_alloc(vals,csr.val)
+    endif
+    before=size(A_helicon.val,kind=8)
+    call quanbo_compact_coo_storage(A_helicon)
+    freed=freed+24_8*(before-size(A_helicon.val,kind=8))
+    write(*,'(a,f12.3)')'ITERATIVE redundant COO/CSR storage released [MiB]=',dble(freed)/1048576d0
+    flush(6)
+end subroutine
+
+subroutine quanbo_compact_coo_storage(A)
+    use types,only:sparse_complex
+    implicit none
+    type(sparse_complex),intent(inout)::A
+    integer,allocatable::rows(:),cols(:)
+    complex*16,allocatable::vals(:)
+    integer::n
+    n=A.nzmax
+    if(size(A.col)<=n+1)return
+    allocate(rows(n+1),cols(n+1),vals(n+1));rows=0;cols=0;vals=0d0
+    rows(1:n)=A.row(1:n);cols(1:n)=A.col(1:n);vals(1:n)=A.val(1:n)
+    call move_alloc(rows,A.row);call move_alloc(cols,A.col);call move_alloc(vals,A.val)
+end subroutine
+
+subroutine quanbo_restore_coo_from_csr(A,csr)
+    use types,only:sparse_complex
+    implicit none
+    type(sparse_complex),intent(inout)::A
+    type(sparse_complex),intent(in)::csr
+    integer::row,first,last,n
+    if(allocated(A.row).or.allocated(A.col).or.allocated(A.val))error stop 236
+    if(A.n/=csr.n)error stop 236
+    n=csr.nzmax;A.nzmax=n
+    allocate(A.row(n+1),A.col(n+1),A.val(n+1));A.row=0;A.col=0;A.val=0d0
+    A.col(1:n)=csr.col(1:n);A.val(1:n)=csr.val(1:n)
+    do row=1,csr.n
+        first=csr.row(row);last=csr.row(row+1)-1
+        A.row(first:last)=row
+    enddo
+end subroutine

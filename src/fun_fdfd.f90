@@ -1161,10 +1161,11 @@ complex*16 function quanbo_pml_stretch(grid_coordinate)
     implicit none
     real*8, intent(in) :: grid_coordinate
     real*8 :: left_interface,right_interface,depth,sigma
-    logical, external :: quanbo_pml_enabled
+    logical, external :: quanbo_pml_enabled,region9_passive_termination
 
     quanbo_pml_stretch=(1.0d0,0.0d0)
     if(.not.quanbo_pml_enabled())return
+    if(region9_passive_termination())return
     left_interface=1.0d0+dble(quanboPmlEffectiveCells)
     right_interface=dble(nz-quanboPmlEffectiveCells)
     depth=0.0d0
@@ -4109,7 +4110,7 @@ subroutine region9_compatible_device_A
     complex*16 :: cw(4),aw(8),wa(4),wb(4),pw(2),tensor(3,3),coef
     complex*16,allocatable :: brhs(:)
     real*8 :: rw,zw,wt,rm,rm0,wr
-    complex*16,external :: quanbo_pml_stretch,quanbo_pml_inverse_stretch
+    complex*16,external :: quanbo_pml_stretch,quanbo_pml_inverse_stretch,region9_absorber_epsilon,region9_absorber_mu
     if(abs(m)/=1.or.(iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2).or. &
        iswitch_baffle/=0.or.switch_z_boundary/=1.or.rs/=0d0.or. &
        solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or.fdfdConservativeInterface/=0)then
@@ -4139,7 +4140,8 @@ subroutine region9_compatible_device_A
             do a=1,np
               brhs(indices(a))=brhs(indices(a))+conjg(pw(a))*wt*i*om*mu0*ja_m_nor(ir0,iz0,c0)*native_s(ir0,iz0,c0)
             enddo
-            call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0))
+            call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0) &
+                *region9_absorber_epsilon(dble(iz0)+merge(.5d0,0d0,c0==3)))
           endif
           if(.not.free(row0))then
             call setTriplet(row0,row0,dcmplx(1d0/dr**2,0d0),A_helicon)
@@ -4162,7 +4164,7 @@ subroutine region9_compatible_device_A
         else
           cc(3)=idx(ir0,iz0,3);cw(3)=i*dble(m)/r(ir0)
         endif
-        call curl_form(nc,cc,cw,rw*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0))
+        call curl_form(nc,cc,cw,rw*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0)/region9_absorber_mu(dble(iz0)+.5d0))
       enddo
     enddo
     do ir0=1,nr-1
@@ -4170,13 +4172,13 @@ subroutine region9_compatible_device_A
       do iz0=1,nz-1
         cc=(/idx(ir0,iz0,1),idx(ir0,iz0+1,1),idx(ir0,iz0,3),idx(ir0+1,iz0,3)/)
         cw=(/dcmplx(-1d0/dz,0d0),dcmplx(1d0/dz,0d0),dcmplx(1d0/dr,0d0),dcmplx(-1d0/dr,0d0)/)
-        call curl_form(4,cc,cw,rm*dr*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0))
+        call curl_form(4,cc,cw,rm*dr*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0)/region9_absorber_mu(dble(iz0)+.5d0))
       enddo
       do iz0=1,nz
         zw=dz;if(iz0==1.or.iz0==nz)zw=dz/2d0
         cc(1:3)=(/idx(ir0,iz0,2),idx(ir0+1,iz0,2),idx(ir0,iz0,1)/)
         cw(1:3)=(/dcmplx(-r(ir0)/(rm*dr),0d0),dcmplx(r(ir0+1)/(rm*dr),0d0),-i*dble(m)/rm/)
-        call curl_form(3,cc,cw,rm*dr*zw*quanbo_pml_stretch(dble(iz0)))
+        call curl_form(3,cc,cw,rm*dr*zw*quanbo_pml_stretch(dble(iz0))/region9_absorber_mu(dble(iz0)))
       enddo
     enddo
     ! Same point interpolation and physical volume as the independent J.E audit.
@@ -4889,3 +4891,70 @@ subroutine region9_response_from_field(A,x,rhs,path)
     write(*,'(a,i0,a,es12.4)')'DEPOSITION response restored; source iteration=',it,', full residual=',res
     flush(6)
 end subroutine
+
+logical function region9_passive_termination()
+    use the_whole_varibles,only:region9AuditVariant,quanboOpenBoundary
+    implicit none
+    logical,save::initialized=.false.,enabled=.false.
+    character*32::value
+    integer::status,nchar
+    if(.not.initialized)then
+        call get_environment_variable('VASIMR_PASSIVE_TERMINATION',value,length=nchar,status=status)
+        if(status==0.and.nchar>0)enabled=trim(value)=='1'
+        initialized=.true.
+    endif
+    region9_passive_termination=enabled.and.region9AuditVariant==7.and.quanboOpenBoundary==1
+end function
+
+complex*16 function region9_absorber_epsilon(x)
+    implicit none
+    real*8,intent(in)::x
+    real*8,external::region9_absorber_profile
+    region9_absorber_epsilon=dcmplx(1d0,region9_absorber_profile(x,1))
+end function
+
+complex*16 function region9_absorber_mu(x)
+    implicit none
+    real*8,intent(in)::x
+    real*8,external::region9_absorber_profile
+    region9_absorber_mu=dcmplx(1d0,region9_absorber_profile(x,2))
+end function
+
+real*8 function region9_absorber_profile(x,kind)
+    use the_whole_varibles,only:nz,quanboPmlEffectiveCells
+    use,intrinsic::ieee_arithmetic,only:ieee_is_finite
+    implicit none
+    real*8,intent(in)::x
+    integer,intent(in)::kind
+    logical,external::region9_passive_termination
+    logical,save::initialized=.false.
+    real*8,save::gamma(2)=(/1d7,10d0/)
+    real*8::depth
+    character*64::value
+    integer::status,nchar,io,k
+    region9_absorber_profile=0d0
+    if(.not.region9_passive_termination())return
+    if(.not.initialized)then
+        do k=1,2
+            if(k==1)then
+                call get_environment_variable('VASIMR_PASSIVE_EPS_IMAG',value,length=nchar,status=status)
+            else
+                call get_environment_variable('VASIMR_PASSIVE_MU_IMAG',value,length=nchar,status=status)
+            endif
+            if(status==0.and.nchar>0)then
+                read(value,*,iostat=io)gamma(k)
+                if(io/=0)error stop 219
+            endif
+            if(.not.ieee_is_finite(gamma(k)).or.gamma(k)<0d0)error stop 219
+        enddo
+        write(*,'(a,2es14.5)')'PASSIVE TERMINATION: real coordinates; max added Im(eps), Im(mu)=',gamma
+        initialized=.true.
+    endif
+    if(quanboPmlEffectiveCells<=0)return
+    depth=max((1d0+dble(quanboPmlEffectiveCells)-x)/dble(quanboPmlEffectiveCells), &
+        (x-dble(nz-quanboPmlEffectiveCells))/dble(quanboPmlEffectiveCells),0d0)
+    depth=min(1d0,depth)
+    ! Add positive isotropic loss to vacuum epsilon/mu, not multiply the
+    ! indefinite plasma tensor. Physical susceptibility and core are unchanged.
+    region9_absorber_profile=gamma(kind)*depth**4
+end function

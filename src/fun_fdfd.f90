@@ -275,8 +275,17 @@ subroutine maxwell_FDFD
         call set_eq_b
         call set_A
         call do_reallocate
-        call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
+        if(region9AuditVariant==7.and.quanboLinearSolver==2)then
+            call quanbo_complex_coo_gmres_solve(A_helicon,eq_xlast(m,:),eq_b)
+        else
+            call complex_coo_pardiso_solve(A_helicon,eq_xlast(m,:),eq_b)
+        endif
         call totalsolve
+        if(region9AuditVariant==7)then
+            A_quanbo=A_helicon
+            call region9_device_audit(eq_xlast(m,:))
+            deallocate(A_quanbo.row,A_quanbo.col,A_quanbo.val)
+        endif
         call record_region9_audit
         call record_region9_vacuum_operator
         if(fdfdConservativeInterface==1)call rf_record_conservative_balance

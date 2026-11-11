@@ -4192,7 +4192,8 @@ subroutine region9_compatible_device_A
             if(abs(coef)==0d0)cycle
             call interp(ir0,iz0,a,na,ca,wa)
             call interp(ir0,iz0,b,nb,cb,wb)
-            call outer(na,ca,wa,nb,cb,wb,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)))
+            call outer(na,ca,wa,nb,cb,wb,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)) &
+                /node_pullback(a,iz0)/node_pullback(b,iz0),.true.)
           enddo
         enddo
         ! Integrate the linear subcell reconstruction instead of sampling
@@ -4209,7 +4210,8 @@ subroutine region9_compatible_device_A
           cw(1)=1d0;cw(2)=-1d0
           call expand(2,cc,cw,an,ac,aw)
           coef=ep(ir0,iz0,3*(c0-1)+c0)-1d0
-          call outer(an,ac,aw,an,ac,aw,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0))/12d0)
+          call outer(an,ac,aw,an,ac,aw,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)) &
+              /node_pullback(c0,iz0)**2/12d0,.true.)
         enddo
       enddo
     enddo
@@ -4261,19 +4263,33 @@ contains
         enddo
       enddo
     end subroutine
-    subroutine outer(nu,cu,wu,nv,cv,wv,factor)
+    subroutine outer(nu,cu,wu,nv,cv,wv,factor,mapped)
       integer,intent(in)::nu,nv,cu(nu),cv(nv)
       complex*16,intent(in)::wu(nu),wv(nv),factor
+      logical,optional,intent(in)::mapped
       integer::u,v
+      complex*16::sf
       do u=1,nu
         do v=1,nv
-          call setTriplet(cu(u),cv(v),factor*conjg(wu(u))*wv(v)/rf_row_mass(cu(u)),A_helicon)
+          sf=1d0
+          if(present(mapped))then
+            if(mapped)sf=pullback(cu(u))*pullback(cv(v))
+          endif
+          call setTriplet(cu(u),cv(v),factor*conjg(wu(u))*wv(v)*sf/rf_row_mass(cu(u)),A_helicon)
         enddo
       enddo
     end subroutine
     ! Coordinate-transformed Maxwell Hodge stars: B transverse 1/s,
     ! B axial s; E cochain pullback D=(1,1,s). Analytic D on both sides
     ! continues the PML; conjugating s here would cancel its absorption.
+    ! Cold susceptibility is integrated in reference cochains.  At a node,
+    ! physical Ez=(T D_edge E)_z/s_node; analytic test and trial factors
+    ! are both retained, without conjugating the coordinate stretch.
+    complex*16 function node_pullback(comp,zz)
+      integer,intent(in)::comp,zz
+      node_pullback=1d0
+      if(comp==3)node_pullback=quanbo_pml_stretch(dble(zz))
+    end function
     complex*16 function native_s(rr,zz,comp)
       integer,intent(in)::rr,zz,comp
       native_s=quanbo_pml_stretch(dble(zz)+merge(.5d0,0d0,comp==3))

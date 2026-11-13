@@ -65,6 +65,7 @@ module the_whole_varibles
     ! Diagnostic branch: 0 preserves main; 1 removes only Region 9 div row;
     ! 2 uses curl-curl on Region 9; 3 also uses curl-curl in ordinary vacuum.
     integer :: region9AuditVariant=0
+    integer :: region9CutCellInterface=0
     Integer :: Region,jieshu,iswitch_output_Region,nzmax_pt=0
     Integer, allocatable :: FindRegion(:,:)
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max
@@ -589,13 +590,128 @@ contains
         particle_inside_wall=sqrt(x_query*x_query+y_query*y_query)<wall_radius(z_query)
     end function particle_inside_wall
 
+    pure logical function rf_step_cut_node(rr,zz)
+        integer,intent(in)::rr,zz
+        rf_step_cut_node=.false.
+        if(region9CutCellInterface/=1.or.region9AuditVariant/=7.or.iswitch_wall_expansion/=2)return
+        if(.not.allocated(nz_vac))return
+        rf_step_cut_node=zz==nz_vac(1).and.rr>=nrp_source.and.rr<=nrp_max
+    end function
+
+    pure subroutine rf_step_moments(rr,zz,volume,mean,covariance)
+        ! Physical r dr dz moments of the plasma part of a nodal cell.
+        ! Coordinates x=(rho-r_node)/dr and y=(zeta-z_node)/dz.
+        integer,intent(in)::rr,zz
+        real*8,intent(out)::volume,mean(2),covariance(2,2)
+        real*8::mom(6),xa,xb,ya,yb,ycut,rbound,ar(0:2),az(0:2)
+        integer::part
+        mom=0d0;mean=0d0;covariance=0d0;volume=0d0
+        ycut=(wall_expansion_z-z(zz))/dz
+        do part=1,2
+            ya=max(-.5d0,(z(1)-z(zz))/dz)
+            yb=min(.5d0,(z(nz)-z(zz))/dz)
+            if(part==1)then
+                yb=min(yb,ycut);rbound=rp_source
+            else
+                ya=max(ya,ycut);rbound=rp_max
+            endif
+            xa=max(-.5d0,-r(rr)/dr)
+            xb=min(.5d0,(rbound-r(rr))/dr,(r(nr)-r(rr))/dr)
+            if(xb<=xa.or.yb<=ya)cycle
+            ar(0)=r(rr)*(xb-xa)+dr*(xb**2-xa**2)/2d0
+            ar(1)=r(rr)*(xb**2-xa**2)/2d0+dr*(xb**3-xa**3)/3d0
+            ar(2)=r(rr)*(xb**3-xa**3)/3d0+dr*(xb**4-xa**4)/4d0
+            az(0)=yb-ya;az(1)=(yb**2-ya**2)/2d0;az(2)=(yb**3-ya**3)/3d0
+            mom=mom+(/ar(0)*az(0),ar(1)*az(0),ar(0)*az(1), &
+                ar(2)*az(0),ar(0)*az(2),ar(1)*az(1)/)
+        enddo
+        if(mom(1)<=0d0)return
+        volume=mom(1)*dr*dz;mean=mom(2:3)/mom(1)
+        covariance(1,1)=max(0d0,mom(4)/mom(1)-mean(1)**2)
+        covariance(2,2)=max(0d0,mom(5)/mom(1)-mean(2)**2)
+        covariance(1,2)=mom(6)/mom(1)-mean(1)*mean(2)
+        covariance(2,1)=covariance(1,2)
+    end subroutine
+
+    pure subroutine rf_material_trace(rr,zz,comp,n,columns,weights)
+        ! Volume-mean electric trace; normal Ez uses plasma-side edges at a shoulder.
+        integer,intent(in)::rr,zz,comp
+        integer,intent(out)::n,columns(2)
+        complex*16,intent(out)::weights(2)
+        integer::node
+        real*8::v,mean(2),cov(2,2)
+        node=(rr-1)*nz+zz;n=2;columns=0;weights=.5d0;mean=0d0
+        if(rf_step_cut_node(rr,zz))call rf_step_moments(rr,zz,v,mean,cov)
+        select case(comp)
+        case(1)
+            columns=(/3*node-2,3*(node-nz)-2/)
+            weights=(/dcmplx(.5d0+mean(1),0d0),dcmplx(.5d0-mean(1),0d0)/)
+            if(rr==1)then
+                columns=(/3*node-2,3*(node+nz)-2/)
+                weights=(/dcmplx(1.5d0,0d0),dcmplx(-.5d0,0d0)/)
+            endif
+        case(2)
+            n=1;columns(1)=3*node-1;weights(1)=1d0
+        case(3)
+            columns=(/3*node,3*(node-1)/)
+            if(zz==1)then
+                n=1;columns(1)=3*node;weights(1)=1d0
+            elseif(rf_step_cut_node(rr,zz))then
+                columns=(/3*node,3*(node+1)/)
+                weights=(/dcmplx(1.5d0-mean(2),0d0),dcmplx(mean(2)-.5d0,0d0)/)
+            endif
+        end select
+    end subroutine
+
+    pure subroutine rf_material_slope(rr,zz,comp,columns,weights)
+        integer,intent(in)::rr,zz,comp
+        integer,intent(out)::columns(2)
+        complex*16,intent(out)::weights(2)
+        integer::node
+        node=(rr-1)*nz+zz
+        if(comp==1)then
+            columns=(/3*node-2,3*(node-nz)-2/);weights=(/(1d0,0d0),(-1d0,0d0)/)
+        else
+            columns=(/3*node,3*(node-1)/);weights=(/(1d0,0d0),(-1d0,0d0)/)
+            if(rf_step_cut_node(rr,zz))then
+                columns=(/3*node,3*(node+1)/);weights=(/(-1d0,0d0),(1d0,0d0)/)
+            endif
+        endif
+    end subroutine
+
+    pure subroutine rf_cutcell_covariance_power(rr,zz,sigma,power)
+        integer,intent(in)::rr,zz
+        complex*16,intent(in)::sigma(3,3)
+        complex*16,intent(out)::power(3)
+        complex*16::slope(2)
+        real*8::v,mean(2),cov(2,2)
+        integer::a,b,ca,cb
+        call rf_step_moments(rr,zz,v,mean,cov)
+        slope(1)=e_m(rr,zz,1)-e_m(rr-1,zz,1)
+        slope(2)=e_m(rr,zz+1,3)-e_m(rr,zz,3)
+        power=0d0
+        do a=1,2
+            ca=2*a-1
+            do b=1,2
+                cb=2*b-1
+                power(ca)=power(ca)+pi*cov(a,b)*conjg(slope(a))*sigma(ca,cb)*slope(b)
+            enddo
+        enddo
+    end subroutine
+
     pure real*8 function plasma_node_area(ir_query,iz_query)
         implicit none
         integer, intent(in) :: ir_query,iz_query
+        real*8::cut_volume,cut_mean(2),cut_cov(2,2)
 
         plasma_node_area=0.0d0
         if(ir_query<1 .or. ir_query>nr .or. iz_query<1 .or. iz_query>nz)return
         if(.not.plasma_active_mask(ir_query,iz_query))return
+        if(rf_step_cut_node(ir_query,iz_query))then
+            call rf_step_moments(ir_query,iz_query,cut_volume,cut_mean,cut_cov)
+            plasma_node_area=2d0*pi*cut_volume/dz
+            return
+        endif
         if(ir_query==1)then
             plasma_node_area=pi*(0.5d0*dr)**2
         elseif(ir_query==nr_wall(iz_query))then
@@ -623,7 +739,12 @@ contains
 
         ! Deposition fields already contain the azimuthal 2*pi factor, so their
         ! integration measure is r dr dz = dV/(2*pi).
-        plasma_node_rz_weight=plasma_node_volume(ir_query,iz_query)/(2.0d0*pi)
+        if(region9CutCellInterface==1.and.region9AuditVariant==7)then
+            plasma_node_rz_weight=plasma_node_area(ir_query,iz_query)*dz/(2d0*pi)
+            if(iz_query==1.or.iz_query==nz)plasma_node_rz_weight=.5d0*plasma_node_rz_weight
+        else
+            plasma_node_rz_weight=plasma_node_volume(ir_query,iz_query)/(2.0d0*pi)
+        endif
     end function plasma_node_rz_weight
     ! A single interpolation and its volume adjoint are shared by Maxwell,
     ! the kinetic response and J.E. Validated scope: m=0 cylindrical PEC box.

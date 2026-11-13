@@ -4421,7 +4421,6 @@ subroutine quanbo_assemble_paper_eplus_matrix
             enddo
         enddo
     enddo
-    call region9_apply_dtn_window(A_quanbo)
     call findnzmax(A_quanbo)
 end subroutine quanbo_assemble_paper_eplus_matrix
 

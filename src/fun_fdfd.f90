@@ -73,7 +73,7 @@ subroutine fdfd_ini
     read(nmlid, nml=fdfdConfig)
     close(nmlid)
 
-    if(region9CutCellInterface<0.or.region9CutCellInterface>4)error stop 250
+    if(region9CutCellInterface<0.or.region9CutCellInterface>6)error stop 250
     if(region9CutCellInterface>0)then
         if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0)then
             write(*,*)'FATAL: cut-cell shoulder requires compatible variant 7, PEC, and step geometry.'
@@ -2158,7 +2158,7 @@ subroutine ptotalsolve
                 endif
             enddo
         endif
-        if(region9CutCellInterface==4)then
+        if(region9CutCellInterface>=4)then
           old_component=real(subcell_power,8)
           do ndirec1=1,3
            do ndirec2=1,3
@@ -3953,7 +3953,7 @@ end subroutine record_region9_vacuum_operator
 subroutine region9_compatible_cold_A
     use the_whole_varibles, only: m,iswitch_wall_expansion,quanboOpenBoundary,iswitch_baffle, &
         switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
-        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi, &
+        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass
     implicit none
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4176,7 +4176,7 @@ end subroutine region9_compatible_device_A
 subroutine region9_compatible_device_A_core(variance_ep)
     use the_whole_varibles, only: m,iswitch_wall_expansion,quanboOpenBoundary,iswitch_baffle, &
         switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
-        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi, &
+        A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface
     implicit none
@@ -4216,7 +4216,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
             do a=1,np
               brhs(indices(a))=brhs(indices(a))+conjg(pw(a))*wt*i*om*mu0*ja_m_nor(ir0,iz0,c0)*native_s(ir0,iz0,c0)
             enddo
-            if(region9CutCellInterface/=4)call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0) &
+            if(region9CutCellInterface<4)call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0) &
                 *region9_absorber_epsilon(dble(iz0)+merge(.5d0,0d0,c0==3)))
           endif
           if(.not.free(row0))then
@@ -4257,9 +4257,8 @@ subroutine region9_compatible_device_A_core(variance_ep)
         call curl_form(3,cc,cw,rm*dr*zw*quanbo_pml_stretch(dble(iz0))/region9_absorber_mu(dble(iz0)))
       enddo
     enddo
-    if(region9CutCellInterface==4)then
-        call cell_material
-    else
+    if(region9CutCellInterface>=4)call cell_material
+    if(region9CutCellInterface/=4)then
     ! Same point interpolation and physical volume as the independent J.E audit.
     ! Use ep-I so the saved ep=I diagnostic genuinely has zero material action.
     do ir0=1,nr-1
@@ -4270,6 +4269,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
           do b=1,3
             coef=ep(ir0,iz0,3*(a-1)+b)
             if(a==b)coef=coef-1d0
+            if(region9CutCellInterface>=5)coef=i*si_species(ir0,iz0,1,a,b)/(epson0*om)
             if(abs(coef)==0d0)cycle
             call interp(ir0,iz0,a,na,ca,wa)
             call interp(ir0,iz0,b,nb,cb,wb)
@@ -4297,6 +4297,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
               if(aa/=bb)iv=merge(3,4,aa==1)
               coef=variance_ep(ir0,iz0,iv)
               if(aa==bb)coef=coef-1d0
+              if(region9CutCellInterface>=5)coef=i*si_species(ir0,iz0,1,ia,ib)/(epson0*om)
               call outer(an,ac,aw,bn,bc,bw,-omc2*wt*coef*cut_cov(aa,bb),.true.)
             enddo
           enddo
@@ -4310,6 +4311,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
           cw(1)=1d0;cw(2)=-1d0
           call expand(2,cc,cw,an,ac,aw)
           coef=variance_ep(ir0,iz0,(c0+1)/2)-1d0
+          if(region9CutCellInterface>=5)coef=i*si_species(ir0,iz0,1,c0,c0)/(epson0*om)
           call outer(an,ac,aw,an,ac,aw,-omc2*wt*coef*quanbo_pml_stretch(dble(iz0)) &
               /node_pullback(c0,iz0)**2/12d0,.true.)
         enddo
@@ -4342,10 +4344,19 @@ contains
            do a=1,3
             do b=1,3
              do t=1,4
-              tensor(a,b)=tensor(a,b)+nw(t)*ep(ra(t),za(t),3*(a-1)+b)
+              if(region9CutCellInterface>=5)then
+                tensor(a,b)=tensor(a,b)+nw(t)*i*si_species(ra(t),za(t),2,a,b)/(epson0*om)
+              else
+                tensor(a,b)=tensor(a,b)+nw(t)*ep(ra(t),za(t),3*(a-1)+b)
+              endif
              enddo
             enddo
            enddo
+           if(region9CutCellInterface>=5)then
+            do a=1,3
+             tensor(a,a)=tensor(a,a)+1d0
+            enddo
+           endif
           else
            do a=1,3
             tensor(a,a)=1d0
@@ -4760,7 +4771,7 @@ subroutine region9_device_audit(solution)
         enddo
       enddo
     enddo
-    if(region9CutCellInterface==4)then
+    if(region9CutCellInterface>=4)then
       call region9_cell_cold_power(cell_species,cell_component,.false.)
       qpower=cell_species
       do sp=1,2
@@ -4786,15 +4797,16 @@ end subroutine region9_device_audit
 ! full residual gate are untouched; this changes convergence, not the model.
 subroutine region9_device_schur_csr(field_csr)
     use types,only:sparse_complex
-    use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask
+    use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask,region9CutCellInterface
     implicit none
     type(sparse_complex),intent(out)::field_csr
     type(sparse_complex)::saved_field
-    complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:)
+    complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:),node_delta(:,:,:)
     complex*16::tensor(3,3)
     integer::rr,zz,a,b,variance_status,variance_length
     character*16::variance_env
     complex*16::cold_variance(nr,nz,4)
+    logical,external::quanbo_paper_is_interior,quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     saved_ep=ep;saved_rhs=eq_b
     saved_field.n=A_helicon.n;saved_field.nzmax=A_helicon.nzmax
     call move_alloc(A_helicon.row,saved_field.row)
@@ -4815,7 +4827,29 @@ subroutine region9_device_schur_csr(field_csr)
     enddo
     call get_environment_variable('VASIMR_PRECONDITIONER_COLD_VARIANCE',variance_env, &
         length=variance_length,status=variance_status)
-    if(variance_status==0.and.variance_length>0.and.trim(variance_env)=='1')then
+    if(region9CutCellInterface>=4)then
+        ! A retains the cold cell Hodge plus a NODE warm delta. M must retain
+        ! the same high-gradient cold principal part, not spread warm delta
+        ! into a cell mass that is absent from the assembled Schur operator.
+        node_delta=ep-saved_ep
+        ep=saved_ep
+        call region9_compatible_device_A
+        do rr=1,nr
+          do zz=1,nz
+            if(rr==1)then
+              if(region9CutCellInterface==6)node_delta(rr,zz,:)=0d0
+              if(.not.(quanbo_paper_axis_is_plasma(zz).and.quanbo_paper_axis_mode_active(zz))) &
+                node_delta(rr,zz,:)=0d0
+            elseif(.not.quanbo_paper_is_interior(rr,zz))then
+              node_delta(rr,zz,:)=0d0
+            endif
+          enddo
+        enddo
+        call region9_add_node_delta_mass(node_delta)
+        deallocate(node_delta)
+        write(*,*)'PRECONDITIONER: exact cold cell Hodge plus local NODE warm delta; A unchanged.'
+        flush(6)
+    elseif(variance_status==0.and.variance_length>0.and.trim(variance_env)=='1')then
         ! The true warm operator changes the node-mean susceptibility only;
         ! its 1/12 subcell variance remains the original cold material term.
         ! Match that principal high-gradient term in M, without changing A.
@@ -5157,14 +5191,14 @@ end function
 
 subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
-        m,outputDir,om,epson0,mu0,i_now,r,z
+        m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
     real*8,allocatable::qp(:,:,:,:)
     complex*16,allocatable::egout(:,:,:,:)
     integer::rr,zz,gx,gy,gq,cols(8),ra(4),za(4),a,b,k,t,sp,ri,zi,node,u
-    real*8::xi,eta,nw(4),volume,vnode,pcomp(3),g(2)
+    real*8::xi,eta,nw(4),volume,vnode,pcomp(3),g(2),ion_component(nr,nz,3)
     complex*16::shape(3,8),ef(3),tensor(3,3),current(3)
     logical::inside
     character*32::mode_text
@@ -5191,6 +5225,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
         ri=rr;if(xi>.5d0)ri=rr+1
         zi=zz;if(eta>.5d0)zi=zz+1
         do sp=1,2
+         if(region9CutCellInterface>=5.and.sp==1)cycle
          tensor=0d0
          do t=1,4
           tensor=tensor+nw(t)*si_species(ra(t),za(t),sp,:,:)
@@ -5213,6 +5248,11 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
       node_component(rr,zz,:)=node_component(rr,zz,:)/vnode
      enddo
     enddo
+    if(region9CutCellInterface>=5)then
+      call region9_ion_node_power(ion_component)
+      node_species(:,:,1)=sum(ion_component,dim=3)
+      node_component=node_component+ion_component
+    endif
     if(write_output)then
       write(mode_text,'(i0)')m
       open(newunit=u,file=trim(outputDir)//'material_cell_gauss_m'//trim(mode_text)//'.bin', &
@@ -5221,5 +5261,92 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
       write(u)om,epson0,mu0,i_now
       write(u)r,z,qp,egout
       close(u);deallocate(qp,egout)
+      if(region9CutCellInterface>=5)then
+        open(newunit=u,file=trim(outputDir)//'material_ion_cold_node_m'//trim(mode_text)//'.bin', &
+          access='stream',form='unformatted',status='new')
+        write(u)nr,nz,m
+        write(u)node_species(:,:,1)
+        close(u)
+      endif
     endif
+end subroutine
+
+subroutine region9_add_node_delta_mass(delta_ep)
+    use the_whole_varibles,only:nr,nz,om,epson0,mu0,pi,dz,A_helicon, &
+        rf_material_trace,rf_row_mass,plasma_node_area
+    implicit none
+    complex*16,intent(in)::delta_ep(nr,nz,9)
+    integer::rr,zz,a,b,na,nb,ca(4),cb(4),u,v
+    complex*16::wa(4),wb(4),factor
+    real*8::volume
+    do rr=1,nr-1
+     do zz=1,nz
+      volume=plasma_node_area(rr,zz)*dz/(2d0*pi)
+      if(volume<=0d0)cycle
+      do a=1,3
+       call projected_trace(rr,zz,a,na,ca,wa)
+       do b=1,3
+        factor=-om*om*epson0*mu0*volume*delta_ep(rr,zz,3*(a-1)+b)
+        if(abs(factor)==0d0)cycle
+        call projected_trace(rr,zz,b,nb,cb,wb)
+        do u=1,na
+         do v=1,nb
+          call setTriplet(ca(u),cb(v),factor*conjg(wa(u))*wb(v)/rf_row_mass(ca(u)),A_helicon)
+         enddo
+        enddo
+       enddo
+      enddo
+     enddo
+    enddo
+    call findnzmax(A_helicon)
+contains
+    subroutine projected_trace(rr,zz,comp,n,cols,weights)
+      integer,intent(in)::rr,zz,comp
+      integer,intent(out)::n,cols(4)
+      complex*16,intent(out)::weights(4)
+      integer::n0,c0(2),k,t,nt,ct(2)
+      complex*16::w0(2),wt(2)
+      call rf_material_trace(rr,zz,comp,n0,c0,w0)
+      n=0;cols=0;weights=0d0
+      do k=1,n0
+       call region9_device_trace(c0(k),nt,ct,wt)
+       do t=1,nt
+        n=n+1;if(n>4)error stop 251
+        cols(n)=ct(t);weights(n)=w0(k)*wt(t)
+       enddo
+      enddo
+    end subroutine
+end subroutine
+
+subroutine region9_ion_node_power(component)
+    use the_whole_varibles,only:nr,nz,e_m,e_int,si_species,pi, &
+        plasma_node_rz_weight,rf_step_cut_node,rf_cutcell_covariance_power
+    implicit none
+    real*8,intent(out)::component(nr,nz,3)
+    real*8::variance(3)
+    complex*16::covpower(3)
+    integer::rr,zz,a,b
+    component=0d0
+    do rr=1,nr-1
+     do zz=1,nz
+      if(plasma_node_rz_weight(rr,zz)<=0d0)cycle
+      do a=1,3
+       do b=1,3
+        component(rr,zz,a)=component(rr,zz,a)+pi*real(conjg(e_int(rr,zz,a))* &
+          si_species(rr,zz,1,a,b)*e_int(rr,zz,b),8)
+       enddo
+      enddo
+      if(rf_step_cut_node(rr,zz))then
+        call rf_cutcell_covariance_power(rr,zz,si_species(rr,zz,1,:,:),covpower)
+        component(rr,zz,:)=component(rr,zz,:)+real(covpower,8)
+      else
+        variance=0d0
+        if(rr>1)variance(1)=abs(e_m(rr,zz,1)-e_m(rr-1,zz,1))**2/12d0
+        if(zz>1)variance(3)=abs(e_m(rr,zz,3)-e_m(rr,zz-1,3))**2/12d0
+        do a=1,3
+         component(rr,zz,a)=component(rr,zz,a)+pi*real(si_species(rr,zz,1,a,a),8)*variance(a)
+        enddo
+      endif
+     enddo
+    enddo
 end subroutine

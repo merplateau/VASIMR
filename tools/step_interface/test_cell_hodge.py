@@ -1,6 +1,6 @@
 from pathlib import Path
 import subprocess,json,hashlib,tempfile,platform,os,shutil
-R=Path(__file__).resolve().parents[2];C=R/'src';temporary=tempfile.TemporaryDirectory(prefix='vasimr-hodge-');T=Path(temporary.name)
+R=Path(__file__).resolve().parents[2];C=R/'src';temporary=tempfile.TemporaryDirectory(prefix='vasimr-matched-');T=Path(temporary.name)
 h=(C/'hypic.f90').read_text();(T/'modules_only.f90').write_text(h[:h.index('Program hypic')])
 f=(C/'fun_fdfd.f90').read_text();pieces=[]
 for name in ['region9_compatible_device_A','region9_compatible_device_A_core','region9_device_trace','region9_device_eplus_trace']:
@@ -87,6 +87,14 @@ e_m(rr,zz,comp)=x(node)
 enddo
 enddo
 enddo
+do zz=2,nz-1
+x(3*zz-1)=i*dble(m)*(1.5d0*x(3*zz-2)-.5d0*x(3*(nz+zz)-2))
+e_m(1,zz,2)=x(3*zz-1)
+enddo
+do rr=2,nr-1
+node=3*((rr-1)*nz+nz)
+x(node)=x(node-3);e_m(rr,nz,3)=x(node)
+enddo
 av=0d0
 do k=1,A_helicon.nzmax
 av(A_helicon.row(k))=av(A_helicon.row(k))+A_helicon.val(k)*x(A_helicon.col(k))
@@ -162,6 +170,40 @@ if(err>1d-10.or.abs(quadpower-expected)/expected>1d-12.or.adjerr>1d-13)error sto
 ! A half cell has centroid 1/4 and axial variance 1/48.
 call rf_step_moments(6,5,v,mean,cov)
 if(abs(mean(2)-.25d0)>1d-12.or.abs(cov(2,2)-1d0/48d0)>1d-12)error stop 4
+! Verify the added local NODE Schur mass with the actual row weighting.
+av=ax;ep=0d0;expected=0d0
+do rr=1,nr-1
+do zz=2,nz-1
+ if(.not.plasma_active_mask(rr,zz))cycle
+ do a=1,3
+ do b=1,3
+ ep(rr,zz,3*(a-1)+b)=i*H(a,b)
+ enddo
+ enddo
+ do comp=1,3
+ call rf_material_trace(rr,zz,comp,ntrace,ct,trace)
+ eavg(comp)=sum(trace(1:ntrace)*x(ct(1:ntrace)))
+ enddo
+ expected=expected+plasma_node_area(rr,zz)*dz/(2d0*pi)*real(sum(conjg(eavg)*matmul(H,eavg)),8)
+enddo
+enddo
+call region9_add_node_delta_mass(ep)
+ax=0d0
+do k=1,A_helicon.nzmax
+ ax(A_helicon.row(k))=ax(A_helicon.row(k))+A_helicon.val(k)*x(A_helicon.col(k))
+enddo
+work=0d0
+do rr=1,nr
+ do zz=1,nz
+  do comp=1,3
+   node=3*((rr-1)*nz+zz)-3+comp
+   work=work+conjg(x(node))*rf_row_mass(node)*(ax(node)-av(node))
+  enddo
+ enddo
+enddo
+err=abs(-aimag(work)-expected)/expected
+write(*,*)'Actual local NODE Schur mass / independent point energy relative error',err
+if(err>1d-10)error stop 7
 write(*,*)'ALL CELL HCURL MATRIX / POWER TESTS PASSED'
 end program
 ''')

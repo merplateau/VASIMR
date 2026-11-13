@@ -4329,6 +4329,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     do node_ir=merge(1,2,region9AuditVariant==7),nr-1
         do node_iz=1,nz
             if(node_ir==1)then
+                if(region9CutCellInterface==6)cycle
                 if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
                 if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
             elseif(.not.quanbo_level2_is_interior(node_ir,node_iz))then
@@ -4452,6 +4453,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     do node_ir=1,nr-1
         do node_iz=1,nz
             if(node_ir==1)then
+                if(region9CutCellInterface==6)cycle
                 if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
                 if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
             elseif(.not.quanbo_paper_is_interior(node_ir,node_iz))then
@@ -4573,7 +4575,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
             ptotal_m(m)=ptotal_m(m)+node_power
         enddo
     enddo
-    if(region9CutCellInterface==4)then
+    if(region9CutCellInterface>=4)then
       write(cell_mode,'(i0)')m
       open(newunit=cell_u,file=trim(outputDir)//'material_warm_node_m'//trim(cell_mode)//'.bin', &
         access='stream',form='unformatted',status='new')

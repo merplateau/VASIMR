@@ -152,3 +152,38 @@ Use raw Gauss work for scientific cell profiles, not this visualization export.
 The actual assembled cell mass and cold power export pass independent Gauss
 checks; old E+ traces are checked separately. Production cold/reference and
 warm/full-case validation remains pending until recorded numerical runs.
+
+## Coupled cold/warm consistency and axis material control (v6.1.30)
+
+The full181x301 selector4 m=-1 solve converged and closed global power but
+showed a large unphysical axis cancellation (axis ion total about -1.0185W,
+source only .0902W). It is NOT accepted. The m=+1 inactive-axis helicity
+was much less affected. Cold and coarse m=+1 checks alone were insufficient.
+
+Explicit5 retains electron/vacuum Hcurl cell integration, and retains the
+EXACT prior nodal cold ion mean+covariance and its matching warm delta. This
+avoids subtracting a nodal cold E+ term from a different cell ion mass.
+Its actual ion action matches the previous selector3 ion action to3.3e-16.
+Explicit6 additionally treats the kinetic axis as the existing zero-measure
+constraint boundary: W keeps its finite/even regularity equation; the RF
+material feedback and cold subtraction on that boundary are both excluded.
+The axis W equation has no RF source, so a positive-measure material feedback
+there was one-sided. Interior warm input/output and signed powers remain
+paired. This is a numerical axis-closure control; no PEC or particle boundary
+is changed. An omitted warm-axis nodal area is O(dr^2), to be assessed under
+refinement. Never interpret this as proof of complete 2D convergence.
+
+For5/6 raw cell power contains the electron channel only. Raw
+material_ion_cold_node_mN.bin adds int32(nr,nz,m)+real nodal ion cold work,
+in the compatible azimuth-integrated density convention. Combine that signed
+nodal cold work and material_warm_node for physical ion slab integration.
+Compatible nodal export and material_quadrature still reproduce the complete
+physical cold+warm work. Gauss field/power output and all signed values remain
+available, without curve filtering or clipping.
+
+The local-symbol preconditioner is separately corrected: actual cold cell/
+ion-node matrix plus a NODE warm delta on the actual kinetic material domain.
+It no longer spreads a node-only warm correction into the entire cell mass.
+This preconditioning change alone leaves A unchanged; controls5/6 do change
+A explicitly as above. The original0..3 controls and historical tags remain.
+Production/full-case validation is pending, defaults and paper remain0.

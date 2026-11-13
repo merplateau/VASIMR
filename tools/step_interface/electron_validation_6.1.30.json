@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "actual_production_cell_mass_assembly_tested": true,
+  "independent_gauss_integration": true,
+  "primal_cell_basis_and_PEC_projection": true,
+  "actual_cold_power_export_tested": true,
+  "stdout": " actual material operator / independent Gauss relative error   1.2554215027981310E-014\n cold cell power export / independent Gauss relative error   1.5125560274676276E-016\n E+ trace regression is recorded separately in trace_validation.json\n Actual local NODE Schur mass / independent point energy relative error   1.7580231853331387E-015\n ALL CELL HCURL MATRIX / POWER TESTS PASSED\n",
+  "source_sha256": {
+    "hypic.f90": "0b3cbbc55e9d71b09c2f3026b58ec6cdb0a197e385bc937e00be0a8638c1507c",
+    "fun_ini.f90": "b6e862dda13e54dea56577f4f71d68740ec947d5fa0e7777f49d54310424c6c8",
+    "fun_fdfd.f90": "e006eb52541cbfcd2c4202d90bfa19e3d230775b6e9b904cea495c5a1c1ed45d",
+    "fun_quanbo_cyl.f90": "c7f991370ba0933cf144254e54bae14fc5a32cb7dbdc105e1e6d051ec4c9537d"
+  }
+}

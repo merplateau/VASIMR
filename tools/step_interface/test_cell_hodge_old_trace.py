@@ -1,6 +1,6 @@
 from pathlib import Path
 import subprocess,json,hashlib,tempfile,platform,os,shutil
-R=Path(__file__).resolve().parents[2];C=R/'src';temporary=tempfile.TemporaryDirectory(prefix='vasimr-hodge-');T=Path(temporary.name)
+R=Path(__file__).resolve().parents[2];C=R/'src';temporary=tempfile.TemporaryDirectory(prefix='vasimr-matched-');T=Path(temporary.name)
 h=(C/'hypic.f90').read_text();(T/'modules_only.f90').write_text(h[:h.index('Program hypic')])
 f=(C/'fun_fdfd.f90').read_text();pieces=[]
 for name in ['region9_compatible_device_A','region9_compatible_device_A_core','region9_device_trace','region9_device_eplus_trace']:

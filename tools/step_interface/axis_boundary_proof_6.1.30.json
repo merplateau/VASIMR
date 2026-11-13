@@ -1,0 +1,6 @@
+{
+  "passed": true,
+  "auxiliary_pole_and_Helmholtz_boundary_prefix_unchanged": true,
+  "prefix_sha256": "d3f30e3dc8ebed453d0b8f2e8a18029f479d89c242de6be94b88c104e6fbbe78",
+  "scope": "Controls5/6 change material coupling explicitly; W axis regularity/PDE blocks retained."
+}

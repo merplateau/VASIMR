@@ -1,0 +1,51 @@
+{
+  "purpose": "Axial refinement of the interface comparison at fixed nr61; supplementary to SAME181x301 production case.",
+  "profiles": "Original immutable PIC profiles; radial every-third original sample, axial piecewise-linear interpolation; all original shared nodes retained exactly. B0 retains production E12.4 resource precision.",
+  "original_sha256": {
+    "B0.dat": "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b",
+    "density.dat": "c3dfa54c839232dd2ff81ba1825ceef0358becbd653c6dc80efd053894504f54",
+    "moments.dat": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+  },
+  "files": [
+    {
+      "path": "6.1.27@6.nml",
+      "sha256": "c4059785fe138c054185ac54acd4310dfe861d4721f31b0e3120cec7390b507e"
+    },
+    {
+      "path": "6.1.27@7.nml",
+      "sha256": "6773d98c90534776a1f9f2b25ca140041805ea4001c0735b3d301904f5f6de1e"
+    },
+    {
+      "path": "6.1.27@8.nml",
+      "sha256": "14f6f2ba1a038652c52be35918d09da16033b003d734cd0db05cd007875fef86"
+    },
+    {
+      "path": "6.1.27@9.nml",
+      "sha256": "bf240c50cf525e5d33743eb806cf7a18d54843111e6c86c79ec117eaffe97cac"
+    },
+    {
+      "path": "nz301/B0.dat",
+      "sha256": "a89e90730a200562b69da4272a8b5774b1b8141c1bc66455bb40902059ee9835"
+    },
+    {
+      "path": "nz301/density.dat",
+      "sha256": "ca1ae000b5c532d621c899423b2cb1de9dd54a6bfa2a3b332d0c3f17d87beb8b"
+    },
+    {
+      "path": "nz301/moments.dat",
+      "sha256": "a9f5be0d9469658437b4c5ab78adee248e42f09ca392fe0afaa889d95f1fec62"
+    },
+    {
+      "path": "nz601/B0.dat",
+      "sha256": "5c8385051d38c6888816d576e1934f71c795d17404ca80c0284db8436aa4c988"
+    },
+    {
+      "path": "nz601/density.dat",
+      "sha256": "a3916b4a788e1a0b73491025d60917e2033f9dd08860fdce86f62df79cd2e2ee"
+    },
+    {
+      "path": "nz601/moments.dat",
+      "sha256": "6f28879816d4a785ca0b5ad1f66147961e6f03891d2f3a9652f234356a052a5e"
+    }
+  ]
+}

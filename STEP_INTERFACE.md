@@ -1,0 +1,90 @@
+# Cut-cell shoulder control (v6.1.27)
+
+The current committed PEC reference is 5760804 (v6.1.25). Its explicit-PEC
+scientific references are 6.1.24@1/2. Historical inputs/results stay immutable.
+
+region9CutCellInterface=1 is an explicit numerical control for compatible
+variant7, step geometry2 and PEC. The default0 retains the old operator.
+This patch changes the expansion plane only: it retains the existing radial
+closure and bulk stencils. It restores the complete cold tensor at the axial
+shoulder, computes exact plasma r dr dz volume/centroid/covariance of the
+half and L-shaped nodal cells, and uses plasma-side axial Ez reconstruction.
+The same mean trace/mass drives the ion E+ system and its power-adjoint
+injection. The full rr/zz/rz/zr cold covariance is retained in the material
+matrix and the cold-variance preconditioner. Species deposition and the
+independent quadrature output use this same covariance. No curve filtering
+or replacement of native solved samples is performed.
+
+At affected nodes compatible N is the plasma-volume mean, not the old
+cross-interface midpoint field. Compatible pm includes internal cut fractions;
+its historical endpoint convention is unchanged (axial trapezoid integration).
+Compare native E and physical integrals when assessing the new solution.
+
+Run python tools/step_interface/test_cutcell.py with gfortran for a focused
+cold-material test using the ACTUAL assembly, independent rectangular Gauss
+integration, half-cell moments, L-corner cross moments and E+ mean traces.
+Its small geometry stubs are only unit-test support, not a replacement solver.
+Production builds and solves continue to use Intel ifx and MKL.
+
+Examples: @1 is the unchanged small reference, @2 corrected small reference,
+@3 corrected finite-flow m=-1, @4 corrected finite-flow m=+1. Physical inputs,
+antenna1A/560kHz and raw residual1e-6 for full cases match the PEC reference.
+Validation/audit: D:/Data/resource/vasimr_interface_20261113. This is a
+candidate numerical correction; release status depends on the recorded full
+field, signed deposition, power and mesh-comparison results.
+
+Initialization note: solver/PEC controls are validated after fdfdConfig; geometry is validated only after grid_ini reads gridConfig. v6.1.26 shoulder runs stopped at an early guard and are not numerical references.
+
+## Same-case production comparison (completed)
+
+The 181x301 finite-flow PEC VASIMR comparison is 6.1.24@1/2 versus
+6.1.27@3/4, with unchanged background/source/antenna/current/frequency and
+identical archived initial guesses. The unchanged small flag0 result is
+byte-identical to the archived reference. Raw residuals for new full modes
+are 9.7234431e-8 and 8.5175861e-8 (89/87 iterations).
+
+Summed ion power: 68.6926553 -> 68.1055209 mW.
+Summed electron power: 48.3126195 -> 47.7811592 mW.
+Summed source: 117.0052463 -> 115.8867130 mW.
+Source-minus-species errors: -5.1936e-9 and +3.8125e-8 W.
+Independent cold-electron conductivity and cut covariance reconstruction,
+exact cut volume/centroid checks, native source integration, species work,
+background identity, and PEC traces all passed.
+
+LOCAL FIX NOT ACCEPTED: the shoulder electron peak decreases, but an
+adjacent upstream peak remains. Combined electron line power at z=.21 is
+.209489594 -> .098732855 W/m. Do not describe the interface artifact as
+resolved or enable this candidate by default. Weighted complex native E
+changes are substantial (47.77% / 61.98%), while B relative L2 changes are
+0.258% / 0.983%; global power agreement alone is insufficient.
+The existing radial zero-normal-current projection has deliberately been
+retained. Its compatibility with the revised axial shoulder/corner needs
+separate physical and discrete analysis; current tests do not establish a
+unique explanation for the remaining corner enhancement.
+
+The manuscript/reference cases retain their original settings. Candidate
+new examples explicitly select region9CutCellInterface=1; omitted selector
+still means0. Figures and detailed reports are under the VPaper project:
+output/vasimr_interface_20261113. Inputs, hashes and native results are
+archived at D:/Data/resource/vasimr_interface_20261113.
+
+## Supplementary axial refinement (completed)
+
+Finite-flow m=+1, fixed nr61, nz301 versus601; old and candidate paired on
+each grid, same frozen-profile interpolant (radial every third original
+sample, axial piecewise-linear, original shared nodes retained exactly).
+This is a supplementary cohort, not a substitute for the full181x301 case.
+All four solves passed raw residual, PEC and integrated-power checks.
+
+The new upstream peak remains one axial grid point before the expansion:
+z=.206666667 -> .208333333 m, height .03957569 -> .04159979 W/m.
+Its excess over the neighboring linear background times dz decreases
+6.2159231e-5 -> 3.4399551e-5 W. The fixed [.19,.23] m electron power changes
+.92312188 -> .90335818 mW (2.14%). The old treatment gives
+.93353772 -> .91272242 mW (2.23%). Two axial levels at fixed radial grid do
+not establish full 2D convergence or distinguish all physical corner effects.
+They confirm that this candidate has not eliminated the grid-localized peak.
+Do not smooth/omit that sample in figures or promote the selector to default1.
+
+Machine-readable validation is tools/step_interface/validation_6.1.27.json.
+The negative local result is preserved alongside successful consistency tests.

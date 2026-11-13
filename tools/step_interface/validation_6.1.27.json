@@ -1,0 +1,291 @@
+{
+  "baseline_commit": "5760804d71813630373798fe4b09cbdfcd6ffbc4",
+  "implementation_commits": [
+    "f2399b9e6d304574abcd008d18c2a5f1239ddac6",
+    "2958017925d7c6d87f0cda3c3c22c03cef3eb378"
+  ],
+  "full_same_case_checks_passed": true,
+  "old_path_bitwise_regression_passed": true,
+  "raw_residuals": [
+    9.723443125039465e-08,
+    8.517586140092455e-08
+  ],
+  "iterations": [
+    89.0,
+    87.0
+  ],
+  "old_new_source_W": [
+    0.11700524633442225,
+    0.11588671298211985
+  ],
+  "old_new_species_W": [
+    [
+      0.06869265529946739,
+      0.04831261946607211
+    ],
+    [
+      0.06810552087606711,
+      0.04778115917445512
+    ]
+  ],
+  "old_new_electron_step_Wpm": [
+    0.20948959387289406,
+    0.0987328547814679
+  ],
+  "mode_reports": [
+    {
+      "case": "collected_6.1.27@3",
+      "mode": -1,
+      "raw_residual": 9.723443125039465e-08,
+      "iterations": 89.0,
+      "source_complex_W": [
+        0.09013917717970218,
+        -0.9630664194867075
+      ],
+      "species_W": [
+        0.06417227938227499,
+        0.025966902991021813
+      ],
+      "source_minus_species_W": -5.193594609931296e-09,
+      "independent_cut_volume_and_mean_passed": true,
+      "point_plus_covariance_identity_passed": true,
+      "PEC_exact": true,
+      "same_physical_inputs_background_source_initial_guess": true,
+      "relative_L2_change": {
+        "E": 0.34691281617470515,
+        "N": 0.30438019229626717,
+        "B": 0.002579795857009843,
+        "Jp": 0.03079416879370624,
+        "dep": 0.042957784205176805
+      },
+      "native_E_mass_weighted_relative_change": 0.47769763391657866,
+      "old_species_W": [
+        0.06448347641565853,
+        0.0258923969005891
+      ],
+      "electron_step_old_new_Wpm": [
+        [
+          0.0772467341400557,
+          0.11450569177496282,
+          0.061008337079963386
+        ],
+        [
+          0.1036154037890667,
+          0.06952805944256477,
+          0.06644269226181279
+        ]
+      ],
+      "electron_window_old_new_W": [
+        0.0020101027786930984,
+        0.0019699971833613554
+      ],
+      "electron_single_node_excess_old_new_W": [
+        0.00015126052054984524,
+        -5.1669961942916926e-05
+      ],
+      "independent_electron_tensor_relative_error": 2.6618732399041335e-15,
+      "independent_cut_covariance_passed": true
+    },
+    {
+      "case": "collected_6.1.27@4",
+      "mode": 1,
+      "raw_residual": 8.517586140092455e-08,
+      "iterations": 87.0,
+      "source_complex_W": [
+        0.02574753580241917,
+        -0.9920220324759191
+      ],
+      "species_W": [
+        0.003933241493792122,
+        0.021814256183433307
+      ],
+      "source_minus_species_W": 3.8125193741606056e-08,
+      "independent_cut_volume_and_mean_passed": true,
+      "point_plus_covariance_identity_passed": true,
+      "PEC_exact": true,
+      "same_physical_inputs_background_source_initial_guess": true,
+      "relative_L2_change": {
+        "E": 0.4959740854218547,
+        "N": 0.4018924001746096,
+        "B": 0.009831629603833138,
+        "Jp": 0.050197483616694474,
+        "dep": 0.17254859247371576
+      },
+      "native_E_mass_weighted_relative_change": 0.6198024931910139,
+      "old_species_W": [
+        0.004209178883808849,
+        0.02242022256548301
+      ],
+      "electron_step_old_new_Wpm": [
+        [
+          0.029587834364343403,
+          0.09498390209793126,
+          0.024109546479305247
+        ],
+        [
+          0.05278377049948576,
+          0.02920479533890313,
+          0.030365155937439398
+        ]
+      ],
+      "electron_window_old_new_W": [
+        0.0009360462343958926,
+        0.0008298393743851769
+      ],
+      "electron_single_node_excess_old_new_W": [
+        0.0002271173722536912,
+        -4.123222626519843e-05
+      ],
+      "independent_electron_tensor_relative_error": 4.1384178862399894e-15,
+      "independent_cut_covariance_passed": true
+    }
+  ],
+  "numerical_fix_accepted": false,
+  "limitation": "Shoulder sample reduced but new adjacent upstream enhancement remains. Local field convergence and the retained radial closure require further analysis; global power closure alone does not validate a numerical fix. New selector defaults to 0.",
+  "production_exe_sha256": "09501a8b8dd8b939a44a4613ee3dee4f964163bf5825cc51c2188c5146eeb742",
+  "small_regressions": [
+    {
+      "case": "collected_6.1.27@1",
+      "mode": -1,
+      "raw_residual": 1.0460607587648883e-13,
+      "iterations": 91.0,
+      "source_complex_W": [
+        0.1858375465863565,
+        -0.951608591587043
+      ],
+      "species_W": [
+        0.03565576640559696,
+        0.15018178018078143
+      ],
+      "source_minus_species_W": -2.1871393585115584e-14,
+      "independent_cut_volume_and_mean_passed": true,
+      "point_plus_covariance_identity_passed": true,
+      "PEC_exact": true,
+      "old_path_byte_identical": true
+    },
+    {
+      "case": "collected_6.1.27@2",
+      "mode": -1,
+      "raw_residual": 9.764229141044532e-08,
+      "iterations": 16.0,
+      "source_complex_W": [
+        0.18433113781257038,
+        -0.9515719920944792
+      ],
+      "species_W": [
+        0.035651631962875345,
+        0.14867949901545607
+      ],
+      "source_minus_species_W": 6.834238952535543e-09,
+      "independent_cut_volume_and_mean_passed": true,
+      "point_plus_covariance_identity_passed": true,
+      "PEC_exact": true
+    }
+  ],
+  "axial_refinement": [
+    {
+      "nr": 61,
+      "nz": 301,
+      "dz_m": 0.003333333333333355,
+      "cases": [
+        {
+          "case": "collected_6.1.27@6",
+          "raw": 9.986772891071303e-08,
+          "iterations": 101.0,
+          "species_W": [
+            0.003490612048252112,
+            0.021091522816949523
+          ],
+          "electron_step_Wpm": 0.04668119152109528,
+          "electron_upstream_peak_z_m": 0.20666666666666667,
+          "electron_upstream_peak_Wpm": 0.021823754827159057,
+          "electron_upstream_spike_excess_W": -4.608433087629475e-05,
+          "electron_neighbor_mean_Wpm": 0.021298383452784068,
+          "electron_discrete_spike_excess_W": 8.460936022770459e-05,
+          "electron_fixed_window_W": 0.0009335377205770006,
+          "electron_core_fixed_window_W": 0.0006143664183391942,
+          "native_Emax": 45.65953492499932
+        },
+        {
+          "case": "collected_6.1.27@7",
+          "raw": 6.978795166756522e-08,
+          "iterations": 22.0,
+          "species_W": [
+            0.0033947701559858563,
+            0.0208181400822302
+          ],
+          "electron_step_Wpm": 0.02057138577068423,
+          "electron_upstream_peak_z_m": 0.20666666666666667,
+          "electron_upstream_peak_Wpm": 0.03957569449254969,
+          "electron_upstream_spike_excess_W": 6.215923061941096e-05,
+          "electron_neighbor_mean_Wpm": 0.03141827907687071,
+          "electron_discrete_spike_excess_W": -3.615631102062184e-05,
+          "electron_fixed_window_W": 0.0009231218765180247,
+          "electron_core_fixed_window_W": 0.000620986137369656,
+          "native_Emax": 9.430197932777526
+        }
+      ]
+    },
+    {
+      "nr": 61,
+      "nz": 601,
+      "dz_m": 0.0016666666666666496,
+      "cases": [
+        {
+          "case": "collected_6.1.27@8",
+          "raw": 8.287613161950651e-08,
+          "iterations": 75.0,
+          "species_W": [
+            0.0034280201980001306,
+            0.02056200776094383
+          ],
+          "electron_step_Wpm": 0.050746336330570796,
+          "electron_upstream_peak_z_m": 0.20833333333333337,
+          "electron_upstream_peak_Wpm": 0.021778400370646614,
+          "electron_upstream_spike_excess_W": -2.7487836068097214e-05,
+          "electron_neighbor_mean_Wpm": 0.02165753589291449,
+          "electron_discrete_spike_excess_W": 4.848133406276001e-05,
+          "electron_fixed_window_W": 0.0009127224226610449,
+          "electron_core_fixed_window_W": 0.0006116265279903907,
+          "native_Emax": 50.33993657552706
+        },
+        {
+          "case": "collected_6.1.27@9",
+          "raw": 7.313851081473536e-08,
+          "iterations": 21.0,
+          "species_W": [
+            0.003378469065804389,
+            0.020417075798503093
+          ],
+          "electron_step_Wpm": 0.019927046530448148,
+          "electron_upstream_peak_z_m": 0.20833333333333337,
+          "electron_upstream_peak_Wpm": 0.0415997888350487,
+          "electron_upstream_spike_excess_W": 3.439955057058768e-05,
+          "electron_neighbor_mean_Wpm": 0.032498568369000155,
+          "electron_discrete_spike_excess_W": -2.0952536397586466e-05,
+          "electron_fixed_window_W": 0.0009033581819376277,
+          "electron_core_fixed_window_W": 0.0006144624282528807,
+          "native_Emax": 11.153307561903839
+        }
+      ]
+    }
+  ],
+  "local_material_test": {
+    "passed": true,
+    "actual_production_material_assembly_tested": true,
+    "independent_gauss_integration": true,
+    "half_cell_and_L_corner": true,
+    "actual_Eplus_mean_trace_tested": true,
+    "stdout": " actual material operator / independent Gauss relative error   1.0088710338323001E-014\n point + covariance / independent Gauss relative error   3.9563569954207846E-016\n actual E+ extraction / same material mean absolute error   1.2412670766236366E-016\n ALL CUT-CELL TESTS PASSED\n",
+    "source_sha256": {
+      "hypic.f90": "4143d89d455a03e238ed41f395f286eb19ac5171d94d545649f97e40f524f9de",
+      "fun_ini.f90": "7c84c3929b5e7ada4926f2c943ac53c3c2cf265280b36636918b549b2c3bca18",
+      "fun_fdfd.f90": "6b740e3843e1ec916ecd7a43fdd9451ca81b4a6a9ac25d08742951c136fefbd6",
+      "fun_quanbo_cyl.f90": "785de0124cfd783887b49d12033d4cfc4a5308be9e2605710c6d3d78b1442e98"
+    }
+  },
+  "total_completed_new_cases": 8,
+  "all_downloaded_archives_and_files_sha256_verified": true,
+  "decision": "Implementation and same-case comparison completed. Candidate not accepted as a complete local interface fix; selector stays default0. Residual/power/geometry tests passed; local corner behavior remains grid dependent.",
+  "refinement_limitations": "Supplementary nr61 at nz301/601, fixed radial grid; not full 2D convergence. Upstream residual peak remains one grid point before the step and narrows under refinement; true sharp-corner contribution not excluded."
+}

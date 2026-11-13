@@ -187,3 +187,62 @@ It no longer spreads a node-only warm correction into the entire cell mass.
 This preconditioning change alone leaves A unchanged; controls5/6 do change
 A explicitly as above. The original0..3 controls and historical tags remain.
 Production/full-case validation is pending, defaults and paper remain0.
+
+## Completed native-field validation: prefer explicit5 for this VASIMR case
+
+Production source9bc723632eb79264b03c7344309cc3d15497fb59, v6.1.30;
+exe SHA256 cc2c5ff4c65d74a86968ccc9ff4484a66db3b18520e2344b4f0ff14b791eda9c.
+The final SAME181x301 finite-flow VASIMR solves are6.1.30@14(m=-1)
+and@15(m=+1), explicit5. Their raw relative residuals are8.0342e-8
+and8.1497e-8. Frozen backgrounds, full antenna current arrays, original
+initial-field identities and every physical namelist setting were checked.
+Only the explicit numerical selector and run/output identities differ.
+
+The ion cold-node mean/covariance and electron cell-Gauss work were
+independently reconstructed from all native complex E values and the frozen
+collision/dielectric inputs; native means, stored Gauss fields, signed power,
+source work, compatible power ledger, geometric slab integration, PEC fields
+and all archive file hashes passed. Old0/1/3 replay controls are byte-identical.
+
+Explicit6 is ONLY an axis-closure diagnostic, not the preferred fix. Full
+@8/@9 and5@14/@15 show that changing the auxiliary-axis material feedback
+is unnecessary for this electron-corner improvement. The m=-1 corner-window
+work changes by only1.7e-9W between these closures; the full complex native
+E difference is nevertheless0.44% in the electric-mass norm, so these are not
+identical operators. The original auxiliary axis conditions remain in5.
+
+Cold controls reproduce the artifact without the warm auxiliaries. On the
+same cold-field quadrature, the previous full-tensor nodal electron peaks
+.1621/.1440W/m become .04055/.04041W/m on301/601 axial grids. Keeping
+the ORIGINAL diagonal vacuum mass with the new electron material gives
+.04055421/.04041092W/m, essentially the same peaks as the cell vacuum mass.
+This isolates the electron material discretization rather than curl geometry
+or the vacuum mass as the relevant change in that cold control.
+
+The original0 nodal work reconstruction also contributes to its one-plane
+spike. Figures explicitly distinguish ORIGINAL native nodal work (using its
+OWN recorded volumes), original complex E evaluated with the common cell
+rule/tensor, and the newly SOLVED field. The second curve is a diagnostic,
+not an alternative energy ledger for the old operator. No plotted filtering,
+negative-power clipping or post-solve background changes are used.
+
+All-species cell control4 is rejected for full warm m=-1 despite its global
+power closure; its ion cold mass did not match the nodal cold subtraction.
+The ion-preserving5 path avoids that mismatch. The earlier shoulder-only1,
+normal-tensor2/3, cell4, and axis6 paths remain explicit for historical replay.
+
+The coarse61-radial controls include both helicities and301/601 axial meshes;
+full181x301 controls compare radial resolution at the original axial grid.
+This supports removal of the one-plane numerical feature, but is not a
+joint two-dimensional asymptotic convergence proof and does not imply every
+remaining broad corner enhancement must vanish. Signed ion work remains
+available, including its negative values. Raw immutable numerical archives
+remain on FOURIER. The compact analysis archive includes per-file hashes and
+only casts 2D plot arrays to32-bit AFTER the double-precision native checks.
+
+Detailed evidence: examples/step_interface/validation_6.1.30.json and
+ tools/step_interface/vacuum_ablation_6.1.30.json. This validation does not
+change the global default0 or the manuscript/Mirror inputs and figures;
+new VASIMR comparisons explicitly select5. All original selectors/releases
+and the shared Mirror codebase are preserved.
+

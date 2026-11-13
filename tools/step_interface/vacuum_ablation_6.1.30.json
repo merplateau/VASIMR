@@ -1,0 +1,19 @@
+{
+  "scope": "Cold independent control. Electron cell material only; old ion nodal mass retained. Vacuum diagonal/cell choices compared. Not a warm production result.",
+  "cases": [
+    {
+      "nz": 301,
+      "new_cell_vacuum_peak_Wpm": 0.04055424222764955,
+      "keep_old_node_vacuum_peak_Wpm": 0.040554214017927366,
+      "old_field_same_gauss_peak_Wpm": 0.1621068269172568,
+      "native_E_vacuum_choice_relative_L2": 0.005101607421068163
+    },
+    {
+      "nz": 601,
+      "new_cell_vacuum_peak_Wpm": 0.04041094755561625,
+      "keep_old_node_vacuum_peak_Wpm": 0.04041092120876357,
+      "old_field_same_gauss_peak_Wpm": 0.14403360505981166,
+      "native_E_vacuum_choice_relative_L2": 0.003937211746418315
+    }
+  ]
+}

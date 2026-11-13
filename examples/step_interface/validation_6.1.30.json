@@ -1,0 +1,162 @@
+{
+  "preferred_control": 5,
+  "case_ids": [
+    "collected_6.1.30@14",
+    "collected_6.1.30@15"
+  ],
+  "production_source_commit": "9bc723632eb79264b03c7344309cc3d15497fb59",
+  "exe_sha256": "cc2c5ff4c65d74a86968ccc9ff4484a66db3b18520e2344b4f0ff14b791eda9c",
+  "boundary": "PEC unchanged; original auxiliary-axis closure retained",
+  "source_W": 0.11830716950038184,
+  "species_W": [
+    0.06993841089664514,
+    0.048368759697128845
+  ],
+  "source_minus_species_W": -1.0933921545941416e-09,
+  "original_species_W": [
+    0.06869265529946782,
+    0.048312619466072425
+  ],
+  "full_case_reports": [
+    {
+      "case": "collected_6.1.30@14",
+      "nr": 181,
+      "nz": 301,
+      "mode": -1,
+      "control": 5,
+      "raw": 8.034173656270524e-08,
+      "iterations": 67,
+      "full_input_only_changed_keys": [
+        "outputdir",
+        "region9cutcellinterface",
+        "replayfielddir",
+        "replaytrajectorydir"
+      ],
+      "analysis_sha256": "7e5bc2891f0f664b58211bba042b7b12e94b0bfeb1a1293c81424ea95080c83c",
+      "independent_native_mean_ion_covariance_and_electron_gauss": true,
+      "all_collection_hashes_verified": true,
+      "signed_conservative_slab_checks": true,
+      "source_complex_W": [
+        0.09009362783122338,
+        -0.9657675893405956
+      ],
+      "species_W": [
+        0.06457202635346534,
+        0.0255216034048602
+      ],
+      "source_minus_species_W": -1.9271021722833126e-09,
+      "electron_window_W": 0.002840672315814956,
+      "electron_near_step_max_Wpm": 0.10013523402827143,
+      "axis_ion_W": 2.2302396229188035e-06,
+      "axis_warm_delta_W": -1.3701657713849795e-06,
+      "ion_negative_work_W": -0.004398156744393439,
+      "native_Emax": 7.357482359699072,
+      "axis_control_native_E_mass_relative_difference": 0.004405186168687846,
+      "axis_control_native_B_physical_relative_difference": 0.0015586870865676161,
+      "native_E_mass_relative_change": 0.677823689370599,
+      "native_B_physical_weighted_relative_change": 0.014773554517523711,
+      "original0_native_E_mass_relative_change": 0.8432686401302848,
+      "original0_native_B_physical_weighted_relative_change": 0.01619046400042995,
+      "old_field_same_gauss_peak_Wpm": 0.1302142613073694,
+      "original0_field_same_gauss_peak_Wpm": 0.09814432583865347,
+      "original0_species_W": [
+        0.06448347641565894,
+        0.025892396900589268
+      ],
+      "original0_node_step_Wpm": 0.11450569177496282
+    },
+    {
+      "case": "collected_6.1.30@15",
+      "nr": 181,
+      "nz": 301,
+      "mode": 1,
+      "control": 5,
+      "raw": 8.149676902559093e-08,
+      "iterations": 55,
+      "full_input_only_changed_keys": [
+        "outputdir",
+        "region9cutcellinterface",
+        "replayfielddir",
+        "replaytrajectorydir"
+      ],
+      "analysis_sha256": "7e5bc2891f0f664b58211bba042b7b12e94b0bfeb1a1293c81424ea95080c83c",
+      "independent_native_mean_ion_covariance_and_electron_gauss": true,
+      "all_collection_hashes_verified": true,
+      "signed_conservative_slab_checks": true,
+      "source_complex_W": [
+        0.028213541669158463,
+        -0.9942318335922822
+      ],
+      "species_W": [
+        0.0053663845431798,
+        0.022847156292268644
+      ],
+      "source_minus_species_W": 8.337100211586179e-10,
+      "electron_window_W": 0.0013278962619615428,
+      "electron_near_step_max_Wpm": 0.04545442189542495,
+      "axis_ion_W": 9.67557231456934e-07,
+      "axis_warm_delta_W": 0.0,
+      "ion_negative_work_W": -0.002347372817725923,
+      "native_Emax": 19.692353996007505,
+      "axis_control_native_E_mass_relative_difference": 0.0,
+      "axis_control_native_B_physical_relative_difference": 0.0,
+      "native_E_mass_relative_change": 0.9827784234392354,
+      "native_B_physical_weighted_relative_change": 0.05437428823855409,
+      "original0_native_E_mass_relative_change": 0.8162276541271961,
+      "original0_native_B_physical_weighted_relative_change": 0.051963396829738676,
+      "old_field_same_gauss_peak_Wpm": 0.08723277690043628,
+      "original0_field_same_gauss_peak_Wpm": 0.03853995942795597,
+      "original0_species_W": [
+        0.004209178883808875,
+        0.022420222565483157
+      ],
+      "original0_node_step_Wpm": 0.09498390209793126
+    }
+  ],
+  "axial_refinement_controls": [
+    {
+      "mode": -1,
+      "control": 6,
+      "window_electron_relative_L2": 0.04625370378029106,
+      "window_electron_power_relative_change": -0.044587771917068086,
+      "note": "Actual control6 runs, not full radial/axial convergence proof for control5. Full5/6 comparison separately recorded."
+    },
+    {
+      "mode": 1,
+      "control": 6,
+      "window_electron_relative_L2": 0.015304297842138796,
+      "window_electron_power_relative_change": -0.014987009687759234,
+      "note": "Actual control6 runs, not full radial/axial convergence proof for control5. Full5/6 comparison separately recorded."
+    }
+  ],
+  "vacuum_ablation": {
+    "scope": "Cold independent control. Electron cell material only; old ion nodal mass retained. Vacuum diagonal/cell choices compared. Not a warm production result.",
+    "cases": [
+      {
+        "nz": 301,
+        "new_cell_vacuum_peak_Wpm": 0.04055424222764955,
+        "keep_old_node_vacuum_peak_Wpm": 0.040554214017927366,
+        "old_field_same_gauss_peak_Wpm": 0.1621068269172568,
+        "native_E_vacuum_choice_relative_L2": 0.005101607421068163
+      },
+      {
+        "nz": 601,
+        "new_cell_vacuum_peak_Wpm": 0.04041094755561625,
+        "keep_old_node_vacuum_peak_Wpm": 0.04041092120876357,
+        "old_field_same_gauss_peak_Wpm": 0.14403360505981166,
+        "native_E_vacuum_choice_relative_L2": 0.003937211746418315
+      }
+    ]
+  },
+  "findings": [
+    "The shoulder-only correction was insufficient: its peak moved to the upstream grid plane; restoring full radial tensor alone did not cure it.",
+    "Cold controls reproduce the corner artifact without the warm-ion auxiliaries, so auxiliary dynamics are not required for the original electron artifact.",
+    "The electron constitutive mass and work use primal-cell Hcurl traces and the same two-point Gauss rule in matrix and deposition. This changes the solved operator, not only the plotted curve.",
+    "Keeping the old vacuum diagonal mass with the new electron material produces essentially the same corner peak, isolating electron material discretization rather than the vacuum mass/curl geometry.",
+    "The original nodal deposition reconstruction also contributes to the one-plane spike; a common cell rule on the archived complex field is plotted separately and must not be mistaken for that old solver's native energy ledger.",
+    "Ion cold mean/covariance remains paired with its existing nodal warm correction. The earlier all-species cell replacement is rejected despite global power closure because its full m=-1 solution had a large unphysical axis cancellation.",
+    "Original axis treatment is retained in the preferred control5; control6 axis exclusion is a diagnostic only and is not needed for the corner improvement.",
+    "All signed ion powers remain exported. Two axial meshes and full two-helicity controls support the change, but do not establish full two-dimensional convergence or prove every remaining geometric-corner enhancement physical."
+  ],
+  "plot_serialization": "Curve data double precision; 2D complex E and cell power arrays are converted to complex64/float32 only after all double-precision native-field checks, for compact transfer. Full raw immutable archives remain on FOURIER, with hashes in collected_analysis_final."
+}

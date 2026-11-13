@@ -537,8 +537,12 @@ subroutine initialize
 
     call grid_ini
     ! Geometry is read by grid_ini, after fdfd_ini. Validate only now.
-    if(region9CutCellInterface==1.and.iswitch_wall_expansion/=2)then
+    if(region9CutCellInterface>0.and.iswitch_wall_expansion/=2)then
         write(*,*)'FATAL: cut-cell shoulder requires step geometry.'
+        error stop 250
+    endif
+    if(region9CutCellInterface==3.and.nrp_source<3)then
+        write(*,*)'FATAL: plasma-side radial reconstruction requires at least 3 source radial nodes.'
         error stop 250
     endif
     call quanbo_configure_pml_grid

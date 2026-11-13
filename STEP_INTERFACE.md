@@ -88,3 +88,29 @@ Do not smooth/omit that sample in figures or promote the selector to default1.
 
 Machine-readable validation is tools/step_interface/validation_6.1.27.json.
 The negative local result is preserved alongside successful consistency tests.
+
+## Continued corner investigation (v6.1.28, experimental)
+
+The default0 and shoulder-only1 controls are retained. New explicit controls:
+2: shoulder1 plus complete radial conductivity tensor, old radial trace retained
+   as a diagnostic ablation. It is not a claimed consistent final formulation.
+3: complete conductivity, exact half/L-shaped plasma cell moments at radial
+   walls and shoulder, plasma-side normal Er/Ez reconstruction with the same
+   trace/mass/covariance in Maxwell, E+, deposition and power audit.
+Global PEC-end intersections use the physical half-volume once, with a
+one-sided axial trace; PEC end planes and antenna remain unchanged.
+
+These controls test whether the retained zero-normal-current tensor projection
+and its cross-interface normal-field averaging cause the upstream one-cell
+peak. Removing that projection admits normal polarization current and its
+interface charge through the Maxwell solve. It changes a constitutive boundary
+closure, so keep it explicit and do not claim equivalent old interface physics.
+It does not introduce a kinetic electron sheath or particle-loss boundary model.
+
+Small regression1/2 checks historical controls0/1. Case3 checks full new trace
+on the small stepped grid. Cases4/5 use the SAME finite-flow nr61nz301 frozen
+profiles with tensor-only2 versus unified3;6/7 use nr61nz601. Full181x301
+controls3 for original m=-1/+1 are8/9 and require local comparative inspection
+before being launched. All targets remain1e-6 except the strict legacy small
+regression. No interpolation or filtering of solved deposition curves is used.
+Production validation is pending; no new default or manuscript change.

@@ -73,8 +73,8 @@ subroutine fdfd_ini
     read(nmlid, nml=fdfdConfig)
     close(nmlid)
 
-    if(region9CutCellInterface<0.or.region9CutCellInterface>1)error stop 250
-    if(region9CutCellInterface==1)then
+    if(region9CutCellInterface<0.or.region9CutCellInterface>3)error stop 250
+    if(region9CutCellInterface>0)then
         if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0)then
             write(*,*)'FATAL: cut-cell shoulder requires compatible variant 7, PEC, and step geometry.'
             error stop 250
@@ -920,13 +920,14 @@ subroutine find_Dielectric_tensor
     if(iswitch_wall_expansion==2)then
         do iz=1,nz
             ir=nr_wall(iz)
+            if(region9CutCellInterface>=2)cycle
             si(ir,iz,1,:)=0.0D0*i
             si(ir,iz,:,1)=0.0D0*i
             si_species(ir,iz,:,1,:)=0.0D0*i
             si_species(ir,iz,:,:,1)=0.0D0*i
         enddo
         iz=nz_vac(1)
-        if(nrp_max>nrp_source.and.region9CutCellInterface/=1)then
+        if(nrp_max>nrp_source.and.region9CutCellInterface==0)then
             si(nrp_source+1:nrp_max,iz,3,:)=0.0D0*i
             si(nrp_source+1:nrp_max,iz,:,3)=0.0D0*i
             si_species(nrp_source+1:nrp_max,iz,:,3,:)=0.0D0*i
@@ -1966,7 +1967,7 @@ subroutine totalsolve
     e_int(1:nr,2:nz,3)=(0.5D0+0.0D0*i)*(e_m(1:nr,2:nz,3)+e_m(1:nr,1:nz-1,3))
     e_int(1:nr,1,3)=e_m(1:nr,1,3)
 
-    if(region9CutCellInterface==1)then
+    if(region9CutCellInterface>0)then
       do cut_rr=1,nr
         do cut_zz=1,nz
           if(.not.rf_step_cut_node(cut_rr,cut_zz))cycle
@@ -2106,7 +2107,7 @@ subroutine ptotalsolve
         do qc=1,3
             subcell_power(:,:,qc)=pi*si(:,:,qc,qc)*subcell_variance(:,:,qc)
         enddo
-        if(region9CutCellInterface==1)then
+        if(region9CutCellInterface>0)then
           do qr=1,nr-1
             do qz=1,nz
               if(rf_step_cut_node(qr,qz))call rf_cutcell_covariance_power(qr,qz,si(qr,qz,:,:),subcell_power(qr,qz,:))
@@ -2139,7 +2140,7 @@ subroutine ptotalsolve
                     power_depo_species_m(:,:,i_species,m)=power_depo_species_m(:,:,i_species,m) &
                         +pi*si_species(:,:,i_species,qc,qc)*subcell_variance(:,:,qc)
                 enddo
-                if(region9CutCellInterface==1)then
+                if(region9CutCellInterface>0)then
                   do qr=1,nr-1
                     do qz=1,nz
                       if(.not.rf_step_cut_node(qr,qz))cycle

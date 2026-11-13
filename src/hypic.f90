@@ -593,9 +593,17 @@ contains
     pure logical function rf_step_cut_node(rr,zz)
         integer,intent(in)::rr,zz
         rf_step_cut_node=.false.
-        if(region9CutCellInterface/=1.or.region9AuditVariant/=7.or.iswitch_wall_expansion/=2)return
+        if(region9CutCellInterface==0.or.region9AuditVariant/=7.or.iswitch_wall_expansion/=2)return
         if(.not.allocated(nz_vac))return
         rf_step_cut_node=zz==nz_vac(1).and.rr>=nrp_source.and.rr<=nrp_max
+        if(region9CutCellInterface==3)rf_step_cut_node=rf_step_cut_node.or.rr==nr_wall(zz)
+    end function
+
+    pure logical function rf_radial_material_side(rr,zz)
+        integer,intent(in)::rr,zz
+        rf_radial_material_side=.false.
+        if(region9CutCellInterface/=3)return
+        rf_radial_material_side=rr==nr_wall(zz).or.(zz==nz_vac(1).and.rr==nrp_source)
     end function
 
     pure subroutine rf_step_moments(rr,zz,volume,mean,covariance)
@@ -646,7 +654,10 @@ contains
         case(1)
             columns=(/3*node-2,3*(node-nz)-2/)
             weights=(/dcmplx(.5d0+mean(1),0d0),dcmplx(.5d0-mean(1),0d0)/)
-            if(rr==1)then
+            if(rf_radial_material_side(rr,zz))then
+                columns=(/3*(node-nz)-2,3*(node-2*nz)-2/)
+                weights=(/dcmplx(1.5d0+mean(1),0d0),dcmplx(-.5d0-mean(1),0d0)/)
+            elseif(rr==1)then
                 columns=(/3*node-2,3*(node+nz)-2/)
                 weights=(/dcmplx(1.5d0,0d0),dcmplx(-.5d0,0d0)/)
             endif
@@ -654,11 +665,14 @@ contains
             n=1;columns(1)=3*node-1;weights(1)=1d0
         case(3)
             columns=(/3*node,3*(node-1)/)
-            if(zz==1)then
-                n=1;columns(1)=3*node;weights(1)=1d0
-            elseif(rf_step_cut_node(rr,zz))then
+            if(region9CutCellInterface==3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
+                columns=(/3*(node-1),3*(node-2)/)
+                weights=(/dcmplx(1.5d0+mean(2),0d0),dcmplx(-.5d0-mean(2),0d0)/)
+            elseif(rf_step_cut_node(rr,zz).and.(zz==nz_vac(1).or.zz==1))then
                 columns=(/3*node,3*(node+1)/)
                 weights=(/dcmplx(1.5d0-mean(2),0d0),dcmplx(mean(2)-.5d0,0d0)/)
+            elseif(zz==1)then
+                n=1;columns(1)=3*node;weights(1)=1d0
             endif
         end select
     end subroutine
@@ -671,9 +685,12 @@ contains
         node=(rr-1)*nz+zz
         if(comp==1)then
             columns=(/3*node-2,3*(node-nz)-2/);weights=(/(1d0,0d0),(-1d0,0d0)/)
+            if(rf_radial_material_side(rr,zz))columns=(/3*(node-nz)-2,3*(node-2*nz)-2/)
         else
             columns=(/3*node,3*(node-1)/);weights=(/(1d0,0d0),(-1d0,0d0)/)
-            if(rf_step_cut_node(rr,zz))then
+            if(region9CutCellInterface==3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
+                columns=(/3*(node-1),3*(node-2)/)
+            elseif(rf_step_cut_node(rr,zz).and.(zz==nz_vac(1).or.zz==1))then
                 columns=(/3*node,3*(node+1)/);weights=(/(-1d0,0d0),(1d0,0d0)/)
             endif
         endif
@@ -683,12 +700,19 @@ contains
         integer,intent(in)::rr,zz
         complex*16,intent(in)::sigma(3,3)
         complex*16,intent(out)::power(3)
-        complex*16::slope(2)
+        complex*16::slope(2),w(2)
         real*8::v,mean(2),cov(2,2)
-        integer::a,b,ca,cb
+        integer::a,b,ca,cb,cols(2),k,node
         call rf_step_moments(rr,zz,v,mean,cov)
-        slope(1)=e_m(rr,zz,1)-e_m(rr-1,zz,1)
-        slope(2)=e_m(rr,zz+1,3)-e_m(rr,zz,3)
+        slope=0d0
+        do a=1,2
+            ca=2*a-1
+            call rf_material_slope(rr,zz,ca,cols,w)
+            do k=1,2
+                node=(cols(k)-1)/3
+                slope(a)=slope(a)+w(k)*e_m(node/nz+1,mod(node,nz)+1,ca)
+            enddo
+        enddo
         power=0d0
         do a=1,2
             ca=2*a-1
@@ -710,6 +734,8 @@ contains
         if(rf_step_cut_node(ir_query,iz_query))then
             call rf_step_moments(ir_query,iz_query,cut_volume,cut_mean,cut_cov)
             plasma_node_area=2d0*pi*cut_volume/dz
+            ! Caller owns the global trapezoid factor; do not count it twice.
+            if(iz_query==1.or.iz_query==nz)plasma_node_area=2d0*plasma_node_area
             return
         endif
         if(ir_query==1)then
@@ -739,7 +765,7 @@ contains
 
         ! Deposition fields already contain the azimuthal 2*pi factor, so their
         ! integration measure is r dr dz = dV/(2*pi).
-        if(region9CutCellInterface==1.and.region9AuditVariant==7)then
+        if(region9CutCellInterface>0.and.region9AuditVariant==7)then
             plasma_node_rz_weight=plasma_node_area(ir_query,iz_query)*dz/(2d0*pi)
             if(iz_query==1.or.iz_query==nz)plasma_node_rz_weight=.5d0*plasma_node_rz_weight
         else

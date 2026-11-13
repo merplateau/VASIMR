@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "actual_production_material_assembly_tested": true,
+  "independent_gauss_integration": true,
+  "half_cell_and_L_corner": true,
+  "actual_Eplus_mean_trace_tested": true,
+  "stdout": " actual material operator / independent Gauss relative error   4.6466988772341848E-015\n point + covariance / independent Gauss relative error   7.9657695038300319E-016\n actual E+ extraction / same material mean absolute error   5.9009163182103530E-016\n ALL RADIAL / SHOULDER / ENDPOINT TESTS PASSED\n",
+  "source_sha256": {
+    "hypic.f90": "34f40bebcfb32103e974a7b76b2308a6927629acb764219fcf7651b156f731c0",
+    "fun_ini.f90": "bf05e5c19ac7f5fed8aa90272f95705a5cd7455bc5f59c94607b5cdcd48aea24",
+    "fun_fdfd.f90": "3e582984b936b9a5b89b81980bb721088e43a3d78baba4f703dec04fe4c18f06",
+    "fun_quanbo_cyl.f90": "785de0124cfd783887b49d12033d4cfc4a5308be9e2605710c6d3d78b1442e98"
+  }
+}

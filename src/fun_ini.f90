@@ -536,6 +536,11 @@ subroutine initialize
     t_rec_trajectory=trf/200.0d0
 
     call grid_ini
+    ! Geometry is read by grid_ini, after fdfd_ini. Validate only now.
+    if(region9CutCellInterface==1.and.iswitch_wall_expansion/=2)then
+        write(*,*)'FATAL: cut-cell shoulder requires step geometry.'
+        error stop 250
+    endif
     call quanbo_configure_pml_grid
     if(z_inject_plane>0.5d0*huge(1.0d0))z_inject_plane=zs
     call configure_injection_plane_grid

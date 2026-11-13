@@ -75,7 +75,7 @@ subroutine fdfd_ini
 
     if(region9CutCellInterface<0.or.region9CutCellInterface>1)error stop 250
     if(region9CutCellInterface==1)then
-        if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0.or.iswitch_wall_expansion/=2)then
+        if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0)then
             write(*,*)'FATAL: cut-cell shoulder requires compatible variant 7, PEC, and step geometry.'
             error stop 250
         endif

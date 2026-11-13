@@ -2,7 +2,8 @@
 
 - Work in main in D:/Projects/VASIMR. Reuse this directory for ordinary work.
   Create another branch or worktree only when the user explicitly requests it.
-- The unified paper numerical release is v6.1.1. Read PAPER_MAIN.md and
+- VASIMR PEC examples target v6.1.24; the archived unified baseline is v6.1.1.
+  Read PAPER_MAIN.md, examples/paper/validation_pec_6.1.23.json and
   examples/paper/validation_6.1.1.json before changing paper numerical paths.
 - Preserve historical tags, release binaries/manifests, inputs and results.
   Give every new run a fresh identity and output directory; never overwrite

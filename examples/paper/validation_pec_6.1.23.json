@@ -1,0 +1,284 @@
+{
+  "description": "Completed PEC numerical references before source cleanup. These are historical validation measurements, not claims about a future release.",
+  "source_version": "6.1.23",
+  "full_complex_field_reference_files": {
+    "6.1.23@12": {
+      "path": "D:/Data/6.1.23@12/compatible_fields_m-1.bin",
+      "sha256": "0e136c31b4fde49bf90605d8bd42ee994b8ac76cd41ed2d9dbfc3d70f485e5c3"
+    },
+    "6.1.23@13": {
+      "path": "D:/Data/6.1.23@13/compatible_fields_m1.bin",
+      "sha256": "0b4fa93778da99d8f5f81ff32b91381f3e936161ad24a587ddbedcb90948addf"
+    },
+    "6.1.23@14": {
+      "path": "D:/Data/6.1.23@14/compatible_fields_m-1.bin",
+      "sha256": "16641612f7dafcc68c10156c11adddf5b8afcb54070e50f8e05faac4f034168b"
+    },
+    "6.1.23@15": {
+      "path": "D:/Data/6.1.23@15/compatible_fields_m1.bin",
+      "sha256": "0ad2c6d62ea1e57563b4f2bd20074a8e1708554ef6634b1189b39e67d6af8828"
+    }
+  },
+  "resource_identities": {
+    "6.1.23@12": [
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\B0.dat",
+        "key": "b0Dir",
+        "sha256": "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\kap.dat",
+        "key": "kapDir",
+        "sha256": "4c093e7b4081ad2c8c59dec884c8c908b8c711220e80a5e3a8886e1774eb9d67"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\plasma_load.dat",
+        "key": "plasmaLoadDir",
+        "sha256": "b2b40952594da8d23b14f8fa2f5589b99876e61050bfe0e0ce90fd4147e1283f"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\paper_eplus_j8_h8_k2_250.dat",
+        "key": "quanboFitFile",
+        "sha256": "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\density.dat",
+        "key": "dev_fdfd_density_snapshot",
+        "sha256": "c3dfa54c839232dd2ff81ba1825ceef0358becbd653c6dc80efd053894504f54"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_temperature_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_velocity_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      }
+    ],
+    "6.1.23@13": [
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\B0.dat",
+        "key": "b0Dir",
+        "sha256": "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\kap.dat",
+        "key": "kapDir",
+        "sha256": "4c093e7b4081ad2c8c59dec884c8c908b8c711220e80a5e3a8886e1774eb9d67"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\plasma_load.dat",
+        "key": "plasmaLoadDir",
+        "sha256": "b2b40952594da8d23b14f8fa2f5589b99876e61050bfe0e0ce90fd4147e1283f"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\paper_eplus_j8_h8_k2_250.dat",
+        "key": "quanboFitFile",
+        "sha256": "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\density.dat",
+        "key": "dev_fdfd_density_snapshot",
+        "sha256": "c3dfa54c839232dd2ff81ba1825ceef0358becbd653c6dc80efd053894504f54"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_temperature_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_velocity_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      }
+    ],
+    "6.1.23@14": [
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\B0.dat",
+        "key": "b0Dir",
+        "sha256": "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\kap.dat",
+        "key": "kapDir",
+        "sha256": "4c093e7b4081ad2c8c59dec884c8c908b8c711220e80a5e3a8886e1774eb9d67"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\plasma_load.dat",
+        "key": "plasmaLoadDir",
+        "sha256": "b2b40952594da8d23b14f8fa2f5589b99876e61050bfe0e0ce90fd4147e1283f"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\paper_eplus_j8_h8_k2_250.dat",
+        "key": "quanboFitFile",
+        "sha256": "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\density.dat",
+        "key": "dev_fdfd_density_snapshot",
+        "sha256": "c3dfa54c839232dd2ff81ba1825ceef0358becbd653c6dc80efd053894504f54"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_temperature_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_pec_u0_20261113\\velocity_zero.dat",
+        "key": "dev_fdfd_velocity_snapshot",
+        "sha256": "7835a743650ce577e506a475a0f51c281dd16209828871a8fcc6f5d2eaa85227"
+      }
+    ],
+    "6.1.23@15": [
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\B0.dat",
+        "key": "b0Dir",
+        "sha256": "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\kap.dat",
+        "key": "kapDir",
+        "sha256": "4c093e7b4081ad2c8c59dec884c8c908b8c711220e80a5e3a8886e1774eb9d67"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\plasma_load.dat",
+        "key": "plasmaLoadDir",
+        "sha256": "b2b40952594da8d23b14f8fa2f5589b99876e61050bfe0e0ce90fd4147e1283f"
+      },
+      {
+        "path": "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\paper_eplus_j8_h8_k2_250.dat",
+        "key": "quanboFitFile",
+        "sha256": "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\density.dat",
+        "key": "dev_fdfd_density_snapshot",
+        "sha256": "c3dfa54c839232dd2ff81ba1825ceef0358becbd653c6dc80efd053894504f54"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_passive_20261111\\padding_fixed\\pad0\\moments.dat",
+        "key": "dev_fdfd_temperature_snapshot",
+        "sha256": "048c83ccb687da48a149e35c40249e245819b7e041989dce5f13e84b77a1453a"
+      },
+      {
+        "path": "D:\\Data\\resource\\vasimr_pec_u0_20261113\\velocity_zero.dat",
+        "key": "dev_fdfd_velocity_snapshot",
+        "sha256": "7835a743650ce577e506a475a0f51c281dd16209828871a8fcc6f5d2eaa85227"
+      }
+    ]
+  },
+  "initial_field_references": {
+    "6.1.23@12": {
+      "initial_guess_only": true,
+      "path": "D:\\Data\\resource\\vasimr_pec_20261113\\6.1.23@12_initial.bin",
+      "sha256": "821d1b6a54a118b9d761d2faa5beeea3326816bca942971b5ff9498720467d78",
+      "boundary_changed_requires_new_residual": true,
+      "source_case": "6.1.21@4"
+    },
+    "6.1.23@13": {
+      "initial_guess_only": true,
+      "path": "D:\\Data\\resource\\vasimr_pec_20261113\\6.1.23@13_initial.bin",
+      "sha256": "ac56e8fd6c62a7b757808fa7ec755167353043c36c5723f89e0bd803824ec4c8",
+      "boundary_changed_requires_new_residual": true,
+      "source_case": "6.1.23@9"
+    },
+    "6.1.23@14": {
+      "initial_guess_only": true,
+      "path": "D:\\Data\\resource\\vasimr_pec_u0_20261113\\6.1.23@14_initial.bin",
+      "sha256": "892dbcd17560b9dcbefceac4a84cad6ab4e84904ecf180a811a3ccf2a0cd1135",
+      "source_case": "6.1.23@12",
+      "flow_changed_requires_new_residual": true
+    },
+    "6.1.23@15": {
+      "initial_guess_only": true,
+      "path": "D:\\Data\\resource\\vasimr_pec_u0_20261113\\6.1.23@15_initial.bin",
+      "sha256": "98854d074e118628faf01d95fabea29c9431c12a21232420a320f49208b2b588",
+      "source_case": "6.1.23@13",
+      "flow_changed_requires_new_residual": true
+    }
+  },
+  "cases": [
+    {
+      "case": "6.1.24@1",
+      "path": "examples/paper/6.1.24@1.nml",
+      "reference": "6.1.23@12",
+      "mode": -1,
+      "zero_flow": false
+    },
+    {
+      "case": "6.1.24@2",
+      "path": "examples/paper/6.1.24@2.nml",
+      "reference": "6.1.23@13",
+      "mode": 1,
+      "zero_flow": false
+    },
+    {
+      "case": "6.1.24@3",
+      "path": "examples/paper/6.1.24@3.nml",
+      "reference": "6.1.23@14",
+      "mode": -1,
+      "zero_flow": true
+    },
+    {
+      "case": "6.1.24@4",
+      "path": "examples/paper/6.1.24@4.nml",
+      "reference": "6.1.23@15",
+      "mode": 1,
+      "zero_flow": true
+    }
+  ],
+  "finite_flow": {
+    "modes": [
+      -1,
+      1
+    ],
+    "antenna_peak_current_A": 1,
+    "source_complex_W": [
+      0.11700524633442355,
+      -1.9551408677862536
+    ],
+    "full_domain_species_W": [
+      0.06869265529946782,
+      0.048312619466072425
+    ],
+    "common_region_species_W": [
+      0.06869182605039933,
+      0.04600164865188388
+    ],
+    "raw_residuals": [
+      9.942638885707854e-08,
+      9.904801750605008e-08
+    ],
+    "boundary_max_abs_tangential_E": 0.0,
+    "equivalent_impedance_milliohm": [
+      234.0104926688471,
+      -3910.2817355725074
+    ],
+    "source_minus_deposition_W": -2.8431116683158564e-08
+  },
+  "zero_flow_comparison": {
+    "antenna_peak_A": 1,
+    "boundary": "PEC at +/-0.5m",
+    "finite_flow_source_W": 0.11700524633442225,
+    "zero_flow_source_W": 0.09916335281036592,
+    "finite_flow_species_W": [
+      0.06869265529946739,
+      0.04831261946607211
+    ],
+    "zero_flow_species_W": [
+      0.05443418728460856,
+      0.04472917395746881
+    ],
+    "zero_flow_raw_residuals": [
+      9.930777313825467e-08,
+      9.937770400773486e-08
+    ],
+    "species_fraction_change": [
+      -0.20756903271097427,
+      -0.0741720392768147
+    ],
+    "zero_flow_power_gap_W": -8.431711440159972e-09
+  }
+}

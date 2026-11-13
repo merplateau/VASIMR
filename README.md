@@ -1,9 +1,9 @@
 # Working on the paper
 
-Use the single main branch in D:/Projects/VASIMR.
-The unified validated numerical release is v6.1.1.
-See PAPER_MAIN.md and examples/paper for the four paper regression cases.
-Historical tags and data remain preserved; archived experiments are not merged.
+Use main in D:/Projects/VASIMR. The VASIMR PEC examples target v6.1.24;
+the archived unified VASIMR/Mirror baseline remains v6.1.1.
+See PAPER_MAIN.md and examples/paper for the current PEC flow controls and
+the preserved historical regressions. Existing tags and data are immutable.
 
 ---
 
@@ -14,9 +14,9 @@ Historical tags and data remain preserved; archived experiments are not merged.
 
 QuanBO-CYL 圆柱局域 PDE 全波求解器的方程、`solverType` 配置、当前验证层级
 和未完成边界见 [QUANBO_CYL_DESIGN.md](QUANBO_CYL_DESIGN.md)。缺省
-`solverType=0` 保持原 FDFD；`solverType=1` 进入 QuanBO-CYL。当前最高放行到
-Level 2：非均匀无流工作离子基频热响应、共享二阶辅助场、块预条件 GMRES 和
-求解后拟合带宽谱门控；它还不是完整 TORIC SCK-FLR。
+`solverType=0` 保持原 FDFD；`solverType=1` 进入 QuanBO-CYL。当前 VASIMR PEC 算例使用
+Level 3 的 paper E+ 动力学闭合、共享辅助场和预条件 GMRES；有流与无流由输入
+区分。Mirror 保持原数值选择。具体配置及验证参见 PAPER_MAIN.md。
 
 ## 版本、构建与算例的硬规则
 

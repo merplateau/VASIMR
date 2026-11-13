@@ -1,0 +1,193 @@
+! PEC VASIMR reference: 560 kHz, 1 A peak, fixed original density/Ti/B and supplied parallel flow.
+! Zero parallel-flow control of PEC case 6.1.23@13; only supplied velocity and fallback velocity are zero.
+! PEC axial-end comparison; unchanged corrected v6.1.23 physical operator and frozen inputs.
+! Original helical antenna, same precompiled 6.0.31 binary as loop pair; continuous upstream background.
+! Frozen replay of clean-converged VASIMR case 6.0.22@1, snapshot 5.
+! Level 3 keeps only the ion E+ channel kinetic and implements the paper's
+! J=8, N_H=8 two-stage auxiliary-field system.  Change the three directory
+! leaves together when assigning a concrete X.Y.Z@N run identity.
+&ini
+    mass_number = 40.0
+    frequency = 5.6d5
+    runHowManyPeriods = 1
+    runRFonWhichPeriod = 1
+    np_max = 1200000
+    iswitch_dielectric = 3
+    iswitch_fdfd_electron_collisions = 1
+    iswitch_v_closure_type = 2
+    iswitch_T_closure_type = 2
+    refine_T_before_diel_type = 2
+    anisotropy_limit = 9.0d0
+    k_closure_type = 1
+    k_constant = 20.0d0
+    till_uni = 1.0
+    tipp_uni = 0.1
+    tell_uni = 3.0
+    t2pp_uni = 3.0
+    ti_inj_perp = 0.1
+    ti_inj_para = 1.0
+    iswitch_analytic_profile = 0
+    iswitch_mcc = 0
+    iswitch_antenna_type = 11
+    i_switch_power_mode = 0
+    power = 5.0d4
+    matching_loading_resolution = 5
+    fdfd_update_periods = 5
+    match_loading_tau = 10.0d0
+    initial_Irf_type = 1
+    initial_loading_guess = 0.2d0
+    irf_set = 1.0d0
+    resistance = 0.2d0
+    i_switch_B0 = 2
+    b0_scaling_mode = 0
+    b0_static_scale_factor = 7.14635247911930671d-1
+    export_real_B0 = 0
+    iswitch_baffle = 0
+    iswitch_cancel_Erf_before_peak = 0
+    iswitch_electrostatic_field = 1
+    iswitch_cancel_Es_before_peak = 0
+    iswitch_rf_solver = 1
+    iswitch_online_diagnostics = 1
+    diagnostic_interval_periods = 5
+    power_window_periods = 5
+    convergeGateCV = 3.0d0
+    convergeGateS = 3.0d0
+    convergeGateTrf = 80
+    max_density_set = 5.0d20
+    vz0 = 1.0d4
+    vl_in_FDFD = 0.0d0
+    alpha_v = 0.5d0
+    closure_min_effective_particles = 20.0d0
+    density_floor_fraction = 1.0d-4
+    n_pic = 12
+    z_inject_cener = -0.05d0
+    z_resonance = 0.055d0
+    outputDir = 'D:\Data\6.1.24@4\'
+    b0Dir = 'D:\Data\resource\vasimr_passive_20261111\padding_fixed\pad0\B0.dat'
+    kapDir = 'D:\Data\resource\helical_continuous_6031_20261103_normal\kap.dat'
+    plasmaLoadDir = 'D:\Data\resource\helical_continuous_6031_20261103_normal\plasma_load.dat'
+    iswitch_log = 1
+    iswitch_play_trajectory = 0
+    iswitch_frozen_field = 0
+    dev_only_replay = 0
+    replay_max_particles = 4096
+    replay_record_stride = 10
+    replayFieldDir = 'D:\Data\6.1.24@4\'
+    replayTrajectoryDir = 'D:\Data\6.1.24@4\'
+/
+
+&antennaConfig
+    ra = 0.037
+    za = 0.11
+    width_r = 0.004
+    width_z = 0.02
+    width_th = 0.015
+    spacing_th = 0.025
+    la = 0.15
+/
+
+&gridConfig
+    r_var_1 = 0.035
+    r_met_1 = 0.15
+    z_vac_1 = 5.00000000000000000d-01
+    nr = 181
+    nz = 301
+    iswitch_wall_expansion = 2
+    wall_expansion_z = 0.21d0
+    wall_expansion_slope = 0.0d0
+    wall_expansion_max_radius = 0.1475d0
+/
+
+&fdfdConfig
+    region9AuditVariant = 7
+    fdfdConservativeInterface = 0
+    mTruncation = 1
+    iswitch_specific_mode = 1
+    m_specific = 1
+    iswitch_vacum_dielectric_type = 1
+    solverType = 1
+    quanboPhysicsLevel = 3
+    quanboFullAccess = 0
+    quanboOpenBoundary = 0
+    quanboPmlCells = 12
+    quanboPmlMaxThickness = 4.00000000000000008d-02
+    quanboPmlOrder = 3
+    quanboPmlStrength = 6.0d0
+    quanboFitFile = 'D:\Data\resource\helical_continuous_6031_20261103_normal\paper_eplus_j8_h8_k2_250.dat'
+    quanboUniformTolerance = 1.0d-6
+    quanboAssumeZeroParallelFlow = 0
+    iswitch_kinetic_Eminus = 0
+    iswitch_electron_landau = 0
+    quanboLinearSolver = 2
+    quanboGmresRestart = 300
+    quanboGmresMaxIterations = 1200
+    quanboGmresTolerance = 1.0d-6
+    quanboMaxOutOfBandEnergyFraction = 0.8d0
+    quanboRequireStatisticalIonClosure = 1
+/
+
+&dev
+    dev_Only4CalMag = 0
+    dev_Only4CalE = 1
+    dev_fdfd_moment_override = 1
+    dev_fdfd_density_snapshot = 'D:\Data\resource\vasimr_passive_20261111\padding_fixed\pad0\density.dat'
+    dev_fdfd_temperature_snapshot = 'D:\Data\resource\vasimr_passive_20261111\padding_fixed\pad0\moments.dat'
+    dev_fdfd_velocity_snapshot = 'D:\Data\resource\vasimr_pec_u0_20261113\velocity_zero.dat'
+/
+
+&magConfig1
+    N_coils = 3
+/
+&magConfig2
+    coilLen = 0.10, 0.10, 0.45
+    coilHeight = 0.10, 0.10, 0.10
+    coilPositionBottom = 0.12, 0.12, 0.12
+    coilPositionLeft = -0.13, 0.12, -0.83
+    coilCurrent = 720000, 430000, 220000
+/
+
+&injectionConfig
+    n0_set = 5.0d20
+    inlet_background_density = 1.0d14
+    ntar_set = 500000
+    deltaNtype = 1
+    CrCzType = 2
+    Cr_guess = 0.1
+    Cz_guess = 0.5
+    width_ne_r = 0.00625
+    z_inject_plane = -0.05d0
+    radial_weighting_mode = 1
+    radial_weighting_alpha = 0.5d0
+    radial_weighting_radius = 0.15d0
+/
+
+&recConfig
+    rec_xv_loss = 0
+    rec_plasma = 1
+    rec_rf_field = 1
+    rec_Ek_ave_z = 1
+    rec_ions_rz = 1
+    rec_density_Es_2D = 1
+    rec_Erf_all_m = 1
+    rec_dielectric_stat = 1
+    rec_deposition = 1
+/
+&profileConfig
+    detRad = 0.333
+    detPow = 4
+/
+&boundaryConfig
+    switch_plasma_vacuum_boundary = 43
+    switch_z_boundary = 1
+    switch_boundary_half_variables = 1
+    switch_r_0_boundary = 1
+    switch_source_type = 1
+    switch_divE = 2
+/
+&configBaffle
+    iswitch_zBaffle = 0
+    zBaffle = -0.08d0
+    dzBaffle = 0.01d0
+    rBaffle = 0.02d0
+    iswitch_particle_baffle = 0
+/

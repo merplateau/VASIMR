@@ -173,10 +173,10 @@ module the_whole_varibles
     ! detuning and kappa boxes.  It never disables fit/passivity/pole or
     ! linear-solve audits, and every extrapolated solve is marked in health.
     integer*4 :: quanboFullAccess=0
-    ! 0 keeps the historical axial boundary for exact Level-0 regression.
+    ! 0 uses the configured axial boundary; switch_z_boundary=1 is PEC.
     ! 1 extends Maxwell and every kinetic auxiliary PDE into one common
     !   complex-coordinate perfectly matched layer at both axial ends.
-    integer*4 :: quanboOpenBoundary=1
+    integer*4 :: quanboOpenBoundary=0
     ! Axial PML controls.  quanboPmlCells is an upper grid-cell count while
     ! quanboPmlMaxThickness keeps the layer's physical thickness invariant
     ! under axial grid refinement.  The effective count is configured after

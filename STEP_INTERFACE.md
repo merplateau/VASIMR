@@ -114,3 +114,41 @@ controls3 for original m=-1/+1 are8/9 and require local comparative inspection
 before being launched. All targets remain1e-6 except the strict legacy small
 regression. No interpolation or filtering of solved deposition curves is used.
 Production validation is pending; no new default or manuscript change.
+
+## Cell electric Hodge diagnostic (v6.1.29, explicit selector4)
+
+The radial tensor ablation2 and unified nodal reconstruction3 did not remove
+one-cell peaks on either axial grid. A pure cold Level0 solve reproduces the
+peak, excluding ion auxiliaries as a necessary cause in these controls.
+An independent Python reconstruction matches the production cold operator
+and tensor current to the recorded residual. With the same curl geometry,
+source, PEC and full conductivity, a primal-cell Hcurl electric mass removes
+the spike/dip in the cold diagnostic. Comparing OLD and NEW fields with the
+SAME cell quadrature still distinguishes them; this is not just remapping.
+
+Selector4 implements that cold material/electric mass: Er linear in z, Ez
+linear in r, and r*Etheta bilinear within each primal cell. The material face
+is aligned to cell faces; conductivity is interpolated within the plasma
+cell and never averaged across the material jump. The vacuum mass uses the
+same basis. Curl geometry and the given antenna dual load are unchanged.
+The old nodal E+ trace (control3) and its volume adjoint are retained for the
+warm delta response. This is an explicit experimental discretization change,
+not an added kinetic sheath model. Defaults and manuscript inputs stay0.
+
+PRIMARY physical cold work is material_cell_gauss_mN.bin: int32(nr,nz,m,4),
+float64(omega,eps0,mu0,Ipeak),r[nr],z[nz],real power[nr-1,nz-1,4,2] in W
+and complex E[nr-1,nz-1,4,3] in V/m, all Fortran order. q=2*(gx-1)+gy
+for two Gauss nodes each direction. Every power value includes pi*r*dr*dz/4.
+material_warm_node_mN.bin stores int32(nr,nz,m) and the signed nodal warm
+ion delta density[nr,nz] in the same azimuth-integrated convention as the
+compatible dep field; its physical weights are compatible pm (half endpoints).
+Keep cold Gauss and warm node work separate when constructing physical slabs.
+
+Compatible N/Jp remain nodal constitutive samples, NOT cell Gauss values.
+Compatible dep is a conservative dual-node export of the SAME raw Gauss
+work plus warm nodal work. For selector4 material_quadrature is Gauss-export
+minus nodal-point work; it is a signed ledger correction, not a variance1/12.
+Use raw Gauss work for scientific cell profiles, not this visualization export.
+The actual assembled cell mass and cold power export pass independent Gauss
+checks; old E+ traces are checked separately. Production cold/reference and
+warm/full-case validation remains pending until recorded numerical runs.

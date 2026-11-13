@@ -4439,6 +4439,8 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     real*8 :: inverse_sqrt_two,b_abs,b_r,b_z,t_parallel,t_perp
     real*8 :: anisotropy,flow_speed,c0,omega_pi_squared,response_scale
     real*8 :: node_power,z_node
+    integer::cell_u
+    character*32::cell_mode
     logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
     logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
@@ -4571,6 +4573,14 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
             ptotal_m(m)=ptotal_m(m)+node_power
         enddo
     enddo
+    if(region9CutCellInterface==4)then
+      write(cell_mode,'(i0)')m
+      open(newunit=cell_u,file=trim(outputDir)//'material_warm_node_m'//trim(cell_mode)//'.bin', &
+        access='stream',form='unformatted',status='new')
+      write(cell_u)nr,nz,m
+      write(cell_u)real(sum(delta_power_component,dim=3),8)
+      close(cell_u)
+    endif
     deallocate(delta_current,delta_power_component)
 end subroutine quanbo_apply_paper_eplus_current_and_power
 

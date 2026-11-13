@@ -590,19 +590,42 @@ contains
         particle_inside_wall=sqrt(x_query*x_query+y_query*y_query)<wall_radius(z_query)
     end function particle_inside_wall
 
+    pure subroutine rf_cell_trace(rr,zz,xi,eta,columns,shape,node_weights,weight,inside)
+        ! Lowest-order cylindrical H(curl) traces on one primal r-z cell.
+        integer,intent(in)::rr,zz
+        real*8,intent(in)::xi,eta
+        integer,intent(out)::columns(8)
+        complex*16,intent(out)::shape(3,8)
+        real*8,intent(out)::node_weights(4),weight
+        logical,intent(out)::inside
+        integer::node
+        real*8::rho,rb
+        node=(rr-1)*nz+zz;rho=r(rr)+xi*dr
+        columns=(/3*node-2,3*(node+1)-2,3*node,3*(node+nz), &
+            3*node-1,3*(node+nz)-1,3*(node+1)-1,3*(node+nz+1)-1/)
+        node_weights=(/(1d0-xi)*(1d0-eta),xi*(1d0-eta),(1d0-xi)*eta,xi*eta/)
+        shape=0d0
+        shape(1,1:2)=(/dcmplx(1d0-eta,0d0),dcmplx(eta,0d0)/)
+        shape(3,3:4)=(/dcmplx(1d0-xi,0d0),dcmplx(xi,0d0)/)
+        shape(2,5:8)=node_weights*(/r(rr),r(rr+1),r(rr),r(rr+1)/)/rho
+        weight=rho*dr*dz/4d0
+        rb=rp_max;if(z(zz)+dz/2d0<wall_expansion_z)rb=rp_source
+        inside=r(rr)+dr/2d0<rb
+    end subroutine
+
     pure logical function rf_step_cut_node(rr,zz)
         integer,intent(in)::rr,zz
         rf_step_cut_node=.false.
         if(region9CutCellInterface==0.or.region9AuditVariant/=7.or.iswitch_wall_expansion/=2)return
         if(.not.allocated(nz_vac))return
         rf_step_cut_node=zz==nz_vac(1).and.rr>=nrp_source.and.rr<=nrp_max
-        if(region9CutCellInterface==3)rf_step_cut_node=rf_step_cut_node.or.rr==nr_wall(zz)
+        if(region9CutCellInterface>=3)rf_step_cut_node=rf_step_cut_node.or.rr==nr_wall(zz)
     end function
 
     pure logical function rf_radial_material_side(rr,zz)
         integer,intent(in)::rr,zz
         rf_radial_material_side=.false.
-        if(region9CutCellInterface/=3)return
+        if(region9CutCellInterface<3)return
         rf_radial_material_side=rr==nr_wall(zz).or.(zz==nz_vac(1).and.rr==nrp_source)
     end function
 
@@ -665,7 +688,7 @@ contains
             n=1;columns(1)=3*node-1;weights(1)=1d0
         case(3)
             columns=(/3*node,3*(node-1)/)
-            if(region9CutCellInterface==3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
+            if(region9CutCellInterface>=3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
                 columns=(/3*(node-1),3*(node-2)/)
                 weights=(/dcmplx(1.5d0+mean(2),0d0),dcmplx(-.5d0-mean(2),0d0)/)
             elseif(rf_step_cut_node(rr,zz).and.(zz==nz_vac(1).or.zz==1))then
@@ -688,7 +711,7 @@ contains
             if(rf_radial_material_side(rr,zz))columns=(/3*(node-nz)-2,3*(node-2*nz)-2/)
         else
             columns=(/3*node,3*(node-1)/);weights=(/(1d0,0d0),(-1d0,0d0)/)
-            if(region9CutCellInterface==3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
+            if(region9CutCellInterface>=3.and.rf_step_cut_node(rr,zz).and.zz==nz)then
                 columns=(/3*(node-1),3*(node-2)/)
             elseif(rf_step_cut_node(rr,zz).and.(zz==nz_vac(1).or.zz==1))then
                 columns=(/3*node,3*(node+1)/);weights=(/(-1d0,0d0),(1d0,0d0)/)

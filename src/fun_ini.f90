@@ -541,7 +541,7 @@ subroutine initialize
         write(*,*)'FATAL: cut-cell shoulder requires step geometry.'
         error stop 250
     endif
-    if(region9CutCellInterface==3.and.nrp_source<3)then
+    if(region9CutCellInterface>=3.and.nrp_source<3)then
         write(*,*)'FATAL: plasma-side radial reconstruction requires at least 3 source radial nodes.'
         error stop 250
     endif

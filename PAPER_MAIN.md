@@ -1,5 +1,14 @@
 # Unified paper code
 
+## PEC initialization correction (v6.1.25)
+
+The field-input reader also initializes quanboOpenBoundary. Its default is
+now 0, matching the module default. Existing explicit PEC inputs and their
+v6.1.24 numerical references are unchanged. The omitted-selector regression
+is recorded in D:/Data/resource/vasimr_step_deposition_20261113.
+Build v6.1.25 at its tag; copy the archived scientific inputs to fresh case
+identities before running a new release.
+
 ## VASIMR PEC configuration
 
 VASIMR now uses PEC axial end planes at z=-0.5 and +0.5 m:

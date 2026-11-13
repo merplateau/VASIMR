@@ -48,7 +48,7 @@ subroutine fdfd_ini
     fdfdConservativeInterface=0
     quanboPhysicsLevel=0
     quanboFullAccess=0
-    quanboOpenBoundary=1
+    quanboOpenBoundary=0
     quanboPmlCells=12
     quanboPmlMaxThickness=4.0d-2
     quanboPmlOrder=3

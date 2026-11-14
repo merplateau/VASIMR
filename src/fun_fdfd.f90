@@ -4642,6 +4642,7 @@ end function
 
 subroutine region9_device_audit(solution)
     use types,only:sparse_complex
+    use quanbo_regular_weak_state,only:regular_warm_density,regular_delta_current
     use the_whole_varibles,only:A_quanbo,A_helicon,nr,nz,m,om,mu0,i_now,region9AuditVariant, &
         quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
@@ -4782,6 +4783,10 @@ subroutine region9_device_audit(solution)
        enddo
       enddo
     endif
+    if(region9CutCellInterface==7)then
+      qpower(:,:,1)=qpower(:,:,1)+regular_warm_density &
+       -pi*real(sum(conjg(e_int)*regular_delta_current,dim=3),8)
+    endif
     open(newunit=u,file=trim(outputDir)//'material_quadrature_m'//trim(mode_str)//'.bin', &
       access='stream',form='unformatted',status='new')
     write(u)nr,nz,m
@@ -4845,9 +4850,17 @@ subroutine region9_device_schur_csr(field_csr)
             endif
           enddo
         enddo
-        call region9_add_node_delta_mass(node_delta)
+        if(region9CutCellInterface==7)then
+          call quanbo_regular_local_mass(node_delta)
+        else
+          call region9_add_node_delta_mass(node_delta)
+        endif
         deallocate(node_delta)
-        write(*,*)'PRECONDITIONER: exact cold cell Hodge plus local NODE warm delta; A unchanged.'
+        if(region9CutCellInterface==7)then
+          write(*,*)'PRECONDITIONER: exact cold operator plus regular C-adjoint local response.'
+        else
+          write(*,*)'PRECONDITIONER: exact cold cell Hodge plus local NODE warm delta; A unchanged.'
+        endif
         flush(6)
     elseif(variance_status==0.and.variance_length>0.and.trim(variance_env)=='1')then
         ! The true warm operator changes the node-mean susceptibility only;

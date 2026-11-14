@@ -1,0 +1,35 @@
+{
+  "source_sha256": {
+    "hypic.f90": "4b64c12fa3bd6b7845da0726ed228076717f0c57975fdf58313a20ad5a417eb5",
+    "fun_quanbo_cyl.f90": "51987e805986537c5b26a1cd67ab36402243d5c4590bd92be1f9471f03fdc38f",
+    "fun_fdfd.f90": "9387446cd3fcbe06e6fcca7b0af78b40bf068d0ac2d12d1b9077e5090c771fea",
+    "fun_ini.f90": "b6e862dda13e54dea56577f4f71d68740ec947d5fa0e7777f49d54310424c6c8"
+  },
+  "tests": [
+    {
+      "signed_negative_power_retained": -0.00013398786674691544,
+      "straight_B_no_transverse_derivative_coupling": true,
+      "raw_gauss_power_identity_relative_error": 6.068845255220449e-16,
+      "mode": -1,
+      "free_nodes": 56,
+      "axis_active": true,
+      "H_hermiticity": 0.0,
+      "G_min_eigenvalue": 0.0047575292180445945,
+      "work_identity_error": 3.469446951953614e-17,
+      "matched_local_cold_schur_error": 4.11338500441552e-16
+    },
+    {
+      "signed_negative_power_retained": -0.00013841257331793547,
+      "straight_B_no_transverse_derivative_coupling": true,
+      "raw_gauss_power_identity_relative_error": 5.874839329056529e-16,
+      "mode": 1,
+      "free_nodes": 49,
+      "axis_active": false,
+      "H_hermiticity": 0.0,
+      "G_min_eigenvalue": 0.019030116872178378,
+      "work_identity_error": 3.1031676915590914e-17,
+      "matched_local_cold_schur_error": 4.018028050829356e-16
+    }
+  ],
+  "passed": true
+}

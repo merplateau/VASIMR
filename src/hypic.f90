@@ -937,6 +937,31 @@ contains
 end module
 
 
+module quanbo_regular_weak_state
+ implicit none
+ integer,parameter::regular_cmax=32
+ real*8,allocatable::regular_mass(:),regular_g(:,:),regular_warm_density(:,:)
+ complex*16,allocatable::regular_h(:,:),regular_c(:,:),regular_delta_current(:,:,:)
+ integer,allocatable::regular_cc(:,:),regular_nc(:)
+ logical,allocatable::regular_free(:)
+contains
+ pure subroutine regular_basis(r0,r1,z0,z1,gx,gy,rq,zq,wr,psi,pr,pz)
+  real*8,intent(in)::r0,r1,z0,z1
+  integer,intent(in)::gx,gy
+  real*8,intent(out)::rq,zq,wr,psi(4),pr(4),pz(4)
+  real*8::x,y,drho,dzz,gg(3),ww(3)
+  gg=(/-.77459666924148337704d0,0d0,.77459666924148337704d0/)
+  ww=(/5d0/18d0,4d0/9d0,5d0/18d0/)
+  x=(1d0+gg(gx))/2d0;y=(1d0+gg(gy))/2d0
+  drho=r1*r1-r0*r0;dzz=z1-z0;rq=sqrt(r0*r0+x*drho);zq=z0+y*dzz
+  wr=.5d0*drho*dzz*ww(gx)*ww(gy)
+  psi=(/(1-x)*(1-y),x*(1-y),(1-x)*y,x*y/)
+  pr=2d0*rq/drho*(/-(1-y),1-y,-y,y/)
+  pz=(/-(1-x),-x,1-x,x/)/dzz
+ end subroutine
+end module
+
+
 Program hypic
     use the_whole_varibles
     implicit none

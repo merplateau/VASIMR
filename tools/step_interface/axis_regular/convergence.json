@@ -1,0 +1,54 @@
+{
+  "passed": true,
+  "scope": "Production regular H/G assembly, independently manufactured analytic divergence-free nonuniform B; finite even active mode and r^2 inactive mode; exterior homogeneous PEC auxiliary conditions.",
+  "results": [
+    {
+      "mode": -1,
+      "nr": 17,
+      "nz": 17,
+      "relative_helmholtz_L2": 0.0051452425622714746,
+      "observed_order": null,
+      "signed_K_weak_residual": 0.0021125241974857102
+    },
+    {
+      "mode": -1,
+      "nr": 33,
+      "nz": 33,
+      "relative_helmholtz_L2": 0.0012987520055969337,
+      "observed_order": 1.9861131147111182,
+      "signed_K_weak_residual": 0.0005598853734247388
+    },
+    {
+      "mode": -1,
+      "nr": 65,
+      "nz": 65,
+      "relative_helmholtz_L2": 0.00032580507048751863,
+      "observed_order": 1.9950450152727357,
+      "signed_K_weak_residual": 0.00014405722837843425
+    },
+    {
+      "mode": 1,
+      "nr": 17,
+      "nz": 17,
+      "relative_helmholtz_L2": 0.01240614145310932,
+      "observed_order": null,
+      "signed_K_weak_residual": 0.011321538275473107
+    },
+    {
+      "mode": 1,
+      "nr": 33,
+      "nz": 33,
+      "relative_helmholtz_L2": 0.0032321108662635286,
+      "observed_order": 1.9405058888647533,
+      "signed_K_weak_residual": 0.0030452274527405848
+    },
+    {
+      "mode": 1,
+      "nr": 65,
+      "nz": 65,
+      "relative_helmholtz_L2": 0.0008200758588065211,
+      "observed_order": 1.978647412092438,
+      "signed_K_weak_residual": 0.0007895150859486747
+    }
+  ]
+}

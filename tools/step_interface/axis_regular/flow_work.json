@@ -1,0 +1,18 @@
+{
+  "passed": true,
+  "scope": "Actual material assembly and raw Gauss work for nonuniform density/drift and anisotropic temperatures; arbitrary complex fields and auxiliaries. A power-coupling identity, not a solved VASIMR case.",
+  "tests": [
+    {
+      "mode": -1,
+      "raw_gauss_power": 0.00022821542650949082,
+      "actual_matrix_work": 0.00022821542650949077,
+      "relative_error": 2.3753919466973797e-16
+    },
+    {
+      "mode": 1,
+      "raw_gauss_power": 0.00023518166566367628,
+      "actual_matrix_work": 0.00023518166566367622,
+      "relative_error": 2.3050312392037776e-16
+    }
+  ]
+}

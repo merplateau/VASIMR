@@ -4147,6 +4147,10 @@ subroutine quanbo_assemble_paper_eplus_matrix
 
     complex*16,external :: quanbo_pml_stretch
     logical,external::region9_kinetic_pml_covariant
+    if(region9CutCellInterface==7)then
+        call quanbo_assemble_regular_eplus
+        return
+    endif
     base_unknowns=3*nr*nz
     node_count=nr*nz
     total_states=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
@@ -4446,6 +4450,10 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
 
+    if(region9CutCellInterface==7)then
+        call quanbo_apply_regular_eplus(solution)
+        return
+    endif
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
     allocate(delta_current(nr,nz,3),delta_power_component(nr,nz,3))
     delta_current=(0.0d0,0.0d0)
@@ -4599,6 +4607,10 @@ subroutine quanbo_audit_paper_parallel_spectrum
     logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
     real*8, external :: quanbo_paper_radial_mass
 
+    if(region9CutCellInterface==7)then
+        call quanbo_regular_spectrum
+        return
+    endif
     allocate(e_plus_grid(nr,nz))
     e_plus_grid=(0.0d0,0.0d0)
     inverse_sqrt_two=1.0d0/sqrt(2.0d0)
@@ -4685,6 +4697,10 @@ subroutine quanbo_audit_paper_axis_auxiliary(solution)
                 quanbo_paper_axis_auxiliary_peak,abs(axis_value))
         enddo
     enddo
+    if(region9CutCellInterface==7)then
+        quanbo_paper_axis_auxiliary_regularity_error=0d0
+        return
+    endif
     if(regularity_denominator>tiny(1.0d0))then
         quanbo_paper_axis_auxiliary_regularity_error=max( &
             quanbo_paper_axis_auxiliary_regularity_error, &
@@ -4984,4 +5000,440 @@ subroutine quanbo_restore_coo_from_csr(A,csr)
         first=csr.row(row);last=csr.row(row+1)-1
         A.row(first:last)=row
     enddo
+end subroutine
+
+
+logical function quanbo_regular_is_free(rr,zz)
+ use the_whole_varibles,only:nr,nz
+ implicit none
+ integer,intent(in)::rr,zz
+ logical,external::quanbo_paper_is_interior,quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
+ quanbo_regular_is_free=.false.
+ if(rr<1.or.rr>=nr.or.zz<=1.or.zz>=nz)return
+ if(rr==1)then
+  quanbo_regular_is_free=quanbo_paper_axis_is_plasma(zz).and.quanbo_paper_axis_mode_active(zz)
+ else
+  quanbo_regular_is_free=quanbo_paper_is_interior(rr,zz)
+ endif
+end function
+
+subroutine quanbo_regular_build
+ use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace
+ use quanbo_regular_weak_state
+ implicit none
+ integer::rr,zz,gx,gy,a,b,k,l,q,node,nodes(4),ra(4),za(4),ec(8),pc(2),np,col,slot,off,nn
+ real*8::rq,zq,w,psi(4),pr(4),pz(4),dp(4),nw(4),dummy,br,bz,ba,xi,eta
+ complex*16::shape(3,8),tw(8),pw(2),v
+ logical::inside
+ logical,external::quanbo_regular_is_free
+ nn=nr*nz
+ if(allocated(regular_mass))deallocate(regular_mass,regular_g,regular_h,regular_c,regular_cc,regular_nc,regular_free)
+ allocate(regular_mass(nn),regular_g(9,nn),regular_h(9,nn),regular_c(regular_cmax,nn), &
+ regular_cc(regular_cmax,nn),regular_nc(nn),regular_free(nn))
+ regular_mass=0d0;regular_g=0d0;regular_h=0d0;regular_c=0d0;regular_cc=0;regular_nc=0
+ do rr=1,nr
+  do zz=1,nz
+   regular_free((rr-1)*nz+zz)=quanbo_regular_is_free(rr,zz)
+  enddo
+ enddo
+ do rr=1,nr-1
+  do zz=1,nz-1
+   ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/);nodes=(ra-1)*nz+za
+   do gx=1,3
+    do gy=1,3
+     call regular_basis(r(rr),r(rr+1),z(zz),z(zz+1),gx,gy,rq,zq,w,psi,pr,pz)
+     xi=(rq-r(rr))/dr;eta=(zq-z(zz))/dz
+     call rf_cell_trace(rr,zz,xi,eta,ec,shape,nw,dummy,inside)
+     if(.not.inside)cycle
+     br=0d0;bz=0d0
+     do a=1,4
+      br=br+nw(a)*b0_DC(ra(a),za(a),1);bz=bz+nw(a)*b0_DC(ra(a),za(a),3)
+     enddo
+     ba=sqrt(br*br+bz*bz);br=br/ba;bz=bz/ba;dp=br*pr+bz*pz
+     tw=(bz*shape(1,:)+dcmplx(0d0,1d0)*shape(2,:)-br*shape(3,:))/sqrt(2d0)
+     do a=1,4
+      node=nodes(a);regular_mass(node)=regular_mass(node)+w*psi(a)
+      if(.not.regular_free(node))cycle
+      do k=1,8
+       if(abs(tw(k))==0d0)cycle
+       call region9_device_trace(ec(k),np,pc,pw)
+       do l=1,np
+        col=pc(l);v=w*psi(a)*tw(k)*pw(l)
+        do slot=1,regular_nc(node)
+         if(regular_cc(slot,node)==col)exit
+        enddo
+        if(slot>regular_nc(node))then
+         regular_nc(node)=slot
+         if(slot>regular_cmax)error stop 'regular C support exceeds 3x3 electric neighborhood'
+         regular_cc(slot,node)=col
+        endif
+        regular_c(slot,node)=regular_c(slot,node)+v
+       enddo
+      enddo
+     enddo
+    enddo
+   enddo
+   ! Tensor Gauss-Lobatto quadrature for the scalar mass/derivative forms.
+   ! It retains independent field lines for straight B, and keeps G>=0.
+   do k=1,4
+    xi=merge(0d0,1d0,k==1.or.k==3);eta=merge(0d0,1d0,k<=2)
+    rq=r(ra(k));w=(r(rr+1)**2-r(rr)**2)*dz/8d0
+    psi=(/(1-xi)*(1-eta),xi*(1-eta),(1-xi)*eta,xi*eta/)
+    pr=2d0*rq/(r(rr+1)**2-r(rr)**2)*(/-(1-eta),1-eta,-eta,eta/)
+    pz=(/-(1-xi),-xi,1-xi,xi/)/dz
+    ba=b0_DC(ra(k),za(k),4)
+    br=b0_DC(ra(k),za(k),1)/ba;bz=b0_DC(ra(k),za(k),3)/ba;dp=br*pr+bz*pz
+    do a=1,4
+     node=nodes(a)
+     if(.not.regular_free(node))cycle
+     do b=1,4
+      if(.not.regular_free(nodes(b)))cycle
+      off=(ra(b)-ra(a)+1)*3+za(b)-za(a)+2
+      regular_h(off,node)=regular_h(off,node)-dcmplx(0d0,.5d0)*w*(psi(a)*dp(b)-dp(a)*psi(b))
+      regular_g(off,node)=regular_g(off,node)+w*dp(a)*dp(b)
+     enddo
+    enddo
+   enddo
+  enddo
+ enddo
+end subroutine
+
+subroutine quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
+ use the_whole_varibles,only:nz,b0_DC,t_depo,vl_closure_prev,qi,ni_in_FDFD,epson0,mi,om,si_species,i
+ implicit none
+ integer,intent(in)::node
+ real*8,intent(out)::eta,anis,c0,flow,thermal
+ complex*16,intent(out)::cold
+ integer::rr,zz
+ real*8::br,bz,ba
+ rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+ ba=b0_DC(rr,zz,4);br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
+ eta=qi*qi*ni_in_FDFD(rr,zz)/(epson0*mi*om*om)
+ anis=t_depo(rr,zz,2)/t_depo(rr,zz,1)
+ c0=anis+(1d0-anis)*qi*ba/(mi*om)
+ flow=vl_closure_prev(rr,zz);thermal=sqrt(2d0*abs(qi)*t_depo(rr,zz,1)/mi)
+ cold=(i*si_species(rr,zz,1,2,2)+bz*si_species(rr,zz,1,1,2)-br*si_species(rr,zz,1,3,2))/(epson0*om)
+end subroutine
+
+subroutine quanbo_assemble_regular_eplus
+ use the_whole_varibles,only:nr,nz,A_helicon,A_quanbo,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
+ quanbo_fit_pole,quanbo_fit_residue,quanbo_paper_alpha,quanbo_paper_beta,omc2,om,qi,b0_DC,mi,rf_row_mass, &
+ quanboOpenBoundary,m
+ use quanbo_regular_weak_state
+ implicit none
+ integer::nn,ns,cap,node,rr,zz,j,l,ws,ps,k,a,b,off,nb,ir,jz,row,col,uindex,st
+ real*8::eta,anis,c0,flow,thermal,weight
+ complex*16::cold,delta,pole,res,val
+ integer*8::total
+ integer,external::quanbo_paper_w_state,quanbo_paper_phi_state,quanbo_paper_state_unknown
+ if(quanboOpenBoundary/=0.or.abs(m)/=1)error stop 'regular auxiliary path is defined for PEC |m|=1'
+ call quanbo_regular_build
+ nn=nr*nz;ns=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
+ total=int(A_helicon.nzmax,8)+int(ns,8)*nn
+ do node=1,nn
+  if(.not.regular_free(node))cycle
+  k=count(abs(regular_h(:,node))>0d0);l=count(abs(regular_g(:,node))>0d0)
+  total=total+int(regular_nc(node),8)**2+int(quanbo_fit_state_count,8)* &
+   (1+k+quanbo_paper_helmholtz_count+regular_nc(node)+regular_nc(node)*(1+k) &
+    +quanbo_paper_helmholtz_count*(l+2))
+ enddo
+ cap=int(total)
+ allocate(A_quanbo.row(cap),A_quanbo.col(cap),A_quanbo.val(cap))
+ A_quanbo.n=(3+ns)*nn;A_quanbo.nzmax=A_helicon.nzmax
+ A_quanbo.row(1:A_helicon.nzmax)=A_helicon.row(1:A_helicon.nzmax)
+ A_quanbo.col(1:A_helicon.nzmax)=A_helicon.col(1:A_helicon.nzmax)
+ A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
+ do node=1,nn
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+  if(.not.regular_free(node))then
+   do st=1,ns
+    row=quanbo_paper_state_unknown(st,node)
+    call setTriplet(row,row,(1d0,0d0),A_quanbo)
+   enddo
+   cycle
+  endif
+  weight=regular_mass(node)
+  call quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
+  delta=eta*(anis-1d0)-cold
+  do a=1,regular_nc(node)
+   row=regular_cc(a,node)
+   val=-omc2*conjg(regular_c(a,node))/rf_row_mass(row)
+   do b=1,regular_nc(node)
+    call setTriplet(row,regular_cc(b,node),val*delta*regular_c(b,node)/weight,A_quanbo)
+   enddo
+   do j=1,quanbo_fit_state_count
+    ws=quanbo_paper_w_state(j);res=quanbo_fit_residue(j)
+    call setTriplet(row,quanbo_paper_state_unknown(ws,node),val*eta*c0*res,A_quanbo)
+    do off=1,9
+     if(abs(regular_h(off,node))==0d0)cycle
+     ir=rr+(off-1)/3-1;jz=zz+mod(off-1,3)-1;nb=(ir-1)*nz+jz
+     call setTriplet(row,quanbo_paper_state_unknown(ws,nb), &
+      -val*eta*anis*flow/om*res*regular_h(off,node)/weight,A_quanbo)
+    enddo
+   enddo
+  enddo
+  do j=1,quanbo_fit_state_count
+   ws=quanbo_paper_w_state(j);row=quanbo_paper_state_unknown(ws,node);pole=quanbo_fit_pole(j)
+   val=1d0-qi*b0_DC(rr,zz,4)/(mi*om)-pole*thermal/om*sum(quanbo_paper_alpha)
+   call setTriplet(row,row,val,A_quanbo)
+   do off=1,9
+    if(abs(regular_h(off,node))==0d0)cycle
+    ir=rr+(off-1)/3-1;jz=zz+mod(off-1,3)-1;nb=(ir-1)*nz+jz
+    call setTriplet(row,quanbo_paper_state_unknown(ws,nb), &
+     -flow/om*regular_h(off,node)/weight,A_quanbo)
+   enddo
+   do a=1,regular_nc(node)
+    call setTriplet(row,regular_cc(a,node),-regular_c(a,node)/weight,A_quanbo)
+   enddo
+   do l=1,quanbo_paper_helmholtz_count
+    ps=quanbo_paper_phi_state(j,l);col=quanbo_paper_state_unknown(ps,node)
+    call setTriplet(row,col,pole*thermal/om*quanbo_paper_alpha(l)*quanbo_paper_beta(l)**2,A_quanbo)
+    call setTriplet(col,col,dcmplx(quanbo_paper_beta(l)**2,0d0),A_quanbo)
+    call setTriplet(col,row,(-1d0,0d0),A_quanbo)
+    do off=1,9
+     if(regular_g(off,node)==0d0)cycle
+     ir=rr+(off-1)/3-1;jz=zz+mod(off-1,3)-1;nb=(ir-1)*nz+jz
+     call setTriplet(col,quanbo_paper_state_unknown(ps,nb),dcmplx(regular_g(off,node)/weight,0d0),A_quanbo)
+    enddo
+   enddo
+  enddo
+ enddo
+ call findnzmax(A_quanbo)
+end subroutine
+
+subroutine quanbo_regular_channel(solution,g,q)
+ use the_whole_varibles,only:nr,nz,om,quanbo_fit_state_count,quanbo_fit_residue
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16,intent(in)::solution(*)
+ complex*16,intent(out)::g(nr*nz),q(nr*nz)
+ integer::node,a,j,ws,off,rr,zz,ir,jz,nb
+ real*8::eta,anis,c0,flow,thermal
+ complex*16::cold,sw,kw
+ integer,external::quanbo_paper_w_state,quanbo_paper_state_unknown
+ g=0d0;q=0d0
+ do node=1,nr*nz
+  if(.not.regular_free(node))cycle
+  do a=1,regular_nc(node)
+   g(node)=g(node)+regular_c(a,node)*solution(regular_cc(a,node))/regular_mass(node)
+  enddo
+  call quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
+  sw=0d0;kw=0d0;rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+  do j=1,quanbo_fit_state_count
+   ws=quanbo_paper_w_state(j)
+   sw=sw+quanbo_fit_residue(j)*solution(quanbo_paper_state_unknown(ws,node))
+   do off=1,9
+    if(abs(regular_h(off,node))==0d0)cycle
+    ir=rr+(off-1)/3-1;jz=zz+mod(off-1,3)-1;nb=(ir-1)*nz+jz
+    kw=kw+quanbo_fit_residue(j)*regular_h(off,node)/regular_mass(node) &
+     *solution(quanbo_paper_state_unknown(ws,nb))
+   enddo
+  enddo
+  q(node)=(eta*(anis-1d0)-cold)*g(node)+eta*(c0*sw-anis*flow/om*kw)
+ enddo
+end subroutine
+
+subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
+ use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,pi,epson0,om,mu0,i_now, &
+ plasma_node_rz_weight,outputDir,m
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16,intent(in)::solution(*),q(nr*nz)
+ real*8,intent(out)::component(nr,nz,3),power
+ logical,intent(in)::write_output
+ integer::rr,zz,gx,gy,a,k,l,nodes(4),ra(4),za(4),ec(8),pc(2),np,nn,gq,u,node
+ real*8::rq,zq,w,psi(4),pr(4),pz(4),nw(4),dummy,br,bz,ba,xi,eta,pm,pvec(3)
+ complex*16::shape(3,8),pw(2),ef(3),jq(3),qs,unit(3)
+ real*8,allocatable::qp(:,:,:)
+ complex*16,allocatable::egp(:,:,:,:),jgp(:,:,:,:),scalar_gp(:,:,:)
+ logical::inside
+ character*32::mt
+ nn=nr*nz;component=0d0;power=0d0
+ if(allocated(regular_delta_current))deallocate(regular_delta_current,regular_warm_density)
+ allocate(regular_delta_current(nr,nz,3),regular_warm_density(nr,nz));regular_delta_current=0d0
+ do rr=1,nr
+  do zz=1,nz
+   node=(rr-1)*nz+zz
+   if(.not.regular_free(node))cycle
+   ba=b0_DC(rr,zz,4);br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
+   unit=(/dcmplx(bz,0d0),dcmplx(0d0,-1d0),dcmplx(-br,0d0)/)/sqrt(2d0)
+   regular_delta_current(rr,zz,:)=-dcmplx(0d0,1d0)*epson0*om*unit*q(node)
+  enddo
+ enddo
+ if(write_output)then
+  allocate(qp(nr-1,nz-1,9),egp(nr-1,nz-1,9,3),jgp(nr-1,nz-1,9,3),scalar_gp(nr-1,nz-1,9))
+  qp=0d0;egp=0d0;jgp=0d0;scalar_gp=0d0
+ endif
+ do rr=1,nr-1
+  do zz=1,nz-1
+   ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/);nodes=(ra-1)*nz+za
+   do gx=1,3
+    do gy=1,3
+     call regular_basis(r(rr),r(rr+1),z(zz),z(zz+1),gx,gy,rq,zq,w,psi,pr,pz)
+     xi=(rq-r(rr))/dr;eta=(zq-z(zz))/dz
+     call rf_cell_trace(rr,zz,xi,eta,ec,shape,nw,dummy,inside)
+     if(.not.inside)cycle
+     br=0d0;bz=0d0;qs=0d0
+     do a=1,4
+      br=br+nw(a)*b0_DC(ra(a),za(a),1);bz=bz+nw(a)*b0_DC(ra(a),za(a),3)
+      qs=qs+psi(a)*q(nodes(a))
+     enddo
+     ba=sqrt(br*br+bz*bz);br=br/ba;bz=bz/ba
+     unit=(/dcmplx(bz,0d0),dcmplx(0d0,-1d0),dcmplx(-br,0d0)/)/sqrt(2d0)
+     jq=-dcmplx(0d0,1d0)*epson0*om*unit*qs
+     ef=0d0
+     do k=1,8
+      call region9_device_trace(ec(k),np,pc,pw)
+      do l=1,np
+       ef=ef+shape(:,k)*pw(l)*solution(pc(l))
+      enddo
+     enddo
+     pvec=pi*w*real(conjg(ef)*jq,8);power=power+sum(pvec)
+     do a=1,4
+      component(ra(a),za(a),:)=component(ra(a),za(a),:)+psi(a)*pvec
+     enddo
+     if(write_output)then
+      gq=3*(gx-1)+gy;qp(rr,zz,gq)=sum(pvec);egp(rr,zz,gq,:)=ef;jgp(rr,zz,gq,:)=jq;scalar_gp(rr,zz,gq)=qs
+     endif
+    enddo
+   enddo
+  enddo
+ enddo
+ do rr=1,nr
+  do zz=1,nz
+   pm=plasma_node_rz_weight(rr,zz)
+   if(pm>0d0)component(rr,zz,:)=component(rr,zz,:)/pm
+  enddo
+ enddo
+ regular_warm_density=sum(component,dim=3)
+ if(write_output)then
+  write(mt,'(i0)')m
+  open(newunit=u,file=trim(outputDir)//'material_regular_warm_gauss_m'//trim(mt)//'.bin', &
+   access='stream',form='unformatted',status='new')
+  write(u)nr,nz,m,9
+  write(u)om,epson0,mu0,i_now,r,z,qp,egp,jgp,scalar_gp
+  close(u)
+  open(newunit=u,file=trim(outputDir)//'material_warm_node_m'//trim(mt)//'.bin', &
+   access='stream',form='unformatted',status='new')
+  write(u)nr,nz,m
+  write(u)regular_warm_density
+  close(u)
+  deallocate(qp,egp,jgp,scalar_gp)
+ endif
+end subroutine
+
+subroutine quanbo_apply_regular_eplus(solution)
+ use the_whole_varibles,only:nr,nz,nth,th,im,jp_m,jp_record,jp_AC,power_depo_rthz, &
+ power_depo_species_m,power_depo_2D,m,outputDir,quanbo_delta_current_peak,quanbo_paper_axis_delta_power, &
+ plasma_node_rz_weight,quanbo_fit_state_count,quanbo_paper_helmholtz_count
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16,intent(in)::solution(*)
+ complex*16::g(nr*nz),q(nr*nz),phase
+ real*8::component(nr,nz,3),power
+ integer::tt,zz,u,j,ws,first,last
+ integer,external::quanbo_paper_w_state
+ character*32::mt
+ call quanbo_regular_channel(solution,g,q)
+ call quanbo_regular_integrate(solution,q,component,power,.true.)
+ jp_m=jp_m+regular_delta_current
+ do tt=1,nth
+  phase=exp(im*th(tt))
+  jp_record(:,tt,:,:)=jp_record(:,tt,:,:)+regular_delta_current*phase
+  jp_AC(:,tt,:,:)=jp_AC(:,tt,:,:)+regular_delta_current*phase
+ enddo
+ power_depo_rthz=power_depo_rthz+component
+ power_depo_species_m(:,:,1,m)=power_depo_species_m(:,:,1,m)+sum(component,dim=3)
+ power_depo_2D=sum(power_depo_rthz,dim=3)
+ quanbo_delta_current_peak=max(quanbo_delta_current_peak,maxval(abs(regular_delta_current)))
+ do zz=1,nz
+  quanbo_paper_axis_delta_power=quanbo_paper_axis_delta_power &
+   +regular_warm_density(1,zz)*plasma_node_rz_weight(1,zz)
+ enddo
+ write(mt,'(i0)')m
+ open(newunit=u,file=trim(outputDir)//'regular_channel_m'//trim(mt)//'.bin', &
+  access='stream',form='unformatted',status='new')
+ write(u)nr,nz,m,quanbo_fit_state_count,quanbo_paper_helmholtz_count
+ write(u)regular_mass,regular_free,g,q
+ do j=1,quanbo_fit_state_count
+  ws=quanbo_paper_w_state(j);first=3*nr*nz+(ws-1)*nr*nz+1;last=first+nr*nz-1
+  write(u)solution(first:last)
+ enddo
+ close(u)
+end subroutine
+
+subroutine quanbo_regular_spectrum
+ use the_whole_varibles,only:nr,nz,e_m,quanbo_fit_kappa_max,quanbo_kappa_rms_max, &
+ quanbo_out_of_band_energy_bound_max,m,maxwellcount
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16::g(nr*nz),e(3*nr*nz),gg
+ real*8::den,num,bound,krms
+ integer::rr,zz,k,node,off,ir,jz,nb
+ do rr=1,nr
+  do zz=1,nz
+   node=(rr-1)*nz+zz
+   e(3*node-2:3*node)=e_m(rr,zz,:)
+  enddo
+ enddo
+ g=0d0
+ do node=1,nr*nz
+  if(.not.regular_free(node))cycle
+  do k=1,regular_nc(node)
+   g(node)=g(node)+regular_c(k,node)*e(regular_cc(k,node))/regular_mass(node)
+  enddo
+ enddo
+ den=sum(regular_mass*abs(g)**2);num=0d0
+ do node=1,nr*nz
+  if(.not.regular_free(node))cycle
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1;gg=0d0
+  do off=1,9
+   if(regular_g(off,node)==0d0)cycle
+   ir=rr+(off-1)/3-1;jz=zz+mod(off-1,3)-1;nb=(ir-1)*nz+jz
+   gg=gg+regular_g(off,node)*g(nb)
+  enddo
+  num=num+real(conjg(g(node))*gg,8)
+ enddo
+ if(den<=tiny(1d0))return
+ krms=sqrt(max(0d0,num/den));bound=min(1d0,max(0d0,num)/(den*quanbo_fit_kappa_max**2))
+ quanbo_kappa_rms_max=max(quanbo_kappa_rms_max,krms)
+ quanbo_out_of_band_energy_bound_max=max(quanbo_out_of_band_energy_bound_max,bound)
+ if(maxwellcount==0)write(*,'(a,i0,2(a,es12.4))')'REGULAR AUX m=',m,': k_L,rms=',krms,', band energy bound=',bound
+end subroutine
+
+subroutine quanbo_regular_local_mass(delta_ep)
+ use types,only:sparse_complex
+ use the_whole_varibles,only:nr,nz,b0_DC,omc2,rf_row_mass,A_helicon
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16,intent(in)::delta_ep(nr,nz,9)
+ complex*16::unit(3),tensor(3,3),scalar,val
+ complex*16,allocatable::nv(:)
+ integer,allocatable::nrw(:),ncl(:)
+ real*8::br,bz,ba
+ integer::node,rr,zz,a,b,k,cap
+ cap=A_helicon.nzmax+sum(regular_nc**2)
+ if(size(A_helicon.row)<cap)then
+  allocate(nrw(cap),ncl(cap),nv(cap));k=A_helicon.nzmax
+  nrw(:k)=A_helicon.row(:k);ncl(:k)=A_helicon.col(:k);nv(:k)=A_helicon.val(:k)
+  call move_alloc(nrw,A_helicon.row);call move_alloc(ncl,A_helicon.col);call move_alloc(nv,A_helicon.val)
+ endif
+ do node=1,nr*nz
+  if(.not.regular_free(node))cycle
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1;ba=b0_DC(rr,zz,4)
+  br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
+  unit=(/dcmplx(bz,0d0),dcmplx(0d0,-1d0),dcmplx(-br,0d0)/)/sqrt(2d0)
+  do a=1,3
+   do b=1,3
+    tensor(a,b)=delta_ep(rr,zz,3*(a-1)+b)
+   enddo
+  enddo
+  scalar=sum(conjg(unit)*matmul(tensor,unit))
+  do a=1,regular_nc(node)
+   val=-omc2*conjg(regular_c(a,node))*scalar/(regular_mass(node)*rf_row_mass(regular_cc(a,node)))
+   do b=1,regular_nc(node)
+    call setTriplet(regular_cc(a,node),regular_cc(b,node),val*regular_c(b,node),A_helicon)
+   enddo
+  enddo
+ enddo
 end subroutine

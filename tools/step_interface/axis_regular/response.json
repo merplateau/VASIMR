@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "scope": "Actual J=8,H=8 production fit, uniform straight B, isotropic no-flow analytic sine response with unchanged zero auxiliary boundary. Not a VASIMR production solve.",
+  "fit_sha256": "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae",
+  "relative_complex_auxiliary_error": 5.228979518470886e-11,
+  "raw_residual": 1.2702642487999036e-10,
+  "discrete_kL": 3.121445152258052,
+  "rational_absolute_k": 3.1210869959999292,
+  "normalized_susceptibility": [
+    -62.55123398144054,
+    21.976863895523834
+  ],
+  "physical_passive_response_positive_imaginary": true
+}

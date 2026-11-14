@@ -1,0 +1,62 @@
+Regular auxiliary weak discretization, 2026-11-14
+
+This candidate implements explicit region9CutCellInterface=7. The historical
+0..6 paths, the cold Maxwell operator, frozen physical inputs, and the
+auxiliary PEC exterior are preserved. Axis response remains finite for the
+active helicity and vanishes for the inactive helicity through the rho=r^2
+basis; the old 3W0-4W1+W2 row is not used in the new path.
+
+Scalar basis: tensor P1 in rho and z. Scalar mass is positive row-sum lumped.
+H=-i/2(A-A^H) and G=sum_q w (Dpsi)^H Dpsi use nodal tensor Gauss-Lobatto
+quadrature. This makes G positive and retains independent radial field lines
+for straight B, as well as the existing 1D signed and positive symbols.
+Mixed C and receiver work use a 3x3 Gauss rule in rho,z. g=M_lumped^-1 C E.
+The SAME C^H injects the channel response. It gives E^H C^H j=g^H M_lumped j
+without requiring a posteriori correction to the solved operator.
+
+All coefficients n,T,B,U remain their frozen nodal values in the left-ordered
+material operators. K=M_lumped^-1 H; L=M_lumped^-1 G. No coefficient is moved
+through K. The J-pole and shifted Helmholtz states keep their existing layout
+and pole-block iterative elimination. The Schur preconditioner uses the same
+regular C congruence and exact historical cold field block.
+
+The original nodal cold ion mean/covariance remains in the baseline Maxwell
+operator. Only the ion E+ hot-minus-cold channel is changed, using the same
+projected g for both responses. Cold/electron cell bookkeeping remains
+available; the new warm work is integrated directly at Gauss points from the
+native electric field and reconstructed channel current. Signed values are
+retained. A conservative psi-weighted nodal export is provided for legacy
+power ledgers; it is not identified as pointwise heat deposition. The native
+point-current diagnostic and the integral export differ, so that difference
+is explicitly recorded in material_quadrature, while raw E,J and work at the
+Gauss points are separately stored.
+
+material_regular_warm_gauss_mN.bin:
+ int32 nr,nz,m,9; float64 omega,epsilon0,mu0,Ipeak,r[nr],z[nz];
+ float64 work[nr-1,nz-1,9]; complex128 E and J[nr-1,nz-1,9,3];
+ complex128 delta_chi_E[nr-1,nz-1,9]. Arrays are native Fortran order.
+ Work already contains pi*r dr dz and therefore sums directly to watts.
+regular_channel_mN.bin:
+ int32 nr,nz,m,J,NH; float64 mass[nr*nz]; logical32 free[nr*nz];
+ complex128 projected_g[nr*nz],delta_chi_E[nr*nz]; then J arrays of
+ complex128 omega-scaled W_j[nr*nz].
+material_warm_node retains int32 nr,nz,m + float64(nr,nz), now explicitly
+an integral-preserving node export, not pointwise J.E.
+
+Validation completed locally: exact power pairing; cold matched-response
+cancellation; H Hermiticity and G positivity; independent continuum
+manufactured-solution convergence for both helicities; the actual archived
+J=8,H=8 fit versus an analytic uniform-field sine response; old-path radial,
+shoulder and endpoint regressions; changed-source gfortran compilation.
+The compiler check uses an interface-only Intel ifport stub and one temporary
+compatibility translation of pre-existing sqrt(-1.); it is not a production
+Intel/MKL link. No whole-device VASIMR result is claimed until FOURIER is
+online and fresh production solves pass the same native-field checks.
+
+Limits: this changes the auxiliary discretization; a general physical
+passivity proof for the nonuniform drifting model is not claimed. The
+existing sampled Maxwell operator is retained for a controlled comparison.
+The old first-cell electric reconstruction is used as a quadrature map, not
+claimed here as a globally conforming H(curl) finite-element basis. A full
+Maxwell-space convergence proof remains separate from the auxiliary and
+coupling identities established in these tests.

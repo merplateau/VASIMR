@@ -1,0 +1,37 @@
+﻿[
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\B0.dat",
+        "key":  "b0Dir",
+        "sha256":  "256788b747500bf93643504414532f4c45f5e479aeb48fd51c4e9098831ad268"
+    },
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\kap.dat",
+        "key":  "kapDir",
+        "sha256":  "fd6f7be4756b8c39015d5d19bd681f995c9b7424441e4ad21146f79f95a6d78e"
+    },
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\plasma_load.dat",
+        "key":  "plasmaLoadDir",
+        "sha256":  "4121eeb966276659cdc4973972861515e802f32020647ab61563b340a36b89fb"
+    },
+    {
+        "path":  "D:\\Data\\resource\\helical_continuous_6031_20261103_normal\\paper_eplus_j8_h8_k2_250.dat",
+        "key":  "quanboFitFile",
+        "sha256":  "7ac99b83c23b69796939938211cc73cfe7f2c6fdef0519d35514b0eec85081ae"
+    },
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\density.dat",
+        "key":  "dev_fdfd_density_snapshot",
+        "sha256":  "223db96df9a509aa4877dbca32216a5e9746f132c2bcc8dd017f4c4a877509da"
+    },
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\moments.dat",
+        "key":  "dev_fdfd_temperature_snapshot",
+        "sha256":  "8ae92189482b94e871a5a569c971fb4d37ed7efe3c56c79016e36d6f721f8f51"
+    },
+    {
+        "path":  "D:\\Data\\resource\\magnetic_beach_20261114\\production\\moments.dat",
+        "key":  "dev_fdfd_velocity_snapshot",
+        "sha256":  "8ae92189482b94e871a5a569c971fb4d37ed7efe3c56c79016e36d6f721f8f51"
+    }
+]

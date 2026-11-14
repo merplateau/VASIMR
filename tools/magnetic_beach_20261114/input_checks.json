@@ -1,0 +1,85 @@
+{
+  "passed": true,
+  "description": "Idealized straight argon magnetic beach, not the nozzle/PIC background",
+  "centre_density_m3": 1e+19,
+  "normalization": "ni(r=0,z=0)=1e19 m^-3",
+  "density": "1e19 * Bz(z)/Bz(0) * exp(-r^2/(2*0.025^2)); smooth cosine taper r=0.05..0.06 m; outside plasma floor=1e7, inactive",
+  "temperatures_eV": {
+    "Ti_parallel": 3,
+    "Ti_perp": 3,
+    "Te": 3
+  },
+  "U_parallel_mps": 0,
+  "magnetic_field": {
+    "Bz": "Bres*(1.45-0.5*z)",
+    "Br": "0.25*Bres*r",
+    "Bres_T": 1.4692957797955248,
+    "axis_B_high_T": 3.2324507155501547,
+    "axis_B_low_T": 1.0285070458568673,
+    "analytic_max_abs_divB_Tpm": 1.1146639167236572e-13
+  },
+  "antenna": {
+    "type": 11,
+    "description": "same series-fed dual-strip right helix",
+    "centre_z_m": -0.9,
+    "length_m": 0.6,
+    "radius_m": 0.063,
+    "peak_current_A": 1.0,
+    "axis_B_over_Bres_at_centre": 1.9
+  },
+  "axis_cyclotron_z_m": 0.9,
+  "antenna_centre_to_cyclotron_m": 1.8,
+  "antenna_downstream_edge_to_cyclotron_m": 1.48,
+  "grid": {
+    "nr": 61,
+    "nz": 601,
+    "dr_m": 0.0013333333333333333,
+    "dz_m": 0.004999999999999893,
+    "plasma_radius_m": 0.06,
+    "conductor_radius_m": 0.08,
+    "z_min_m": -1.5,
+    "z_max_m": 1.5
+  },
+  "electrons": "cold collisional response retained, iswitch_fdfd_electron_collisions=1",
+  "ion_response": "kinetic E+ with J=8/NH=8 response bank; 3 eV",
+  "boundary": "PEC external electromagnetic and auxiliary truncation; built-in straight-pipe compatible axis (selector 0; selector 8 only supports step geometry); no nozzle expansion",
+  "numerical_source": "v6.1.33, unchanged executable",
+  "cold_FW_window_not_used_to_tune_density": true,
+  "files": [
+    {
+      "name": "B0.dat",
+      "bytes": 953186,
+      "sha256": "256788b747500bf93643504414532f4c45f5e479aeb48fd51c4e9098831ad268"
+    },
+    {
+      "name": "density.dat",
+      "bytes": 11438232,
+      "sha256": "223db96df9a509aa4877dbca32216a5e9746f132c2bcc8dd017f4c4a877509da"
+    },
+    {
+      "name": "moments.dat",
+      "bytes": 11438232,
+      "sha256": "8ae92189482b94e871a5a569c971fb4d37ed7efe3c56c79016e36d6f721f8f51"
+    },
+    {
+      "name": "kap.dat",
+      "bytes": 476593,
+      "sha256": "fd6f7be4756b8c39015d5d19bd681f995c9b7424441e4ad21146f79f95a6d78e"
+    },
+    {
+      "name": "plasma_load.dat",
+      "bytes": 1906372,
+      "sha256": "4121eeb966276659cdc4973972861515e802f32020647ab61563b340a36b89fb"
+    },
+    {
+      "name": "6.1.33@23.nml",
+      "bytes": 5033,
+      "sha256": "d212f62a4753a8b47dfd852a1c6718be32475a26feaab5f03e04016b4eb71167"
+    },
+    {
+      "name": "6.1.33@24.nml",
+      "bytes": 5032,
+      "sha256": "a99203d42601ec18839fec1128752f1542367bbecf678f87755192a2892aefb0"
+    }
+  ]
+}

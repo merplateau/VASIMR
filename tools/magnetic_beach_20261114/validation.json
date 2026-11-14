@@ -1,0 +1,72 @@
+{
+  "passed": true,
+  "cases": [
+    "6.1.33@23",
+    "6.1.33@24"
+  ],
+  "raw_residuals": [
+    8.749491116417734e-08,
+    9.820551525506113e-08
+  ],
+  "centre_density_m3": 1e+19,
+  "all_runtime_density_temperature_flow_checks_passed": true,
+  "PEC_exact": true,
+  "source_W": 0.05165238115458659,
+  "ion_W": 0.015793370996928603,
+  "electron_W": 0.03585900982876166,
+  "power_gap_W": 3.2889632683996695e-10,
+  "ion_net_fraction_in_z0p7_to1p1": 0.9970716321249384,
+  "grid_converged": false,
+  "negative_ion_work_retained": true,
+  "modal_phase_fields_separate": true,
+  "metrics": [
+    {
+      "case": 23,
+      "ion_peak_z_m": 0.8975,
+      "ion_peak_FWHM_m": 0.08499999999999996,
+      "approx_FWHM_cells": 16.999999999999993,
+      "poynting_at_z_m": [
+        -0.55,
+        0.7,
+        1.1
+      ],
+      "poynting_at_these_z_W": [
+        0.031005759788458792,
+        0.018357892053708254,
+        0.00046288499759063824
+      ],
+      "seconds": 106.21888919999999
+    },
+    {
+      "case": 24,
+      "ion_peak_z_m": 0.8975,
+      "ion_peak_FWHM_m": 0.07000000000000028,
+      "approx_FWHM_cells": 14.000000000000057,
+      "poynting_at_z_m": [
+        -0.55,
+        0.7,
+        1.1
+      ],
+      "poynting_at_these_z_W": [
+        0.00439028587402016,
+        0.002537854814313972,
+        0.0011218453648881746
+      ],
+      "seconds": 91.0382207
+    }
+  ],
+  "source_unchanged": true,
+  "axis_formulation": "Built-in straight-pipe compatible selector0, distinct from step-only selector8; no claim of identical axis rows.",
+  "transfer_archives": [
+    {
+      "archive": "results_23.zip",
+      "sha256": "03fdbccd8a13ecffba49fa16a2046b02e415742cfe7905c048795bd9be4a07d7",
+      "all_member_hashes_verified": true
+    },
+    {
+      "archive": "results_24.zip",
+      "sha256": "c978ef3a3879a5ec5ba1ac7d3d26804500e65d9b0532defcc1b9880a03ae4f7e",
+      "all_member_hashes_verified": true
+    }
+  ]
+}

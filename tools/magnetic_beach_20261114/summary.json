@@ -1,0 +1,126 @@
+{
+  "cases": [
+    {
+      "case": "6.1.33@23",
+      "mode": -1,
+      "nr": 61,
+      "nz": 601,
+      "raw_residual": 8.749491116417734e-08,
+      "source_W": 0.04530211294008411,
+      "species_W": [
+        0.015183233487618256,
+        0.030118878483442572
+      ],
+      "gap_W": 9.69023285224413e-10,
+      "relative_gap": 2.139024478849427e-08,
+      "boundary_checks": {
+        "Er_axis": 0.017530828956320525,
+        "Etheta_axis": 1.9080804617084757e-17,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "verified_density_temperature_zero_flow": true,
+      "regions": {
+        "antenna": {
+          "z_range_m": [
+            -1.22,
+            -0.58
+          ],
+          "ion_W": 1.8611253093837085e-06,
+          "electron_W": 0.009191863873783486
+        },
+        "propagation_gap": {
+          "z_range_m": [
+            -0.58,
+            0.7
+          ],
+          "ion_W": 3.7824891465341686e-05,
+          "electron_W": 0.012991663651218116
+        },
+        "cyclotron_neighbourhood": {
+          "z_range_m": [
+            0.7,
+            1.1
+          ],
+          "ion_W": 0.015141231215924828,
+          "electron_W": 0.002754042722831484
+        },
+        "downstream": {
+          "z_range_m": [
+            1.1,
+            1.5
+          ],
+          "ion_W": 2.2898847876839984e-06,
+          "electron_W": 0.00046059082085542127
+        }
+      },
+      "negative_ion_work_W": -0.001899294314096187,
+      "poynting_qualification": "Electromagnetic axial face flux using native staggered E/B. Does not include energy flux in kinetic auxiliary variables.",
+      "native_fields_sha256": "b6a7bf2869f61cb346b789649ca23a0f12b10be8149eefc8c595645688ecf3c7"
+    },
+    {
+      "case": "6.1.33@24",
+      "mode": 1,
+      "nr": 61,
+      "nz": 601,
+      "raw_residual": 9.820551525506113e-08,
+      "source_W": 0.0063502682145024775,
+      "species_W": [
+        0.0006101375093103466,
+        0.005740131345319088
+      ],
+      "gap_W": -6.401269575170843e-10,
+      "relative_gap": 1.0080312694956573e-07,
+      "boundary_checks": {
+        "Er_axis": 0.12821262462118288,
+        "Etheta_axis": 1.8866044403180797e-16,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "verified_density_temperature_zero_flow": true,
+      "regions": {
+        "antenna": {
+          "z_range_m": [
+            -1.22,
+            -0.58
+          ],
+          "ion_W": 1.2930639963866187e-06,
+          "electron_W": 0.0012391254331656368
+        },
+        "propagation_gap": {
+          "z_range_m": [
+            -0.58,
+            0.7
+          ],
+          "ion_W": 3.1399561595194124e-06,
+          "electron_W": 0.0018977297581867446
+        },
+        "cyclotron_neighbourhood": {
+          "z_range_m": [
+            0.7,
+            1.1
+          ],
+          "ion_W": 0.0006058909807374395,
+          "electron_W": 0.0008101499301209953
+        },
+        "downstream": {
+          "z_range_m": [
+            1.1,
+            1.5
+          ],
+          "ion_W": -1.9432071653467622e-07,
+          "electron_W": 0.0011220394369072316
+        }
+      },
+      "negative_ion_work_W": -9.142586393150945e-05,
+      "poynting_qualification": "Electromagnetic axial face flux using native staggered E/B. Does not include energy flux in kinetic auxiliary variables.",
+      "native_fields_sha256": "b0b6f12459d4e18b04a88cd903d0b23024e5ce40a099e9ca38b02e6f5de95b37"
+    }
+  ],
+  "total_source_W": 0.05165238115458659,
+  "total_species_W": [
+    0.015793370996928603,
+    0.03585900982876166
+  ],
+  "note": "Signed powers preserved. Modal powers add; complex fields shown separately. Poynting is EM flux, not total kinetic wave-energy flux."
+}

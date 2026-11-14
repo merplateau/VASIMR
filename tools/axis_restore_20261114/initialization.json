@@ -1,0 +1,32 @@
+{
+  "passed": true,
+  "scope": "Actual production fdfd_ini reads the complete seven new input decks; no mocked selector validation.",
+  "tests": [
+    {
+      "case": 1,
+      "selector": 8,
+      "passed": true
+    },
+    {
+      "case": 2,
+      "selector": 8,
+      "passed": true
+    },
+    {
+      "case": 3,
+      "selector": 8,
+      "passed": true
+    },
+    {
+      "case": 4,
+      "selector": 8,
+      "passed": true
+    },
+    {
+      "case": 7,
+      "selector": 3,
+      "passed": true
+    }
+  ],
+  "source_sha256": "b78e35ec3b0a45543585b209f111d0c2cff095f15703a5fe54c0a4464a3aa832"
+}

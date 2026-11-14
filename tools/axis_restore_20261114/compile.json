@@ -1,0 +1,10 @@
+{
+  "passed": true,
+  "scope": "Full changed-module/field/auxiliary-source gfortran syntax/compilation check (unchanged Intel-specific initialization is not compiled) with interface-only ifport stub. A pre-existing sqrt(-1.) constant rejected by gfortran is changed only in a temporary build copy to an equivalent runtime expression; production source is unchanged. Not a production link or MKL solve.",
+  "source_sha256": {
+    "hypic.f90": "4b64c12fa3bd6b7845da0726ed228076717f0c57975fdf58313a20ad5a417eb5",
+    "fun_ini.f90": "b6e862dda13e54dea56577f4f71d68740ec947d5fa0e7777f49d54310424c6c8",
+    "fun_fdfd.f90": "b78e35ec3b0a45543585b209f111d0c2cff095f15703a5fe54c0a4464a3aa832",
+    "fun_quanbo_cyl.f90": "e8a1d2d60d45fd325e1dbdeec55630c47f661bce3558632548fbd4b191edca7f"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "exact_reference": "Actual Region==10 block extracted from main 3f9c8d6, not retyped expected coefficients",
+  "modes": [
+    -1,
+    1
+  ],
+  "auxiliary_and_off_axis_rows_preserved": true,
+  "old_selectors_0_to_7_noop": true,
+  "idempotent": true,
+  "source_sha256": "b78e35ec3b0a45543585b209f111d0c2cff095f15703a5fe54c0a4464a3aa832"
+}

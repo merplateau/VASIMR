@@ -73,7 +73,7 @@ subroutine fdfd_ini
     read(nmlid, nml=fdfdConfig)
     close(nmlid)
 
-    if(region9CutCellInterface<0.or.region9CutCellInterface>7)error stop 250
+    if(region9CutCellInterface<0.or.region9CutCellInterface>8)error stop 250
     if(region9CutCellInterface>0)then
         if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0)then
             write(*,*)'FATAL: cut-cell shoulder requires compatible variant 7, PEC, and step geometry.'
@@ -4262,6 +4262,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
     ! Same point interpolation and physical volume as the independent J.E audit.
     ! Use ep-I so the saved ep=I diagnostic genuinely has zero material action.
     do ir0=1,nr-1
+      if(region9CutCellInterface==8.and.ir0==1)cycle
       do iz0=1,nz
         zw=1d0;if(iz0==1.or.iz0==nz)zw=.5d0
         wt=plasma_node_area(ir0,iz0)*dz/(2d0*pi)*zw
@@ -4323,6 +4324,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
     do row0=1,3*nr*nz
       if(free(row0))eq_b(row0)=eq_b(row0)/rf_row_mass(row0)
     enddo
+    call region9_restore_main_axis(A_helicon,eq_b)
     call findnzmax(A_helicon)
 contains
     subroutine cell_material
@@ -4408,6 +4410,10 @@ contains
       if(free(row))then
         n=1;cols(1)=row;weights(1)=1d0
       elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
+        if(region9CutCellInterface==8)then
+          n=1;cols(1)=row;weights(1)=1d0
+          return
+        endif
         n=2;cols=(/idx(1,zz,1),idx(2,zz,1)/)
         weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
       elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
@@ -4536,7 +4542,7 @@ end subroutine region9_compatible_device_source
 ! Power-adjoint traces for the new device path. All returned columns are
 ! independent electric DOFs after PEC/axis/normal-ghost elimination.
 subroutine region9_device_trace(row,n,cols,weights)
-    use the_whole_varibles,only: nr,nz,m,i,rf_e_free
+    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface
     implicit none
     integer,intent(in)::row
     integer,intent(out)::n,cols(2)
@@ -4550,6 +4556,10 @@ subroutine region9_device_trace(row,n,cols,weights)
     if(isfree)then
         n=1;cols(1)=row;weights(1)=1d0
     elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
+        if(region9CutCellInterface==8)then
+          n=1;cols(1)=row;weights(1)=1d0
+          return
+        endif
         n=2;cols=(/3*zz-2,3*(nz+zz)-2/)
         weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
     elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
@@ -4842,7 +4852,7 @@ subroutine region9_device_schur_csr(field_csr)
         do rr=1,nr
           do zz=1,nz
             if(rr==1)then
-              if(region9CutCellInterface==6)node_delta(rr,zz,:)=0d0
+              if(region9CutCellInterface==6.or.region9CutCellInterface==8)node_delta(rr,zz,:)=0d0
               if(.not.(quanbo_paper_axis_is_plasma(zz).and.quanbo_paper_axis_mode_active(zz))) &
                 node_delta(rr,zz,:)=0d0
             elseif(.not.quanbo_paper_is_interior(rr,zz))then
@@ -4876,6 +4886,7 @@ subroutine region9_device_schur_csr(field_csr)
     else
         call region9_compatible_device_A
     endif
+    call region9_restore_main_axis(A_helicon,eq_b)
     field_csr.n=A_helicon.n;field_csr.nzmax=A_helicon.nzmax
     allocate(field_csr.row(field_csr.n+1),field_csr.col(field_csr.nzmax),field_csr.val(field_csr.nzmax))
     call coo_to_csr(A_helicon,field_csr)
@@ -5362,4 +5373,41 @@ subroutine region9_ion_node_power(component)
       endif
      enddo
     enddo
+end subroutine
+
+! Restore the STRONG Region==10 equations from main 3f9c8d6.
+! This is deliberately not a new Galerkin/natural boundary condition.
+subroutine region9_restore_main_axis(A,rhs)
+ use types,only:sparse_complex
+ use the_whole_varibles,only:nr,nz,dr,m,i,region9CutCellInterface,switch_r_0_boundary,switch_boundary_half_variables
+ implicit none
+ type(sparse_complex),intent(inout)::A
+ complex*16,intent(inout)::rhs(*)
+ integer::k,nkeep,row,zz,comp,er,et,ez
+ real*8::axis_bc_scale
+ if(region9CutCellInterface/=8)return
+ if(abs(m)/=1.or.switch_r_0_boundary/=1.or.switch_boundary_half_variables/=1) &
+  error stop 'legacy axis requires the original |m|=1 mode-1 staggered boundary'
+ axis_bc_scale=1d0/(dr*dr)
+ nkeep=0
+ do k=1,A.nzmax
+  row=A.row(k)
+  if(row>=1.and.row<=3*nz)then
+   zz=(row-1)/3+1
+   if(zz>1.and.zz<nz)cycle
+  endif
+  nkeep=nkeep+1
+  A.row(nkeep)=A.row(k);A.col(nkeep)=A.col(k);A.val(nkeep)=A.val(k)
+ enddo
+ A.nzmax=nkeep
+ do zz=2,nz-1
+  er=3*zz-2;et=er+1;ez=er+2
+  call setTriplet(er,er,dcmplx(axis_bc_scale,0d0),A)
+  call setTriplet(er,er+3*nz,dcmplx(-axis_bc_scale,0d0),A)
+  call setTriplet(et,et,axis_bc_scale*dble(m)*i,A)
+  call setTriplet(et,er,dcmplx(1.5d0*axis_bc_scale,0d0),A)
+  call setTriplet(et,er+3*nz,dcmplx(-.5d0*axis_bc_scale,0d0),A)
+  call setTriplet(ez,ez,(1d0,0d0),A)
+  rhs(er:ez)=0d0
+ enddo
 end subroutine

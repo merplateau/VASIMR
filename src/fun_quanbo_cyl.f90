@@ -4333,7 +4333,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
     do node_ir=merge(1,2,region9AuditVariant==7),nr-1
         do node_iz=1,nz
             if(node_ir==1)then
-                if(region9CutCellInterface==6)cycle
+                if(region9CutCellInterface==6.or.region9CutCellInterface==8)cycle
                 if(.not.quanbo_paper_axis_is_plasma(node_iz))cycle
                 if(.not.quanbo_paper_axis_mode_active(node_iz))cycle
             elseif(.not.quanbo_level2_is_interior(node_ir,node_iz))then
@@ -4426,6 +4426,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
             enddo
         enddo
     enddo
+    call region9_restore_main_axis(A_quanbo,eq_b)
     call findnzmax(A_quanbo)
 end subroutine quanbo_assemble_paper_eplus_matrix
 

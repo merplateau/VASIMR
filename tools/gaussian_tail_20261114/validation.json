@@ -1,0 +1,125 @@
+{
+  "cases": [
+    {
+      "case": "collected_6.1.33@13",
+      "mode": -1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 9.238841420480318e-08,
+      "source_W": 0.08984935970724828,
+      "species_W": [
+        0.06441620224221101,
+        0.025445645132926752
+      ],
+      "gap_W": -1.2487667889485299e-05,
+      "relative_gap": 0.00013896518104456734,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 8.784088861997097e-16,
+        "Etheta_axis": 5.476674357317367e-17,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 0.26159874760504687,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 0.26147811853161207,
+      "same_antenna_flow_electron_temperature_and_geometry": true,
+      "gaussian_density_and_ion_temperatures_verified_at_runtime": true,
+      "negative_cell_work_W": -0.004392818513215861,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    },
+    {
+      "case": "collected_6.1.33@14",
+      "mode": 1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 8.540341698710847e-08,
+      "source_W": 0.027578436521492274,
+      "species_W": [
+        0.005130978011292105,
+        0.022441845298086766
+      ],
+      "gap_W": 5.613212113404764e-06,
+      "relative_gap": 0.0002035362704129477,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 1.0815586535478364e-16,
+        "Etheta_axis": 1.267520403153753e-16,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 1.4043333874306803e-15,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 2.7012892057857038e-15,
+      "same_antenna_flow_electron_temperature_and_geometry": true,
+      "gaussian_density_and_ion_temperatures_verified_at_runtime": true,
+      "negative_cell_work_W": -0.0022696311982802683,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    }
+  ],
+  "source_version": "6.1.33",
+  "numerical_code_unchanged": true,
+  "main_commit": "c09284fa8bd0a9571f6b4071a037cdd12289d282",
+  "sigma_r_m": 0.02,
+  "join_width_m": 0.005,
+  "temperature_anchor_Neff": 50,
+  "density_anchor_above_old_floor_factor": 2,
+  "before": {
+    "source_W": 0.11825846228404471,
+    "species_W": [
+      0.06995558536793314,
+      0.04830975749148325
+    ]
+  },
+  "after": {
+    "source_W": 0.11742779622874056,
+    "species_W": [
+      0.06954718025350311,
+      0.04788749043101352
+    ],
+    "gap_W": -6.874455776073596e-06
+  },
+  "relative_species_change": [
+    -0.005838062997858162,
+    -0.008740823436014455
+  ],
+  "relative_source_change": -0.007024157419779242,
+  "roi": {
+    "z_m": [
+      0.21,
+      0.38
+    ],
+    "r_m": [
+      0.035,
+      0.09
+    ],
+    "net_W": [
+      -8.456989579470259e-05,
+      -6.924471275215947e-05
+    ],
+    "absolute_W": [
+      0.00031356458975278904,
+      0.00031637181907087885
+    ],
+    "relative_L1_change": 0.2090470087732867
+  },
+  "native_runtime_inputs_verified": true,
+  "raw_residuals": [
+    9.238841420480318e-08,
+    8.540341698710847e-08
+  ],
+  "conclusion": "Gaussian input removes the profile hard fill, but the principal nozzle bands remain. This combined n/T input sensitivity test does not identify separate n-versus-T causality or certify physical correctness.",
+  "spectral_screening": {
+    "old_kL_rms_per_m": [
+      15.851,
+      12.058
+    ],
+    "new_kL_rms_per_m": [
+      56.804,
+      135.75
+    ],
+    "new_high_k_energy_upper_bound": [
+      0.051627,
+      0.29484
+    ],
+    "note": "Production geometry-weighted L diagnostic; upper bound is not measured out-of-band energy. Density-weighted gradient audit is supplemental, not a replacement."
+  }
+}

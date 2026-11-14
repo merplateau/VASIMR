@@ -1,0 +1,36 @@
+[
+  {
+    "case": 13,
+    "peak_point_field_in_plasma": {
+      "Vpm": 8.105647956653089,
+      "r_m": 0.14666666666666667,
+      "z_m": 0.25,
+      "density_m3": 31883368542.006687
+    },
+    "peak_Eplus_in_plasma": {
+      "Vpm": 7.23340011973805,
+      "r_m": 0.034999999999999996,
+      "z_m": 0.19000000000000006,
+      "density_m3": 3.1227e+17
+    },
+    "density_weighted_parallel_gradient_RMS_per_m": 19.48497513332392,
+    "qualification": "Density-weighted finite-difference gradient screening; not the production L-operator spectral bound and not a rigorous error estimate."
+  },
+  {
+    "case": 14,
+    "peak_point_field_in_plasma": {
+      "Vpm": 70.58967690218164,
+      "r_m": 0.14666666666666667,
+      "z_m": 0.25,
+      "density_m3": 31883368542.006687
+    },
+    "peak_Eplus_in_plasma": {
+      "Vpm": 46.43594720752029,
+      "r_m": 0.14666666666666667,
+      "z_m": 0.25,
+      "density_m3": 31883368542.006687
+    },
+    "density_weighted_parallel_gradient_RMS_per_m": 11.9510396372369,
+    "qualification": "Density-weighted finite-difference gradient screening; not the production L-operator spectral bound and not a rigorous error estimate."
+  }
+]

@@ -1,0 +1,82 @@
+{
+  "model": "Stationary collisionless cold singly ionized argon; ne=ni; finite cyclotron frequency retained",
+  "condition": "S=(c*k_parallel/omega)^2",
+  "pole_free_residual": "(1-pe/(1-Omega_e^2/omega^2)-n_parallel^2)*(1-Omega_i^2/omega^2)-pi",
+  "k_parallel_per_m": [
+    10,
+    20,
+    40
+  ],
+  "frequency_Hz": 560000.0,
+  "flow_in_reference": false,
+  "flow_in_deposition": true,
+  "background_interpolation": "linear Br,Bz,n on original grid; evaluate residual on refined z grid, no deposition smoothing",
+  "original_contours": [
+    {
+      "k_parallel_per_m": 10,
+      "segments": [
+        {
+          "z_min": -0.1640388706027613,
+          "z_max": 0.046536773399679064,
+          "r_min": 0.008440084897890578,
+          "r_max": 0.034999999999999996
+        },
+        {
+          "z_min": 0.2101666666666666,
+          "z_max": 0.2179010495495696,
+          "r_min": 0.10339781685258222,
+          "r_max": 0.12437066491973771
+        }
+      ]
+    },
+    {
+      "k_parallel_per_m": 20,
+      "segments": [
+        {
+          "z_min": -0.014735064262665748,
+          "z_max": 0.04780620147858093,
+          "r_min": 0.0,
+          "r_max": 0.034999999999999996
+        },
+        {
+          "z_min": -0.164048503498522,
+          "z_max": -0.1277286137367682,
+          "r_min": 0.0,
+          "r_max": 0.034999999999999996
+        },
+        {
+          "z_min": 0.2101666666666666,
+          "z_max": 0.21790719294222252,
+          "r_min": 0.10338277954740095,
+          "r_max": 0.12438170174572881
+        }
+      ]
+    },
+    {
+      "k_parallel_per_m": 40,
+      "segments": [
+        {
+          "z_min": 0.030765705237743374,
+          "z_max": 0.04926641533902231,
+          "r_min": 0.0,
+          "r_max": 0.034999999999999996
+        },
+        {
+          "z_min": -0.1640509115084611,
+          "z_max": -0.15522534778267433,
+          "r_min": 0.0,
+          "r_max": 0.034999999999999996
+        },
+        {
+          "z_min": 0.2101666666666666,
+          "z_max": 0.2179087287883973,
+          "r_min": 0.10337902022597276,
+          "r_max": 0.12438446094865414
+        }
+      ]
+    }
+  ],
+  "no_cold_reference_in_nozzle_crop": true,
+  "caveat": "Reference surfaces only, not exact resonances of the warm flowing spatially nonlocal full-wave model; subgrid contour separations are not resolved physical shifts.",
+  "source": "https://nstx.pppl.gov/DragNDrop/Publications_Presentations/Publications/2017%20Papers/Hosea_EPJ.pdf"
+}

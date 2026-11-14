@@ -1,0 +1,165 @@
+{
+  "condition": "n_perp^2 approximately (R-x)*(L-x)/(S-x), x=(c*k_parallel/omega)^2",
+  "frame": "stationary cold electron/Ar+; ne=ni",
+  "unclassified": "abs(P)<10*x; pragmatic validity mask, not a physical boundary",
+  "records": [
+    {
+      "profile": 0,
+      "k_parallel_per_m": 10,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.21999999999999997,
+          "z_right": 0.06666666666666665
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.5,
+          "z_right": -0.21999999999999997
+        },
+        {
+          "state": "propagating",
+          "z_left": 0.06666666666666665,
+          "z_right": 0.5
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 1.0,
+      "nozzle_cell_fraction_unclassified": 0.0
+    },
+    {
+      "profile": 0,
+      "k_parallel_per_m": 20,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.5,
+          "z_right": -0.12666666666666665
+        },
+        {
+          "state": "evanescent",
+          "z_left": -0.013333333333333308,
+          "z_right": 0.5
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.12666666666666665,
+          "z_right": -0.013333333333333308
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 0.2908496732026144,
+      "nozzle_cell_fraction_unclassified": 0.7091503267973857
+    },
+    {
+      "profile": 0,
+      "k_parallel_per_m": 40,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.5,
+          "z_right": -0.15666666666666662
+        },
+        {
+          "state": "evanescent",
+          "z_left": -0.14666666666666667,
+          "z_right": 0.01666666666666672
+        },
+        {
+          "state": "evanescent",
+          "z_left": 0.030000000000000027,
+          "z_right": 0.5
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.15666666666666662,
+          "z_right": -0.14666666666666667
+        },
+        {
+          "state": "propagating",
+          "z_left": 0.01666666666666672,
+          "z_right": 0.030000000000000027
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 0.1711229946524064,
+      "nozzle_cell_fraction_unclassified": 0.8288770053475936
+    },
+    {
+      "profile": 1,
+      "k_parallel_per_m": 10,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.21999999999999997,
+          "z_right": 0.06666666666666665
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.5,
+          "z_right": -0.21999999999999997
+        },
+        {
+          "state": "propagating",
+          "z_left": 0.06666666666666665,
+          "z_right": 0.5
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 0.5626856803327391,
+      "nozzle_cell_fraction_unclassified": 0.43731431966726086
+    },
+    {
+      "profile": 1,
+      "k_parallel_per_m": 20,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.5,
+          "z_right": -0.12666666666666665
+        },
+        {
+          "state": "evanescent",
+          "z_left": -0.013333333333333308,
+          "z_right": 0.5
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.12666666666666665,
+          "z_right": -0.013333333333333308
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 0.2917409387997623,
+      "nozzle_cell_fraction_unclassified": 0.7082590612002376
+    },
+    {
+      "profile": 1,
+      "k_parallel_per_m": 40,
+      "axis_intervals": [
+        {
+          "state": "evanescent",
+          "z_left": -0.5,
+          "z_right": -0.15666666666666662
+        },
+        {
+          "state": "evanescent",
+          "z_left": -0.14666666666666667,
+          "z_right": 0.01666666666666672
+        },
+        {
+          "state": "evanescent",
+          "z_left": 0.030000000000000027,
+          "z_right": 0.5
+        },
+        {
+          "state": "propagating",
+          "z_left": -0.15666666666666662,
+          "z_right": -0.14666666666666667
+        },
+        {
+          "state": "propagating",
+          "z_left": 0.01666666666666672,
+          "z_right": 0.030000000000000027
+        }
+      ],
+      "nozzle_cell_fraction_evanescent": 0.1711229946524064,
+      "nozzle_cell_fraction_unclassified": 0.8288770053475936
+    }
+  ]
+}

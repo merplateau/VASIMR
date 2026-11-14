@@ -1,0 +1,25 @@
+{
+  "full_species_ranges_Wpm3": [
+    [
+      -410.22816241364893,
+      410.22816241364893
+    ],
+    [
+      0.0,
+      235.45621392759858
+    ]
+  ],
+  "nozzle_ion_range_Wpm3": [
+    -6.0,
+    6.0
+  ],
+  "nozzle_z_m": [
+    0.21,
+    0.38
+  ],
+  "nozzle_r_m": [
+    0.035,
+    0.09
+  ],
+  "normalization": "linear; no percentile clipping; no smoothing"
+}

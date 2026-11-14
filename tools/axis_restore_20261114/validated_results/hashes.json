@@ -1,0 +1,46 @@
+[
+  {
+    "name": "validation.md",
+    "sha256": "adc31e7d8f7c490f5f95a23b367dc134f998744a9b643199b865d840238c63ff"
+  },
+  {
+    "name": "validation.json",
+    "sha256": "282732779ec95e7f17bcb8046251a3319c6343e659e854080ba90ff347030e12"
+  },
+  {
+    "name": "axis_comparison.png",
+    "sha256": "184f5069ae1ac51f179be26f2f48344c68a73ad9f7af6b1b298643dbdce94e51"
+  },
+  {
+    "name": "axis_comparison.pdf",
+    "sha256": "c4dc15cb47ce6f7fd0963eab54f0bbe102598c44bee6ed1f110dbda99cca9336"
+  },
+  {
+    "name": "full_deposition.png",
+    "sha256": "800f781291e9e3da1685fbb24ea4c219b436fda918290ccd84ec49988ecc1097"
+  },
+  {
+    "name": "full_deposition.pdf",
+    "sha256": "3a29979640430005f5afb3d3daf4cd68dba0cfe908586892dfb56e2d315e0095"
+  },
+  {
+    "name": "axis_case3.png",
+    "sha256": "e90fdafcc79e10b4acf860756d20a6561ad0362a5b51b5f0384a8f1cac2726a6"
+  },
+  {
+    "name": "axis_case3.pdf",
+    "sha256": "1382a1df6322671cd1b4c9f1312879ab463218bf387d549107a2ad706b3fdeaf"
+  },
+  {
+    "name": "analyze.py",
+    "sha256": "d9cbf842eb6ca2d052ded79cb96587200a0db4ccac715788731725282f50d6a6"
+  },
+  {
+    "name": "plot.py",
+    "sha256": "e37f05cb9f47c5176714ae71d619f7d58cbb842288cd81d840e0a1995bd2cb86"
+  },
+  {
+    "name": "summarize.py",
+    "sha256": "fc5630a1fabfeebbc820dd8e7b841efb1e452b83e5797884717a23bee4eb6c25"
+  }
+]

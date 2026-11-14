@@ -1,0 +1,13 @@
+﻿{
+    "commit":  "4c79a2777d82eee4446365011c20871b60900b3e",
+    "power_gap_preserved_and_reported":  true,
+    "cases":  [
+                  7,
+                  1,
+                  2,
+                  3,
+                  4
+              ],
+    "working_tree_clean":  true,
+    "state":  "all_finished_and_independently_verified"
+}

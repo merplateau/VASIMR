@@ -1,0 +1,172 @@
+{
+  "version": "6.1.33",
+  "checkpoint": "6c1ef927026dcc85854e255511db36c5e4063e8b",
+  "source_commit": "4c79a2777d82eee4446365011c20871b60900b3e",
+  "exe_sha256": "d23b383ca373d21b7a58d347fe475a8556aa05b3319476f5c87130f2f06131fc",
+  "legacy_axis_boundary_rows_verified_against_3f9c8d6": true,
+  "legacy_binary_regression_byte_identical": true,
+  "full_mesh": [
+    181,
+    301
+  ],
+  "full_iterations": [
+    48,
+    47
+  ],
+  "source_W": 0.11825846228404471,
+  "species_W": [
+    0.06995558536793314,
+    0.04830975749148325
+  ],
+  "gap_W": -6.88057537168163e-06,
+  "relative_gap": 5.818252020861892e-05,
+  "full_mode_gaps_W": [
+    -1.2489289326497732e-05,
+    5.608713954812633e-06
+  ],
+  "near_axis_at_z0p24": {
+    "r_m": [
+      0.0,
+      0.0008333333333333333,
+      0.0016666666666666666,
+      0.0024999999999999996,
+      0.003333333333333333
+    ],
+    "restored_point_Eplus_abs_Vpm": [
+      0.26147812604904175,
+      0.2614749073982239,
+      0.3247051537036896,
+      0.4583359658718109,
+      0.4994959533214569
+    ],
+    "restored_ion_node_Wpm3": [
+      -29.4324083917836,
+      -29.42895743313857,
+      -39.90543252700802,
+      -55.66006306363497,
+      -60.715352990732754
+    ],
+    "before_v30_point_Eplus_abs_Vpm": [
+      2.158810590322576,
+      0.4111781190119423,
+      0.5989940331075677,
+      0.42281812616620396,
+      0.4552625076105547
+    ],
+    "before_v30_ion_node_Wpm3": [
+      138.77952644103428,
+      34.40036827516917,
+      -81.27419582334367,
+      -45.733978312639564,
+      -56.794277037785584
+    ]
+  },
+  "all_cases": [
+    {
+      "case": "collected_6.1.33@1",
+      "mode": -1,
+      "nr": 61,
+      "nz": 301,
+      "raw": 4.364792104203875e-08,
+      "source_W": 0.09086197389920998,
+      "species_W": [
+        0.06534401544122737,
+        0.025740547092979814
+      ],
+      "gap_W": -0.00022258863499720338,
+      "relative_gap": 0.002443758072764628,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 1.453112550484303e-17,
+        "Etheta_axis": 7.798220260418391e-17,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 0.49340159285160695,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 0.1943380942248758,
+      "same_antenna_and_frozen_profiles": true,
+      "negative_cell_work_W": -0.004424745500248349,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    },
+    {
+      "case": "collected_6.1.33@2",
+      "mode": 1,
+      "nr": 61,
+      "nz": 301,
+      "raw": 6.926645256188928e-08,
+      "source_W": 0.029208859913379875,
+      "species_W": [
+        0.005192487282162875,
+        0.023985152319004405
+      ],
+      "gap_W": 3.1220312212594525e-05,
+      "relative_gap": 0.001068864457742606,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 1.6411650079111292e-17,
+        "Etheta_axis": 1.3358115366190914e-16,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 4.4408920985006257e-16,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 7.021666937153401e-16,
+      "same_antenna_and_frozen_profiles": true,
+      "negative_cell_work_W": -0.0021398152411705525,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    },
+    {
+      "case": "collected_6.1.33@3",
+      "mode": -1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 9.208878575726111e-08,
+      "source_W": 0.0900950241486759,
+      "species_W": [
+        0.064592413676477,
+        0.0255150997615254
+      ],
+      "gap_W": -1.2489289326497732e-05,
+      "relative_gap": 0.0001386043055676025,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 1.6394063860168447e-15,
+        "Etheta_axis": 1.0569511303224597e-16,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 0.26147811853161207,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 0.568667022687697,
+      "same_antenna_and_frozen_profiles": true,
+      "negative_cell_work_W": -0.004396011425570927,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    },
+    {
+      "case": "collected_6.1.33@4",
+      "mode": 1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 8.560398752774525e-08,
+      "source_W": 0.02816343813536881,
+      "species_W": [
+        0.0053631716914561475,
+        0.022794657729957847
+      ],
+      "gap_W": 5.608713954812633e-06,
+      "relative_gap": 0.00019914876613622603,
+      "axis_and_PEC_relative_errors": {
+        "Er_half_axis": 8.153452296044635e-16,
+        "Etheta_axis": 5.579793339453583e-16,
+        "Ez_axis": 0.0,
+        "PEC": 0.0
+      },
+      "point_axis_Eplus_at_z0p24_Vpm": 2.7012892057857038e-15,
+      "before_point_axis_Eplus_at_z0p24_Vpm": 1.3322676295501877e-15,
+      "same_antenna_and_frozen_profiles": true,
+      "negative_cell_work_W": -0.0023487013254938705,
+      "all_collected_hashes_checked": true,
+      "old_axis_rows_enforced": true
+    }
+  ],
+  "scope": "Restore original axis electric equations, explicit native axis columns, auxiliary three-point regularity and no direct axis warm feedback; retain modern non-axis interfaces/material/source and PEC.",
+  "qualification": "Strong historical axis rows do not retain the modern exact variational power identity. Residual power mismatch is recorded without rescaling or clipping."
+}

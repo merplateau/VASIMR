@@ -1,0 +1,237 @@
+{
+  "version": "6.1.32",
+  "all_six_native_checks_passed": true,
+  "local_structure_review_completed": true,
+  "legacy_path_bitwise_regression_passed": true,
+  "full_mesh": [
+    181,
+    301
+  ],
+  "modes": [
+    -1,
+    1
+  ],
+  "source_W": 0.11817052476965846,
+  "species_W": [
+    0.069974132240125,
+    0.04819639724353986
+  ],
+  "source_minus_species_W": -4.7140063935691146e-09,
+  "reference_source_W": 0.11830716950038041,
+  "relative_source_change": -0.0011549995769403187,
+  "full_solver_iterations": [
+    40,
+    47
+  ],
+  "raw_residual": [
+    9.168987288753225e-08,
+    8.94588966979515e-08
+  ],
+  "near_axis": {
+    "mode": -1,
+    "z": 0.2400000000000001,
+    "same_projected_axis_Eplus_before_after_Vpm": [
+      0.9818764101401398,
+      0.1899236766683998
+    ],
+    "cell_z": 0.2383333333333334,
+    "first_cell_ion_work_before_after_Wpm3": [
+      59.52603112883015,
+      22.555712636353423
+    ]
+  },
+  "axial_refinement": [
+    {
+      "mode": -1,
+      "coarse": [
+        61,
+        301
+      ],
+      "fine": [
+        61,
+        601
+      ],
+      "relative_source_change": -0.010151907072370903,
+      "relative_cell_averaged_line_L2_per_species": [
+        0.033616257642457945,
+        0.026728851870493675
+      ]
+    },
+    {
+      "mode": 1,
+      "coarse": [
+        61,
+        301
+      ],
+      "fine": [
+        61,
+        601
+      ],
+      "relative_source_change": -0.020552056194235946,
+      "relative_cell_averaged_line_L2_per_species": [
+        0.03423637305547936,
+        0.024858720521201333
+      ]
+    }
+  ],
+  "negative_power_retained": true,
+  "conclusion": "Axis spike reduced; remaining near-axis radial structure is not certified converged. Full sampled Maxwell/cold-ion discretization unchanged.",
+  "cases": [
+    {
+      "case": "collected_6.1.32@1",
+      "mode": -1,
+      "nr": 61,
+      "nz": 301,
+      "raw": 9.476482340003116e-08,
+      "source_W": 0.0918612493391103,
+      "species_W": [
+        0.06561144623491412,
+        0.026249849278462245
+      ],
+      "source_minus_species_W": -4.617426606345898e-08,
+      "gauss_and_weak_work_relative_difference": 2.182555262310518e-16,
+      "signed_negative_ion_cell_work_W": -0.00453802490063624,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@6",
+      "reference_axis_option": "previous regularity row",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.1357193892659257,
+        "B": 0.060568907964134236
+      },
+      "reference_source_W": 0.0908422790406569
+    },
+    {
+      "case": "collected_6.1.32@2",
+      "mode": 1,
+      "nr": 61,
+      "nz": 301,
+      "raw": 7.345561444569435e-08,
+      "source_W": 0.02947666518842231,
+      "species_W": [
+        0.005209398667616293,
+        0.024267266478215525
+      ],
+      "source_minus_species_W": 4.259049363186662e-11,
+      "gauss_and_weak_work_relative_difference": 1.2949890400919307e-14,
+      "signed_negative_ion_cell_work_W": -0.002234552873119166,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@11",
+      "reference_axis_option": "previous regularity row",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.005538352371133228,
+        "B": 0.002549005124683352
+      },
+      "reference_source_W": 0.029460148153237685
+    },
+    {
+      "case": "collected_6.1.32@3",
+      "mode": -1,
+      "nr": 61,
+      "nz": 601,
+      "raw": 8.749643132733791e-08,
+      "source_W": 0.09092868247226776,
+      "species_W": [
+        0.06443117638157123,
+        0.026497548514805097
+      ],
+      "source_minus_species_W": -4.242410855948009e-08,
+      "gauss_and_weak_work_relative_difference": 0.0,
+      "signed_negative_ion_cell_work_W": -0.004537077394985678,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@10",
+      "reference_axis_option": "diagnostic zero-axis",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.02493099323747314,
+        "B": 0.011756054281036746
+      },
+      "reference_source_W": 0.08978149751083346
+    },
+    {
+      "case": "collected_6.1.32@4",
+      "mode": 1,
+      "nr": 61,
+      "nz": 601,
+      "raw": 7.912950864954999e-08,
+      "source_W": 0.028870859109051177,
+      "species_W": [
+        0.005151424031950455,
+        0.023719437354499367
+      ],
+      "source_minus_species_W": -2.277398644667805e-09,
+      "gauss_and_weak_work_relative_difference": 1.6859975977523786e-16,
+      "signed_negative_ion_cell_work_W": -0.002236212658467209,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@12",
+      "reference_axis_option": "diagnostic zero-axis",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.006576115397214421,
+        "B": 0.0022801171100739212
+      },
+      "reference_source_W": 0.028849748209386378
+    },
+    {
+      "case": "collected_6.1.32@5",
+      "mode": -1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 9.168987288753225e-08,
+      "source_W": 0.08995770201035001,
+      "species_W": [
+        0.0645844479681407,
+        0.025373262652450386
+      ],
+      "source_minus_species_W": -8.610241061801638e-09,
+      "gauss_and_weak_work_relative_difference": 1.1116091411984121e-16,
+      "signed_negative_ion_cell_work_W": -0.004406572633086432,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@14",
+      "reference_axis_option": "previous regularity row",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.038608273577004734,
+        "B": 0.017438474755070394
+      },
+      "reference_source_W": 0.09009362783122231
+    },
+    {
+      "case": "collected_6.1.32@6",
+      "mode": 1,
+      "nr": 181,
+      "nz": 301,
+      "raw": 8.94588966979515e-08,
+      "source_W": 0.028212822759308448,
+      "species_W": [
+        0.005389684271984296,
+        0.022823134591089474
+      ],
+      "source_minus_species_W": 3.896234678640864e-09,
+      "gauss_and_weak_work_relative_difference": 1.6547566417265934e-15,
+      "signed_negative_ion_cell_work_W": -0.0023696995654929015,
+      "all_hashes_checked": true,
+      "independent_native_field_projection_current_and_work": true,
+      "production_solution_local_structure_review_pending": false,
+      "reference_case": "collected_6.1.30@15",
+      "reference_axis_option": "previous regularity row",
+      "identical_antenna_current_and_plasma_profiles": true,
+      "relative_native_complex_field_change": {
+        "E": 0.005663420558818826,
+        "B": 0.0017174177523930107
+      },
+      "reference_source_W": 0.028213541669158102
+    }
+  ]
+}

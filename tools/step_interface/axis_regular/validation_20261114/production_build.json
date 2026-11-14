@@ -1,0 +1,24 @@
+{
+  "exe_sha256": "9dc4e13c9c0eadb39c92ee087bcc6219b531b728d8182097f0060ced53e47ada",
+  "commit": "6d4141a5540a82e2f8483df1b42a4158db2e6b32",
+  "checkpoint": "97fdcc0c8bb222165fe4059905ff23526f6656c5",
+  "version": "6.1.32",
+  "production_compile_passed": true,
+  "production_cases_pending": false,
+  "legacy_same_input_native_fields_bitwise_identical": true,
+  "previous_release_registration_failure": {
+    "version": "6.1.31",
+    "reason": "New interface selector 7 missing from initialization accepted range",
+    "fixed_by": "6.1.32",
+    "historical_release_preserved": true
+  },
+  "production_cases_completed": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ]
+}

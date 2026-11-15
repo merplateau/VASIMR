@@ -559,6 +559,7 @@ module the_whole_varibles
     real*8 :: Ti_inj_perp, Ti_inj_para
     real*8 :: vi_ex_inj_perp, vi_ex_inj_para
 
+    logical :: rf_material_vacuum_probe=.false.
 contains
 
     pure logical function scheduled_fraction_event(step,total_steps,event_count)
@@ -604,6 +605,40 @@ contains
         ! Ez=r*b(z). Both axis and r=dr theta traces share a(z).
         ! Apply this one congruent projection to curl, material and kinetic C.
         rf_regular_pole_active=rf_cell_material_active().and.abs(m)==1
+    end function
+
+    pure logical function rf_split_ion_plus_active()
+        ! One channel, one discrete C: cold and kinetic E+ share node work.
+        rf_split_ion_plus_active=rf_regular_pole_active().and..not.rf_material_vacuum_probe
+    end function
+
+    pure complex*16 function rf_ion_plus_chi(rr,zz)
+        integer,intent(in)::rr,zz
+        real*8::ba,br,bz
+        rf_ion_plus_chi=0d0
+        if(abs(om)<=tiny(1d0))return
+        ba=b0_DC(rr,zz,4)
+        if(ba<=tiny(1d0))return
+        br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
+        rf_ion_plus_chi=(i*si_species(rr,zz,1,2,2)+bz*si_species(rr,zz,1,1,2) &
+            -br*si_species(rr,zz,1,3,2))/(epson0*om)
+    end function
+
+    pure function rf_ion_plus_sigma(rr,zz) result(tensor)
+        integer,intent(in)::rr,zz
+        complex*16::tensor(3,3),u(3),sig
+        real*8::ba,br,bz
+        integer::aa,bb
+        tensor=0d0;ba=b0_DC(rr,zz,4)
+        if(ba<=tiny(1d0))return
+        br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
+        u=(/dcmplx(bz,0d0),-i,dcmplx(-br,0d0)/)/sqrt(2d0)
+        sig=-i*epson0*om*rf_ion_plus_chi(rr,zz)
+        do aa=1,3
+         do bb=1,3
+          tensor(aa,bb)=sig*u(aa)*conjg(u(bb))
+         enddo
+        enddo
     end function
 
     pure subroutine rf_cell_trace(rr,zz,xi,eta,columns,shape,node_weights,weight,inside)

@@ -4388,6 +4388,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
                 -b_r*si_species(node_ir,node_iz,1,3,2)
             chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
                 +field_line_theta_current)/(epson0*om)
+    if(rf_split_ion_plus_active())chi_cold=0d0
             coupling=omc2*(chi_cold-response_scale*(anisotropy-1.0d0))
             do output_index=1,5
                 if(.not.output_active(output_index))cycle
@@ -4510,6 +4511,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
                 -b_r*si_species(node_ir,node_iz,1,3,2)
             chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
                 +field_line_theta_current)/(epson0*om)
+    if(rf_split_ion_plus_active())chi_cold=0d0
             cold_scalar=chi_cold*e_plus
             delta_scalar=warm_scalar-cold_scalar
             j_g=-i*epson0*om*inverse_sqrt_two*delta_scalar
@@ -4878,6 +4880,7 @@ subroutine quanbo_conservative_schur_tensor(node_ir,node_iz,tensor_value)
     enddo
     chi_cold=(i*si_species(node_ir,node_iz,1,2,2) &
         +b_z*si_species(node_ir,node_iz,1,1,2)-b_r*si_species(node_ir,node_iz,1,3,2))/(epson0*om)
+    if(rf_split_ion_plus_active())chi_cold=0d0
     delta_sigma=-i*epson0*om*(chi_estimate-chi_cold)
     uplus=(/dcmplx(b_z,0d0),-i,dcmplx(-b_r,0d0)/)/sqrt(2d0)
     tensor_value=si(node_ir,node_iz,:,:)

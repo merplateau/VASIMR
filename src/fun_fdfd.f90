@@ -2072,12 +2072,21 @@ subroutine findjp
     use the_whole_varibles
     implicit none
     integer*4 :: ndirec1,ndirec2
+    complex*16::plus_sigma(3,3)
     jp_m=0.0D0
     Do ndirec1=1,3
         Do ndirec2=1,3
             jp_m(:,:,ndirec1)=jp_m(:,:,ndirec1)+si(:,:,ndirec1,ndirec2)*e_int(:,:,ndirec2)
         EndDo
     EndDo
+    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==3)then
+      do ir=1,nr
+       do iz=1,nz
+        plus_sigma=rf_ion_plus_sigma(ir,iz)
+        jp_m(ir,iz,:)=jp_m(ir,iz,:)-matmul(plus_sigma,e_int(ir,iz,:))
+       enddo
+      enddo
+    endif
 end subroutine findjp
 
 subroutine ptotalsolve
@@ -3934,12 +3943,15 @@ subroutine record_region9_vacuum_operator
     real*8,allocatable :: audit_original_r(:)
     integer,allocatable :: audit_original_regions(:,:)
     integer :: audit_u,audit_indices(3)
+    logical::saved_probe
     character*32 :: audit_mode
     audit_original_A=A_helicon
     audit_original_ep=ep;audit_original_rhs=eq_b;audit_original_r=r
     audit_original_regions=FindRegion;audit_indices=(/ir,iz,Region/)
     ep=(0d0,0d0);ep(:,:,1)=1d0;ep(:,:,5)=1d0;ep(:,:,9)=1d0
+    saved_probe=rf_material_vacuum_probe;rf_material_vacuum_probe=.true.
     call set_A
+    rf_material_vacuum_probe=saved_probe
     write(audit_mode,'(i0)')m
     open(newunit=audit_u,file=trim(outputDir)//'region9_vacuum_operator_m'//trim(audit_mode)//'.bin', &
       access='stream',form='unformatted',status='new')
@@ -4183,7 +4195,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
-        rf_cell_material_active,rf_regular_pole_active
+        rf_cell_material_active,rf_regular_pole_active,rf_split_ion_plus_active,rf_ion_plus_sigma
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4329,6 +4341,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
     do row0=1,3*nr*nz
       if(free(row0))eq_b(row0)=eq_b(row0)/rf_row_mass(row0)
     enddo
+    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==0)call region9_add_cold_plus_node
     call region9_restore_main_axis(A_helicon,eq_b)
     call findnzmax(A_helicon)
 contains
@@ -4368,6 +4381,11 @@ contains
            do a=1,3
             tensor(a,a)=1d0
            enddo
+          endif
+          if(inside.and.rf_split_ion_plus_active().and.abs(om)>tiny(1d0))then
+            do t=1,4
+              tensor=tensor-nw(t)*i*rf_ion_plus_sigma(ra(t),za(t))/(epson0*om)
+            enddo
           endif
           do a=1,3
            na0=0
@@ -4678,13 +4696,15 @@ subroutine region9_device_audit(solution)
         quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
-        rf_cell_material_active
+        quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active,rf_ion_plus_sigma
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
     complex*16,allocatable::saved_ep(:,:,:),saved_rhs(:),ax(:),av(:)
     real*8,allocatable::weights(:),cv(:),pm(:,:)
     integer,allocatable::saved_regions(:,:)
+    logical::saved_probe
+    complex*16::plus_sigma(3,3)
     integer::row,rr,zz,comp,k,jl,jr,u,save_indices(3),count_pml,sp
     real*8::qvariance(nr,nz,3),qpower(nr,nz,2),cell_species(nr,nz,2),cell_component(nr,nz,3)
     real*8::psource,pfull,pgeo,pgeo_cv,pcv,p_cv_source,p_species_cv(2),wz,wv
@@ -4735,7 +4755,9 @@ subroutine region9_device_audit(solution)
     saved_A=A_helicon;saved_ep=ep;saved_rhs=eq_b;saved_regions=FindRegion
     save_indices=(/ir,iz,Region/)
     ep=0d0;ep(:,:,1)=1d0;ep(:,:,5)=1d0;ep(:,:,9)=1d0
+    saved_probe=rf_material_vacuum_probe;rf_material_vacuum_probe=.true.
     call set_A
+    rf_material_vacuum_probe=saved_probe
     av=0d0
     do k=1,A_helicon.nzmax
       row=A_helicon.row(k)
@@ -4812,6 +4834,15 @@ subroutine region9_device_audit(solution)
         do k=1,3
          qpower(:,:,sp)=qpower(:,:,sp)-pi*real(conjg(e_int(:,:,comp))*si_species(:,:,sp,comp,k)*e_int(:,:,k),8)
         enddo
+       enddo
+      enddo
+    endif
+    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==3)then
+      do rr=1,nr
+       do zz=1,nz
+        plus_sigma=rf_ion_plus_sigma(rr,zz)
+        qpower(rr,zz,1)=qpower(rr,zz,1)+pi*real(sum(conjg(e_int(rr,zz,:))* &
+            matmul(plus_sigma,e_int(rr,zz,:))),8)
        enddo
       enddo
     endif
@@ -5238,7 +5269,8 @@ end function
 
 subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
-        m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface
+        m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface, &
+        rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
@@ -5277,6 +5309,11 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
          do t=1,4
           tensor=tensor+nw(t)*si_species(ra(t),za(t),sp,:,:)
          enddo
+         if(sp==1.and.rf_split_ion_plus_active())then
+          do t=1,4
+           tensor=tensor-nw(t)*rf_ion_plus_sigma(ra(t),za(t))
+          enddo
+         endif
          current=matmul(tensor,ef)
          pcomp=pi*volume*real(conjg(ef)*current,8)
          node_species(ri,zi,sp)=node_species(ri,zi,sp)+sum(pcomp)
@@ -5295,6 +5332,25 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
       node_component(rr,zz,:)=node_component(rr,zz,:)/vnode
      enddo
     enddo
+    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==0)then
+      ion_component=0d0
+      do rr=1,nr
+       do zz=1,nz
+        tensor=rf_ion_plus_sigma(rr,zz)
+        ion_component(rr,zz,:)=pi*real(conjg(e_int(rr,zz,:))*matmul(tensor,e_int(rr,zz,:)),8)
+       enddo
+      enddo
+      node_species(:,:,1)=node_species(:,:,1)+sum(ion_component,dim=3)
+      node_component=node_component+ion_component
+      if(write_output)then
+        write(mode_text,'(i0)')m
+        open(newunit=u,file=trim(outputDir)//'material_cold_plus_node_m'//trim(mode_text)//'.bin', &
+          access='stream',form='unformatted',status='new')
+        write(u)nr,nz,m
+        write(u)sum(ion_component,dim=3)
+        close(u)
+      endif
+    endif
     if(region9CutCellInterface>=5)then
       call region9_ion_node_power(ion_component)
       node_species(:,:,1)=sum(ion_component,dim=3)
@@ -5460,4 +5516,22 @@ subroutine region9_load_test_current
  ja_m_nor(:,:,3)=cmplx(jr,ji,kind=8)
  write(*,'(a)')'DEV frozen Jz source: '//trim(dev_rf_jz_snapshot)
  deallocate(ri,zi,jr,ji)
+end subroutine
+
+subroutine region9_add_cold_plus_node
+ use the_whole_varibles,only:nr,nz,omc2,A_helicon,plasma_node_rz_weight,rf_row_mass,rf_ion_plus_chi
+ implicit none
+ integer::rr,zz,n,cols(5),aa,bb
+ complex*16::weights(5),factor
+ do rr=1,nr-1
+  do zz=1,nz
+   call region9_device_eplus_trace(rr,zz,n,cols,weights)
+   factor=-omc2*plasma_node_rz_weight(rr,zz)*rf_ion_plus_chi(rr,zz)
+   do aa=1,n
+    do bb=1,n
+     call setTriplet(cols(aa),cols(bb),factor*conjg(weights(aa))*weights(bb)/rf_row_mass(cols(aa)),A_helicon)
+    enddo
+   enddo
+  enddo
+ enddo
 end subroutine

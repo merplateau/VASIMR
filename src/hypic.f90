@@ -609,7 +609,8 @@ contains
 
     pure logical function rf_split_ion_plus_active()
         ! One channel, one discrete C: cold and kinetic E+ share node work.
-        rf_split_ion_plus_active=rf_regular_pole_active().and..not.rf_material_vacuum_probe
+        rf_split_ion_plus_active=rf_regular_pole_active().and. &
+            (quanboPhysicsLevel==0.or.quanboPhysicsLevel==3).and..not.rf_material_vacuum_probe
     end function
 
     pure logical function rf_weak_eplus_active()

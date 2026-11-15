@@ -1,0 +1,169 @@
+{
+  "passed": true,
+  "cases": [
+    {
+      "id": "vasimr-aux-ooc-test-20261115@off",
+      "baseline": "6.1.39@101",
+      "relative_changes": {
+        "E": 0.0,
+        "N": 0.0,
+        "B": 0.0,
+        "Jp": 0.0,
+        "dep": 0.0
+      },
+      "full_native_byte_identical": true,
+      "field_sha256": "b77960500f69cc6ce882c59fc106c2e1dd853e3991e135e8bbf92142b8cd4789",
+      "power_gap_relative": 2.0346279188617565e-07,
+      "raw_residual": 8.253520499588957e-08
+    },
+    {
+      "id": "vasimr-aux-ooc-test-20261115@spill",
+      "baseline": "6.1.39@101",
+      "relative_changes": {
+        "E": 4.990967904265757e-07,
+        "N": 3.5682524324891334e-07,
+        "B": 4.2970248261358795e-13,
+        "Jp": 1.5862932483024393e-11,
+        "dep": 1.8798650101700932e-12
+      },
+      "full_native_byte_identical": false,
+      "field_sha256": "f0f76cb5a35c24704b8dfd2243cd7029b6d4ff7558fb1a2b5b3b46dfae976e8a",
+      "power_gap_relative": 2.0346385426653708e-07,
+      "raw_residual": 8.253520423844319e-08
+    }
+  ],
+  "actual_disk_spill": {
+    "bytes": 1016174440,
+    "files": [
+      {
+        "bytes": 13425388,
+        "name": "precond_aux_m-1_b2_ind.bin"
+      },
+      {
+        "bytes": 5070392,
+        "name": "precond_aux_m-1_b2_jal.bin"
+      },
+      {
+        "bytes": 3108320,
+        "name": "precond_aux_m-1_b2_jau.bin"
+      },
+      {
+        "bytes": 252110752,
+        "name": "precond_aux_m-1_b2_lnz.bin"
+      },
+      {
+        "bytes": 2535196,
+        "name": "precond_aux_m-1_b2_lpr.bin"
+      },
+      {
+        "bytes": 2535196,
+        "name": "precond_aux_m-1_b2_lup.bin"
+      },
+      {
+        "bytes": 3577492,
+        "name": "precond_aux_m-1_b2_sin.bin"
+      },
+      {
+        "bytes": 3577492,
+        "name": "precond_aux_m-1_b2_sle.bin"
+      },
+      {
+        "bytes": 219038672,
+        "name": "precond_aux_m-1_b2_unz.bin"
+      },
+      {
+        "bytes": 1554160,
+        "name": "precond_aux_m-1_b2_upr.bin"
+      },
+      {
+        "bytes": 1554160,
+        "name": "precond_aux_m-1_b2_uup.bin"
+      },
+      {
+        "bytes": 13425388,
+        "name": "precond_aux_m-1_b3_ind.bin"
+      },
+      {
+        "bytes": 5070392,
+        "name": "precond_aux_m-1_b3_jal.bin"
+      },
+      {
+        "bytes": 3108320,
+        "name": "precond_aux_m-1_b3_jau.bin"
+      },
+      {
+        "bytes": 252110752,
+        "name": "precond_aux_m-1_b3_lnz.bin"
+      },
+      {
+        "bytes": 2535196,
+        "name": "precond_aux_m-1_b3_lpr.bin"
+      },
+      {
+        "bytes": 2535196,
+        "name": "precond_aux_m-1_b3_lup.bin"
+      },
+      {
+        "bytes": 3577492,
+        "name": "precond_aux_m-1_b3_sin.bin"
+      },
+      {
+        "bytes": 3577492,
+        "name": "precond_aux_m-1_b3_sle.bin"
+      },
+      {
+        "bytes": 219038672,
+        "name": "precond_aux_m-1_b3_unz.bin"
+      },
+      {
+        "bytes": 1554160,
+        "name": "precond_aux_m-1_b3_upr.bin"
+      },
+      {
+        "bytes": 1554160,
+        "name": "precond_aux_m-1_b3_uup.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_jal.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_jau.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_lpr.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_lup.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_sin.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_sle.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_upr.bin"
+      },
+      {
+        "bytes": 0,
+        "name": "precond_aux_m-1_b4_uup.bin"
+      }
+    ]
+  },
+  "acceptance": {
+    "default_off": "entire native file byte-identical",
+    "E_N_relative": 1e-06,
+    "B_Jp_deposition_relative": 1e-08,
+    "simulation_tolerance_unchanged": 1e-06,
+    "initial_blanket_1e_8_assumption_failed_for_E": true,
+    "reason": "Actual OOC versus in-memory field difference is 4.99e-7, while curl/B difference is 4.30e-13 and deposition 1.88e-12. Quantified and accepted at the user requested linear-solve tolerance; no simulation gate altered."
+  },
+  "scope": "Exact block factors move to disk; same assembled physical operator and source. Default off byte regression and actual spilling comparison. No spectral or residual gate relaxed."
+}

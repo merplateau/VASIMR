@@ -812,10 +812,16 @@ contains
         integer*4 :: local_entry,write_entry,block_count,node_count,base_unknowns
         integer*4 :: auxiliary_block_size
         integer*4 :: maxfct,mnum,mtype,phase,msglvl,nrhs,pardiso_error
-        logical :: use_cold_field_block,device_ooc_field,env_ok
+        logical :: use_cold_field_block,device_ooc_field,use_ooc_block,auxiliary_ooc,env_ok
+        integer :: ooc_status,ooc_length
+        character*32 :: ooc_value
         character*1024 :: factor_prefix
         character*32 :: factor_mode
 
+        auxiliary_ooc=.false.
+        call get_environment_variable('VASIMR_AUX_PRECONDITIONER_OOC',ooc_value,length=ooc_length,status=ooc_status)
+        if(ooc_status==0.and.ooc_length>0)auxiliary_ooc=trim(ooc_value)=='1'
+        if(auxiliary_ooc)write(*,'(a)')'ITERATIVE auxiliary preconditioner: exact factors may use disk; operator unchanged.'
         node_count=nr*nz
         base_unknowns=3*node_count
         if(mod(A_csr.n-base_unknowns,node_count)/=0)then
@@ -917,13 +923,17 @@ contains
             preconditioner_blocks(block_index)%pt=0_8
             preconditioner_blocks(block_index)%iparm=0
             device_ooc_field=region9AuditVariant==7.and.block_index==1
-            if(device_ooc_field)then
+            use_ooc_block=device_ooc_field.or.(auxiliary_ooc.and.block_index>1)
+            if(use_ooc_block)then
                 call pardisoinit(preconditioner_blocks(block_index)%pt,13,preconditioner_blocks(block_index)%iparm)
                 preconditioner_blocks(block_index)%iparm(1)=1
                 preconditioner_blocks(block_index)%iparm(60)=2
                 preconditioner_blocks(block_index)%iparm(18)=-1
                 write(factor_mode,'(i0)')m
                 factor_prefix=trim(outputDir)//'precond_field_m'//trim(factor_mode)
+                if(block_index>1)then
+                    write(factor_prefix,'(a,a,i0,a,i0)')trim(outputDir),'precond_aux_m',m,'_b',block_index
+                endif
                 env_ok=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(factor_prefix))
                 if(.not.env_ok)error stop 223
             endif
@@ -937,7 +947,7 @@ contains
             phase=12
             msglvl=0
             nrhs=1
-            if(device_ooc_field)then
+            if(use_ooc_block)then
                 phase=11
                 call pardiso(preconditioner_blocks(block_index)%pt,maxfct,mnum,mtype,phase, &
                     preconditioner_blocks(block_index)%n,preconditioner_blocks(block_index)%val, &
@@ -948,7 +958,7 @@ contains
                     write(*,*)'ITERATIVE field symbolic analysis error=',pardiso_error
                     error stop 224
                 endif
-                write(*,'(a,4i15)')'ITERATIVE field preconditioner memory KB symbolic/permanent/factor/OOCextra: ', &
+                write(*,'(a,i0,a,4i15)')'ITERATIVE preconditioner block ',block_index,' memory KB symbolic/permanent/factor/OOCextra: ', &
                     preconditioner_blocks(block_index)%iparm(15),preconditioner_blocks(block_index)%iparm(16), &
                     preconditioner_blocks(block_index)%iparm(17),preconditioner_blocks(block_index)%iparm(63)
                 flush(6)

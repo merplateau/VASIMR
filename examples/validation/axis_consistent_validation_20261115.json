@@ -1,0 +1,207 @@
+{
+  "version": "6.1.38",
+  "mesh_version": "6.1.37",
+  "commit": "00a66b4f81af8b4bcb85545f045fe6dd7502a668",
+  "initial_checkpoint": "553b31fa081615ba78593db110187cf8b3c7820f",
+  "pole_commit": "38963934aff4fe15f6288486ceb62afad567338c",
+  "discrete_identity_tests_passed": true,
+  "native_case_audits_passed": true,
+  "verified_cases": 11,
+  "max_raw_residual": 9.419449549930695e-10,
+  "max_relative_power_gap": 5.011948904118813e-10,
+  "axis_sample_before_after": [
+    [
+      6.026483690210735,
+      4.3269764150797005,
+      2.6274450473850055,
+      2.5828786101273953,
+      2.585641796656899
+    ],
+    [
+      2.5970120867029296,
+      2.5970120867029296,
+      2.598333971854502,
+      2.603113270985183,
+      2.6102846507553283
+    ]
+  ],
+  "powers_before_W": [
+    0.2712610001817069,
+    0.18146584219752934,
+    0.08979515797466846
+  ],
+  "powers_after_W": [
+    0.2702204351875701,
+    0.18053717658011031,
+    0.08968325859114659
+  ],
+  "last_mesh_changes": {
+    "radial": {
+      "from_cases": [
+        1,
+        2
+      ],
+      "to_cases": [
+        14,
+        15
+      ],
+      "complex_E_all_components_full_box_relative_L2": 0.18442009700258846,
+      "complex_Etheta_full_box_relative_L2": 0.010738919912338628,
+      "complex_Etheta_bulk_relative_L2": 0.003668835525962458,
+      "complex_E_all_components_bulk_relative_L2": 0.1549170547313019,
+      "complex_Etheta_near_axis_relative_L2": 0.0013610878516104167,
+      "complex_axis_curve_relative_L2": 0.002015702360830934,
+      "signed_line_relative_L2_per_species": [
+        0.0037622237051284924,
+        0.010654521369732132
+      ],
+      "source_relative_change": 0.0024216348916448194,
+      "ion_relative_change": 0.004110363495313463,
+      "electron_relative_change": -0.0009778667315863965,
+      "componentwise_bulk_relative_L2": [
+        0.1831616141710834,
+        0.003668835525962458,
+        0.08560083892408622
+      ],
+      "complex_E_all_components_near_axis_relative_L2": 0.0034958247569076457,
+      "componentwise_near_axis_relative_L2": [
+        0.004730521368745565,
+        0.0013610878516104167,
+        0.008907030365189746
+      ],
+      "componentwise_full_box_relative_L2": [
+        0.19228550759463736,
+        0.010738919912338628,
+        0.18336096660228302
+      ],
+      "m_plus_1": {
+        "complex_E_all_components_bulk_relative_L2": 0.14807250347373724,
+        "complex_Etheta_bulk_relative_L2": 0.0045039429836101165,
+        "componentwise_bulk_relative_L2": [
+          0.16221841547284999,
+          0.0045039429836101165,
+          0.06393046708443718
+        ],
+        "complex_E_all_components_near_axis_relative_L2": 0.003290412992984893,
+        "complex_Etheta_near_axis_relative_L2": 0.0023876585035462867,
+        "componentwise_near_axis_relative_L2": [
+          0.003991383109745776,
+          0.0023876585035462867,
+          0.009345680838676143
+        ],
+        "complex_E_all_components_full_box_relative_L2": 0.13294684235372456,
+        "complex_Etheta_full_box_relative_L2": 0.007947188299368097,
+        "componentwise_full_box_relative_L2": [
+          0.13765420933435696,
+          0.007947188299368097,
+          0.1536292814261319
+        ],
+        "complex_axis_curve_relative_L2": 0.0026966153997687314
+      }
+    },
+    "axial": {
+      "from_cases": [
+        1,
+        2
+      ],
+      "to_cases": [
+        18,
+        19
+      ],
+      "complex_E_all_components_full_box_relative_L2": 0.000968268554317095,
+      "complex_Etheta_full_box_relative_L2": 0.0011997265558881857,
+      "complex_Etheta_bulk_relative_L2": 0.0002703369929434688,
+      "complex_E_all_components_bulk_relative_L2": 0.00030154728124269536,
+      "complex_Etheta_near_axis_relative_L2": 0.00021739920297628135,
+      "complex_axis_curve_relative_L2": 0.00021582464168770412,
+      "signed_line_relative_L2_per_species": [
+        0.0006220009070088175,
+        0.00028072421497077116
+      ],
+      "source_relative_change": -3.4191380228976165e-05,
+      "ion_relative_change": -7.644091524117158e-05,
+      "electron_relative_change": 5.0859141301096145e-05,
+      "componentwise_bulk_relative_L2": [
+        0.0002944397909130411,
+        0.0002703369929434688,
+        0.007383139511338584
+      ],
+      "complex_E_all_components_near_axis_relative_L2": 0.00022366131344026774,
+      "componentwise_near_axis_relative_L2": [
+        0.00022226853402236482,
+        0.00021739920297628135,
+        0.017012869016647395
+      ],
+      "componentwise_full_box_relative_L2": [
+        0.00047762897977938367,
+        0.0011997265558881857,
+        0.03000100885410426
+      ],
+      "m_plus_1": {
+        "complex_E_all_components_bulk_relative_L2": 9.657399494134051e-05,
+        "complex_Etheta_bulk_relative_L2": 0.00012047683607681835,
+        "componentwise_bulk_relative_L2": [
+          8.58937998915737e-05,
+          0.00012047683607681835,
+          0.0031724643035140453
+        ],
+        "complex_E_all_components_near_axis_relative_L2": 4.2831939283037346e-05,
+        "complex_Etheta_near_axis_relative_L2": 4.28346652207565e-05,
+        "componentwise_near_axis_relative_L2": [
+          4.237673317510139e-05,
+          4.28346652207565e-05,
+          0.0029787011351449662
+        ],
+        "complex_E_all_components_full_box_relative_L2": 0.0004328217472303247,
+        "complex_Etheta_full_box_relative_L2": 0.0009098273955975142,
+        "componentwise_full_box_relative_L2": [
+          0.00019318966829752772,
+          0.0009098273955975142,
+          0.021483010899084276
+        ],
+        "complex_axis_curve_relative_L2": 4.196396406976648e-05
+      }
+    }
+  },
+  "axis_fix_validated": true,
+  "global_radial_field_convergence_established": false,
+  "unchanged_operator_byte_regressions": [
+    "6.1.38@1",
+    "6.1.38@2",
+    "6.1.38@3"
+  ],
+  "coupled_auxiliary_tests": {
+    "channel": {
+      "actual_auxiliary_cold_limit_relative_error": 0.006294850750057389,
+      "lossless_local_response_energy_hermiticity_relative_error": 0.008900362951132829,
+      "helmholtz_energy_hermiticity_relative_error": 0.00043673200480542315,
+      "minimum_helmholtz_gradient_energy_eigenvalue": -0.0006399707870018715
+    },
+    "weak": {
+      "actual_auxiliary_cold_limit_relative_error": 5.632906692168435e-16,
+      "lossless_local_response_energy_hermiticity_relative_error": 6.699510154285948e-16,
+      "helmholtz_energy_hermiticity_relative_error": 0.0,
+      "minimum_helmholtz_gradient_energy_eigenvalue": 0.0047575292180445945,
+      "constant_field_first_row_integral_relative_error": 5.613277832032064e-06
+    }
+  },
+  "tilted_auxiliary_tests": {
+    "channel": {
+      "actual_auxiliary_cold_limit_relative_error": 0.006294979516056798,
+      "lossless_local_response_energy_hermiticity_relative_error": 0.008900467871769917,
+      "helmholtz_energy_hermiticity_relative_error": 0.00038216780831241363,
+      "minimum_helmholtz_gradient_energy_eigenvalue": -0.0006383865397934902
+    },
+    "weak": {
+      "actual_auxiliary_cold_limit_relative_error": 5.297823036621536e-16,
+      "lossless_local_response_energy_hermiticity_relative_error": 5.240695784447177e-16,
+      "helmholtz_energy_hermiticity_relative_error": 2.0554888121551945e-17,
+      "minimum_helmholtz_gradient_energy_eigenvalue": 0.004758274530723389,
+      "straight_reference_moment_difference_not_a_tilted_error_test": 6.134112141934859e-06
+    }
+  },
+  "norm_definition": "Actual H(curl) cochain reconstruction; 2x2 Gauss on the union of grids, cylindrical volume weights, full complex phases. Signed deposition conservatively compared on common axial bins; native curves also shown.",
+  "scope": "Regular pole and matched cold/kinetic E+ channel corrected. The numerical mesh differences are measurements, not a declaration that every component or pointwise extremum is converged.",
+  "result_archive_sha256": "9902fc301bae819cbbb261d7e1e7d9a123f28f4b3c235c1abb51cecf1f705c9e",
+  "result_archive_remote": "D:/Data/resource/magnetic_beach_axis_consistent_20261115/final_validation_6.1.38.zip"
+}

@@ -1,0 +1,14 @@
+﻿{
+    "parent_commit":  "b9d52455ae8ebd8395c3fbcbd5cf6bd693f5592e",
+    "diagnostic_archive_sha256":  "21a7b1c1d4325f66fc2c63cefdfb6a313370dbe7dd15b7a42a5a0ad3285643af",
+    "state":  "before_consistent_material_integral_fix",
+    "production_exe_sha256":  "d23b383ca373d21b7a58d347fe475a8556aa05b3319476f5c87130f2f06131fc",
+    "baseline_cases":  {
+                           "cold_minus1":  "6.1.33@53",
+                           "warm_plus1":  "6.1.33@48",
+                           "warm_minus1":  "6.1.33@47"
+                       },
+    "production_version":  "6.1.33",
+    "diagnostic_alpha_is_not_production_fix":  true,
+    "diagnostic_archive":  "D:/Data/resource/magnetic_beach_peak_origin_20261115/records.zip"
+}

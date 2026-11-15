@@ -540,6 +540,7 @@ module the_whole_varibles
     integer*4 :: dev_fdfd_moment_override
     character(len=256) :: dev_fdfd_density_snapshot
     character(len=256) :: dev_fdfd_temperature_snapshot
+    character(len=256) :: dev_rf_jz_snapshot=''
     character(len=256) :: dev_fdfd_velocity_snapshot
     integer*4 :: dev_only_replay
     integer*4 :: iswitch_frozen_field
@@ -597,6 +598,13 @@ contains
         rf_cell_material_active=region9AuditVariant==7.and.iswitch_wall_expansion==0 &
             .and.quanboOpenBoundary==0.and.region9CutCellInterface==0
     end function rf_cell_material_active
+
+    pure logical function rf_regular_pole_active()
+        ! Regular |m|=1 first-cell space: Er=a(z), Etheta=i*m*a(z),
+        ! Ez=r*b(z). Both axis and r=dr theta traces share a(z).
+        ! Apply this one congruent projection to curl, material and kinetic C.
+        rf_regular_pole_active=rf_cell_material_active().and.abs(m)==1
+    end function
 
     pure subroutine rf_cell_trace(rr,zz,xi,eta,columns,shape,node_weights,weight,inside)
         ! Lowest-order cylindrical H(curl) traces on one primal r-z cell.
@@ -696,6 +704,9 @@ contains
             elseif(rr==1)then
                 columns=(/3*node-2,3*(node+nz)-2/)
                 weights=(/dcmplx(1.5d0,0d0),dcmplx(-.5d0,0d0)/)
+                if(rf_regular_pole_active())then
+                    n=1;columns(1)=3*node-2;weights(1)=1d0
+                endif
             endif
         case(2)
             n=1;columns(1)=3*node-1;weights(1)=1d0
@@ -842,6 +853,7 @@ contains
         if(component<=2.and.(iz_query==1.or.iz_query==nz))rf_e_free=.false.
         if(component>=2.and.ir_query==nr)rf_e_free=.false.
         if(component==2.and.ir_query==1)rf_e_free=.false.
+        if(rf_regular_pole_active().and.component==2.and.ir_query==2)rf_e_free=.false.
     end function
 
     pure real*8 function rf_row_mass(row_index)

@@ -31,7 +31,7 @@ subroutine fdfd_ini
         & quanboGmresMaxIterations, &
         & quanboGmresTolerance, &
         & quanboMaxOutOfBandEnergyFraction, &
-        & quanboRequireStatisticalIonClosure
+        & quanboRequireStatisticalIonClosure, dev_rf_jz_snapshot
     
     namelist /boundaryConfig/ &
         & switch_plasma_vacuum_boundary, &
@@ -68,6 +68,7 @@ subroutine fdfd_ini
     quanboGmresTolerance=1.0d-10
     quanboMaxOutOfBandEnergyFraction=0.6d0
     quanboRequireStatisticalIonClosure=0
+    dev_rf_jz_snapshot=''
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=fdfdConfig)
@@ -330,6 +331,7 @@ subroutine accumulate_axis_regularity(numerator,denominator)
         ! Er is radially staggered.  This is the same second-order axis
         ! extrapolation used by the explicit |m|=1 regularity boundary row.
         er_axis=1.5d0*e_m(1,iz,1)-0.5d0*e_m(2,iz,1)
+        if(rf_regular_pole_active())er_axis=e_m(1,iz,1)
         regularity_residual=e_m(1,iz,2)-i*dble(m)*er_axis
         numerator=numerator+abs(regularity_residual)**2
         denominator=denominator+abs(e_m(1,iz,2))**2+abs(er_axis)**2
@@ -1961,6 +1963,8 @@ subroutine totalsolve
     else
         e_int(1,1:nz,1)=e_m(1,1:nz,1)
     endif
+
+    if(rf_regular_pole_active())e_int(1,:,1)=e_m(1,:,1)
 
     e_int(1:nr,1:nz,2)=e_m(1:nr,1:nz,2)
 
@@ -4179,7 +4183,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
-        rf_cell_material_active
+        rf_cell_material_active,rf_regular_pole_active
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4408,6 +4412,12 @@ contains
       integer::rr,zz,comp,node
       n=0;cols=0;weights=0d0
       node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
+      if(rf_regular_pole_active().and.comp==2.and.rr<=2)then
+        if(zz>1.and.zz<nz)then
+          n=1;cols(1)=idx(1,zz,1);weights(1)=i*dble(m)
+        endif
+        return
+      endif
       if(free(row))then
         n=1;cols(1)=row;weights(1)=1d0
       elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
@@ -4523,7 +4533,7 @@ end subroutine region9_compatible_device_A_core
 ! the azimuthal winding/end-arc current on the actual staggered grid.
 subroutine region9_compatible_device_source
     use the_whole_varibles,only: m,nr,nz,r,dz,i,ja_m_nor,iswitch_antenna_type, &
-        solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary
+        solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary,dev_rf_jz_snapshot
     implicit none
     integer :: rr,zz
     if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
@@ -4532,6 +4542,7 @@ subroutine region9_compatible_device_source
         error stop 213
     endif
     if(maxval(abs(ja_m_nor(:,:,1)))>0d0)error stop 214
+    if(len_trim(dev_rf_jz_snapshot)>0)call region9_load_test_current
     ja_m_nor(:,:,2)=0d0
     do rr=1,nr
         do zz=2,nz-1
@@ -4543,7 +4554,7 @@ end subroutine region9_compatible_device_source
 ! Power-adjoint traces for the new device path. All returned columns are
 ! independent electric DOFs after PEC/axis/normal-ghost elimination.
 subroutine region9_device_trace(row,n,cols,weights)
-    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface
+    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface,rf_regular_pole_active
     implicit none
     integer,intent(in)::row
     integer,intent(out)::n,cols(2)
@@ -4552,6 +4563,12 @@ subroutine region9_device_trace(row,n,cols,weights)
     logical::isfree
     node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
     n=0;cols=0;weights=0d0
+    if(rf_regular_pole_active().and.comp==2.and.rr<=2)then
+        if(zz>1.and.zz<nz)then
+            n=1;cols(1)=3*zz-2;weights(1)=i*dble(m)
+        endif
+        return
+    endif
     isfree=rf_e_free(rr,zz,comp)
     if(comp==3.and.rr==1)isfree=.false.
     if(isfree)then
@@ -4569,7 +4586,7 @@ subroutine region9_device_trace(row,n,cols,weights)
 end subroutine
 
 subroutine region9_device_eplus_trace(rr,zz,n,cols,weights)
-    use the_whole_varibles,only:nr,nz,m,b0_DC,i,rf_step_cut_node,rf_material_trace
+    use the_whole_varibles,only:nr,nz,m,b0_DC,i,rf_step_cut_node,rf_material_trace,rf_regular_pole_active
     implicit none
     integer,intent(in)::rr,zz
     integer,intent(out)::n,cols(5)
@@ -4586,6 +4603,9 @@ subroutine region9_device_eplus_trace(rr,zz,n,cols,weights)
     if(rr==1)then
         rawcols(2)=3*(node+nz)-2
         raw(1)=1.5d0*bz/sqrt(2d0);raw(2)=-.5d0*bz/sqrt(2d0)
+        if(rf_regular_pole_active())then
+            raw(1)=bz/sqrt(2d0);raw(2)=0d0
+        endif
     endif
     if(zz==1)then
         raw(4)=-br/sqrt(2d0);raw(5)=0d0
@@ -5413,4 +5433,31 @@ subroutine region9_restore_main_axis(A,rhs)
   call setTriplet(ez,ez,(1d0,0d0),A)
   rhs(er:ez)=0d0
  enddo
+end subroutine
+
+! Dev-only source fixture: preserve a fixed current reconstruction while
+! refining r or z. Native antenna construction remains the default.
+subroutine region9_load_test_current
+ use the_whole_varibles,only:nr,nz,m,r,z,ja_m_nor,dev_rf_jz_snapshot,dev_Only4CalE,rf_regular_pole_active
+ implicit none
+ integer::u,nri,nzi,mi,zz,status
+ real*8,allocatable::ri(:),zi(:),jr(:,:),ji(:,:)
+ if(dev_Only4CalE/=1.or..not.rf_regular_pole_active())error stop 'Frozen current is restricted to dev-only regular-pole RF validation'
+ open(newunit=u,file=trim(dev_rf_jz_snapshot),status='old',action='read',iostat=status)
+ if(status/=0)error stop 'Cannot open frozen current fixture'
+ read(u,*,iostat=status)nri,nzi,mi
+ if(status/=0.or.nri/=nr.or.nzi/=nz.or.mi/=m)error stop 'Frozen current mode/mesh mismatch'
+ allocate(ri(nr),zi(nz),jr(nr,nz),ji(nr,nz))
+ read(u,*)ri;read(u,*)zi
+ if(maxval(abs(ri-r))>1d-12.or.maxval(abs(zi-z))>1d-12)error stop 'Frozen current coordinates mismatch'
+ do zz=1,nz
+  read(u,*)jr(:,zz)
+ enddo
+ do zz=1,nz
+  read(u,*)ji(:,zz)
+ enddo
+ close(u)
+ ja_m_nor(:,:,3)=cmplx(jr,ji,kind=8)
+ write(*,'(a)')'DEV frozen Jz source: '//trim(dev_rf_jz_snapshot)
+ deallocate(ri,zi,jr,ji)
 end subroutine

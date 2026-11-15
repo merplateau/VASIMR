@@ -1,0 +1,11 @@
+﻿{
+    "exe_sha256":  "802227b53438afd327b9cca01ebd5d2219e9d19acccc08a782cda9aba84eb8b4",
+    "scope":  "Checkpoint before consistent regular-axis first-cell projection; all original results preserved",
+    "parent_commit":  "bb394097e602d000c8e497539d25d113ef98d3f0",
+    "release":  "6.1.34",
+    "reference_cases":  [
+                            "6.1.34@1",
+                            "6.1.34@2",
+                            "6.1.34@12"
+                        ]
+}

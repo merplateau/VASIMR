@@ -2158,7 +2158,7 @@ subroutine ptotalsolve
                 endif
             enddo
         endif
-        if(region9CutCellInterface>=4)then
+        if(region9CutCellInterface>=4.or.rf_cell_material_active())then
           old_component=real(subcell_power,8)
           do ndirec1=1,3
            do ndirec2=1,3
@@ -4178,7 +4178,8 @@ subroutine region9_compatible_device_A_core(variance_ep)
         switch_z_boundary,rs,solverType,quanboPhysicsLevel,fdfdConservativeInterface,nr,nz,nrp, &
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
-        rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface
+        rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
+        rf_cell_material_active
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4216,7 +4217,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
             do a=1,np
               brhs(indices(a))=brhs(indices(a))+conjg(pw(a))*wt*i*om*mu0*ja_m_nor(ir0,iz0,c0)*native_s(ir0,iz0,c0)
             enddo
-            if(region9CutCellInterface<4)call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0) &
+            if(region9CutCellInterface<4.and..not.rf_cell_material_active())call outer(np,indices,pw,np,indices,pw,dcmplx(-omc2*wt,0d0)*native_s(ir0,iz0,c0) &
                 *region9_absorber_epsilon(dble(iz0)+merge(.5d0,0d0,c0==3)))
           endif
           if(.not.free(row0))then
@@ -4257,8 +4258,8 @@ subroutine region9_compatible_device_A_core(variance_ep)
         call curl_form(3,cc,cw,rm*dr*zw*quanbo_pml_stretch(dble(iz0))/region9_absorber_mu(dble(iz0)))
       enddo
     enddo
-    if(region9CutCellInterface>=4)call cell_material
-    if(region9CutCellInterface/=4)then
+    if(region9CutCellInterface>=4.or.rf_cell_material_active())call cell_material
+    if(region9CutCellInterface/=4.and..not.rf_cell_material_active())then
     ! Same point interpolation and physical volume as the independent J.E audit.
     ! Use ep-I so the saved ep=I diagnostic genuinely has zero material action.
     do ir0=1,nr-1
@@ -4656,7 +4657,8 @@ subroutine region9_device_audit(solution)
     use the_whole_varibles,only:A_quanbo,A_helicon,nr,nz,m,om,mu0,i_now,region9AuditVariant, &
         quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
-        pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface
+        pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
+        rf_cell_material_active
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
@@ -4782,7 +4784,7 @@ subroutine region9_device_audit(solution)
         enddo
       enddo
     enddo
-    if(region9CutCellInterface>=4)then
+    if(region9CutCellInterface>=4.or.rf_cell_material_active())then
       call region9_cell_cold_power(cell_species,cell_component,.false.)
       qpower=cell_species
       do sp=1,2
@@ -4812,7 +4814,8 @@ end subroutine region9_device_audit
 ! full residual gate are untouched; this changes convergence, not the model.
 subroutine region9_device_schur_csr(field_csr)
     use types,only:sparse_complex
-    use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask,region9CutCellInterface
+    use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask,region9CutCellInterface, &
+        rf_cell_material_active
     implicit none
     type(sparse_complex),intent(out)::field_csr
     type(sparse_complex)::saved_field
@@ -4842,7 +4845,7 @@ subroutine region9_device_schur_csr(field_csr)
     enddo
     call get_environment_variable('VASIMR_PRECONDITIONER_COLD_VARIANCE',variance_env, &
         length=variance_length,status=variance_status)
-    if(region9CutCellInterface>=4)then
+    if(region9CutCellInterface>=4.or.rf_cell_material_active())then
         ! A retains the cold cell Hodge plus a NODE warm delta. M must retain
         ! the same high-gradient cold principal part, not spread warm delta
         ! into a cell mass that is absent from the assembled Schur operator.

@@ -590,6 +590,14 @@ contains
         particle_inside_wall=sqrt(x_query*x_query+y_query*y_query)<wall_radius(z_query)
     end function particle_inside_wall
 
+    pure logical function rf_cell_material_active()
+        ! v6.1.34: integrate the complete cold tensor with the same
+        ! primal-cell H(curl) reconstruction for assembly and RF work.
+        ! Keep archived step/PML selectors on their documented paths.
+        rf_cell_material_active=region9AuditVariant==7.and.iswitch_wall_expansion==0 &
+            .and.quanboOpenBoundary==0.and.region9CutCellInterface==0
+    end function rf_cell_material_active
+
     pure subroutine rf_cell_trace(rr,zz,xi,eta,columns,shape,node_weights,weight,inside)
         ! Lowest-order cylindrical H(curl) traces on one primal r-z cell.
         integer,intent(in)::rr,zz
@@ -609,7 +617,12 @@ contains
         shape(3,3:4)=(/dcmplx(1d0-xi,0d0),dcmplx(xi,0d0)/)
         shape(2,5:8)=node_weights*(/r(rr),r(rr+1),r(rr),r(rr+1)/)/rho
         weight=rho*dr*dz/4d0
-        rb=rp_max;if(z(zz)+dz/2d0<wall_expansion_z)rb=rp_source
+        if(iswitch_wall_expansion==0)then
+            rb=rp_source
+        else
+            rb=rp_max
+            if(z(zz)+dz/2d0<wall_expansion_z)rb=rp_source
+        endif
         inside=r(rr)+dr/2d0<rb
     end subroutine
 
@@ -788,7 +801,7 @@ contains
 
         ! Deposition fields already contain the azimuthal 2*pi factor, so their
         ! integration measure is r dr dz = dV/(2*pi).
-        if(region9CutCellInterface>0.and.region9AuditVariant==7)then
+        if((region9CutCellInterface>0.or.rf_cell_material_active()).and.region9AuditVariant==7)then
             plasma_node_rz_weight=plasma_node_area(ir_query,iz_query)*dz/(2d0*pi)
             if(iz_query==1.or.iz_query==nz)plasma_node_rz_weight=.5d0*plasma_node_rz_weight
         else

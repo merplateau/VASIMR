@@ -1040,6 +1040,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
     write(iu,'(a,i0)') 'quanbo_full_access=',quanboFullAccess
     write(iu,'(a,i0)') 'region9_cut_cell_interface=',region9CutCellInterface
+    write(iu,'(a,l1)') 'consistent_primal_cell_material=',rf_cell_material_active()
     write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
     write(iu,'(a,i0)') 'quanbo_pml_requested_cells_per_side=',quanboPmlCells
     write(iu,'(a,i0)') 'quanbo_pml_cells_per_side=',quanboPmlEffectiveCells

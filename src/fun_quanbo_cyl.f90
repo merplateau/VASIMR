@@ -4584,7 +4584,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
             ptotal_m(m)=ptotal_m(m)+node_power
         enddo
     enddo
-    if(region9CutCellInterface>=4)then
+    if(region9CutCellInterface>=4.or.rf_cell_material_active())then
       write(cell_mode,'(i0)')m
       open(newunit=cell_u,file=trim(outputDir)//'material_warm_node_m'//trim(cell_mode)//'.bin', &
         access='stream',form='unformatted',status='new')

@@ -537,6 +537,18 @@ subroutine initialize
 
     call grid_ini
     ! Geometry is read by grid_ini, after fdfd_ini. Validate only now.
+    if(region9CellAxisConsistent==1.and.iswitch_wall_expansion/=2)then
+      write(*,*)'FATAL: explicit cell-axis geometry opt-in is for the aligned VASIMR step.'
+      error stop 250
+    endif
+    if(region9CellAxisConsistent==1)then
+      if(abs((wall_expansion_z-z(1))/dz-dble(nint((wall_expansion_z-z(1))/dz)))>1d-8.or. &
+         abs(rp_source/dr-dble(nint(rp_source/dr)))>1d-8.or. &
+         abs(rp_max/dr-dble(nint(rp_max/dr)))>1d-8)then
+        write(*,*)'FATAL: consistent step cells require aligned radial and axial interfaces.'
+        error stop 250
+      endif
+    endif
     if(region9CutCellInterface>0.and.iswitch_wall_expansion/=2)then
         write(*,*)'FATAL: cut-cell shoulder requires step geometry.'
         error stop 250
@@ -1040,6 +1052,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'quanbo_physics_level=',quanboPhysicsLevel
     write(iu,'(a,i0)') 'quanbo_full_access=',quanboFullAccess
     write(iu,'(a,i0)') 'region9_cut_cell_interface=',region9CutCellInterface
+    write(iu,'(a,i0)') 'region9_cell_axis_consistent=',region9CellAxisConsistent
     write(iu,'(a,l1)') 'consistent_primal_cell_material=',rf_cell_material_active()
     write(iu,'(a,l1)') 'regular_first_cell_pole=',rf_regular_pole_active()
     write(iu,'(a,l1)') 'matched_ion_eplus_channel=',rf_split_ion_plus_active()

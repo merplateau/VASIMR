@@ -5022,7 +5022,7 @@ logical function quanbo_regular_is_free(rr,zz)
 end function
 
 subroutine quanbo_regular_build
- use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,rf_weak_eplus_active
+ use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,rf_weak_eplus_active,region9CellAxisConsistent
  use quanbo_regular_weak_state
  implicit none
  integer::rr,zz,gx,gy,a,b,k,l,q,node,nodes(4),ra(4),za(4),ec(8),pc(2),np,col,slot,off,nn
@@ -5043,6 +5043,13 @@ subroutine quanbo_regular_build
  do rr=1,nr-1
   do zz=1,nz-1
    ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/);nodes=(ra-1)*nz+za
+   if(region9CellAxisConsistent==1)then
+    ! B, M, H and G integrate the same physical plasma cells at the step.
+    ! In particular, do not add an exterior-vacuum gradient penalty to the
+    ! first expanded plane through a free boundary coefficient.
+    call rf_cell_trace(rr,zz,.5d0,.5d0,ec,shape,nw,dummy,inside)
+    if(.not.inside)cycle
+   endif
    do gx=1,merge(5,3,rf_weak_eplus_active())
     do gy=1,merge(5,3,rf_weak_eplus_active())
      call regular_basis(r(rr),r(rr+1),z(zz),z(zz+1),gx,gy,rq,zq,w,psi,pr,pz)

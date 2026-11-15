@@ -10,7 +10,7 @@ subroutine fdfd_ini
         & m_specific, &
         & iswitch_vacum_dielectric_type, &
         & solverType, &
-        & fdfdConservativeInterface, region9AuditVariant, region9CutCellInterface, &
+        & fdfdConservativeInterface, region9AuditVariant, region9CutCellInterface, region9CellAxisConsistent, &
         & quanboPhysicsLevel, &
         & quanboFullAccess, &
         & quanboOpenBoundary, &
@@ -46,6 +46,7 @@ subroutine fdfd_ini
     solverType=0
     region9AuditVariant=0
     region9CutCellInterface=0
+    region9CellAxisConsistent=0
     fdfdConservativeInterface=0
     quanboPhysicsLevel=0
     quanboFullAccess=0
@@ -74,6 +75,14 @@ subroutine fdfd_ini
     read(nmlid, nml=fdfdConfig)
     close(nmlid)
 
+    if(region9CellAxisConsistent<0.or.region9CellAxisConsistent>1)error stop 250
+    if(region9CellAxisConsistent==1)then
+      if(region9AuditVariant/=7.or.region9CutCellInterface/=0.or.quanboOpenBoundary/=0.or. &
+         solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3))then
+        write(*,*)'FATAL: consistent cell axis requires variant 7, selector 0, PEC and cold/paper E+.'
+        error stop 250
+      endif
+    endif
     if(region9CutCellInterface<0.or.region9CutCellInterface>8)error stop 250
     if(region9CutCellInterface>0)then
         if(region9AuditVariant/=7.or.solverType/=1.or.quanboOpenBoundary/=0)then

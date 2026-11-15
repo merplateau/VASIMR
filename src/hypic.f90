@@ -66,6 +66,7 @@ module the_whole_varibles
     ! 2 uses curl-curl on Region 9; 3 also uses curl-curl in ordinary vacuum.
     integer :: region9AuditVariant=0
     integer :: region9CutCellInterface=0
+    integer :: region9CellAxisConsistent=0
     Integer :: Region,jieshu,iswitch_output_Region,nzmax_pt=0
     Integer, allocatable :: FindRegion(:,:)
     Integer(kind=8) :: count1,count2,count0,count,count_rate,count_max
@@ -596,7 +597,8 @@ contains
         ! v6.1.34: integrate the complete cold tensor with the same
         ! primal-cell H(curl) reconstruction for assembly and RF work.
         ! Keep archived step/PML selectors on their documented paths.
-        rf_cell_material_active=region9AuditVariant==7.and.iswitch_wall_expansion==0 &
+        rf_cell_material_active=region9AuditVariant==7.and. &
+            (iswitch_wall_expansion==0.or.(iswitch_wall_expansion==2.and.region9CellAxisConsistent==1)) &
             .and.quanboOpenBoundary==0.and.region9CutCellInterface==0
     end function rf_cell_material_active
 

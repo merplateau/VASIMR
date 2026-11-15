@@ -4147,7 +4147,7 @@ subroutine quanbo_assemble_paper_eplus_matrix
 
     complex*16,external :: quanbo_pml_stretch
     logical,external::region9_kinetic_pml_covariant
-    if(region9CutCellInterface==7)then
+    if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
         call quanbo_assemble_regular_eplus
         return
     endif
@@ -4452,7 +4452,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
     logical, external :: quanbo_paper_axis_is_plasma,quanbo_paper_axis_mode_active
     integer*4, external :: quanbo_paper_w_state,quanbo_paper_state_unknown
 
-    if(region9CutCellInterface==7)then
+    if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
         call quanbo_apply_regular_eplus(solution)
         return
     endif
@@ -4610,7 +4610,7 @@ subroutine quanbo_audit_paper_parallel_spectrum
     logical, external :: quanbo_paper_is_interior,quanbo_pml_physical_node
     real*8, external :: quanbo_paper_radial_mass
 
-    if(region9CutCellInterface==7)then
+    if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
         call quanbo_regular_spectrum
         return
     endif
@@ -4700,7 +4700,7 @@ subroutine quanbo_audit_paper_axis_auxiliary(solution)
                 quanbo_paper_axis_auxiliary_peak,abs(axis_value))
         enddo
     enddo
-    if(region9CutCellInterface==7)then
+    if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
         quanbo_paper_axis_auxiliary_regularity_error=0d0
         return
     endif
@@ -5022,7 +5022,7 @@ logical function quanbo_regular_is_free(rr,zz)
 end function
 
 subroutine quanbo_regular_build
- use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace
+ use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,rf_weak_eplus_active
  use quanbo_regular_weak_state
  implicit none
  integer::rr,zz,gx,gy,a,b,k,l,q,node,nodes(4),ra(4),za(4),ec(8),pc(2),np,col,slot,off,nn
@@ -5043,8 +5043,8 @@ subroutine quanbo_regular_build
  do rr=1,nr-1
   do zz=1,nz-1
    ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/);nodes=(ra-1)*nz+za
-   do gx=1,3
-    do gy=1,3
+   do gx=1,merge(5,3,rf_weak_eplus_active())
+    do gy=1,merge(5,3,rf_weak_eplus_active())
      call regular_basis(r(rr),r(rr+1),z(zz),z(zz+1),gx,gy,rq,zq,w,psi,pr,pz)
      xi=(rq-r(rr))/dr;eta=(zq-z(zz))/dz
      call rf_cell_trace(rr,zz,xi,eta,ec,shape,nw,dummy,inside)
@@ -5103,7 +5103,7 @@ subroutine quanbo_regular_build
 end subroutine
 
 subroutine quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
- use the_whole_varibles,only:nz,b0_DC,t_depo,vl_closure_prev,qi,ni_in_FDFD,epson0,mi,om,si_species,i
+ use the_whole_varibles,only:nz,b0_DC,t_depo,vl_closure_prev,qi,ni_in_FDFD,epson0,mi,om,si_species,i,rf_split_ion_plus_active
  implicit none
  integer,intent(in)::node
  real*8,intent(out)::eta,anis,c0,flow,thermal
@@ -5117,6 +5117,8 @@ subroutine quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
  c0=anis+(1d0-anis)*qi*ba/(mi*om)
  flow=vl_closure_prev(rr,zz);thermal=sqrt(2d0*abs(qi)*t_depo(rr,zz,1)/mi)
  cold=(i*si_species(rr,zz,1,2,2)+bz*si_species(rr,zz,1,1,2)-br*si_species(rr,zz,1,3,2))/(epson0*om)
+ if(rf_split_ion_plus_active())cold=0d0
+
 end subroutine
 
 subroutine quanbo_assemble_regular_eplus
@@ -5239,13 +5241,13 @@ end subroutine
 
 subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
  use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,pi,epson0,om,mu0,i_now, &
- plasma_node_rz_weight,outputDir,m
+ plasma_node_rz_weight,outputDir,m,rf_weak_eplus_active
  use quanbo_regular_weak_state
  implicit none
  complex*16,intent(in)::solution(*),q(nr*nz)
  real*8,intent(out)::component(nr,nz,3),power
  logical,intent(in)::write_output
- integer::rr,zz,gx,gy,a,k,l,nodes(4),ra(4),za(4),ec(8),pc(2),np,nn,gq,u,node
+ integer::rr,zz,gx,gy,a,k,l,nodes(4),ra(4),za(4),ec(8),pc(2),np,nn,gq,u,node,nquad,ngauss
  real*8::rq,zq,w,psi(4),pr(4),pz(4),nw(4),dummy,br,bz,ba,xi,eta,pm,pvec(3)
  complex*16::shape(3,8),pw(2),ef(3),jq(3),qs,unit(3)
  real*8,allocatable::qp(:,:,:)
@@ -5253,6 +5255,7 @@ subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
  logical::inside
  character*32::mt
  nn=nr*nz;component=0d0;power=0d0
+ ngauss=merge(5,3,rf_weak_eplus_active());nquad=ngauss*ngauss
  if(allocated(regular_delta_current))deallocate(regular_delta_current,regular_warm_density)
  allocate(regular_delta_current(nr,nz,3),regular_warm_density(nr,nz));regular_delta_current=0d0
  do rr=1,nr
@@ -5265,14 +5268,14 @@ subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
   enddo
  enddo
  if(write_output)then
-  allocate(qp(nr-1,nz-1,9),egp(nr-1,nz-1,9,3),jgp(nr-1,nz-1,9,3),scalar_gp(nr-1,nz-1,9))
+  allocate(qp(nr-1,nz-1,nquad),egp(nr-1,nz-1,nquad,3),jgp(nr-1,nz-1,nquad,3),scalar_gp(nr-1,nz-1,nquad))
   qp=0d0;egp=0d0;jgp=0d0;scalar_gp=0d0
  endif
  do rr=1,nr-1
   do zz=1,nz-1
    ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/);nodes=(ra-1)*nz+za
-   do gx=1,3
-    do gy=1,3
+   do gx=1,merge(5,3,rf_weak_eplus_active())
+    do gy=1,merge(5,3,rf_weak_eplus_active())
      call regular_basis(r(rr),r(rr+1),z(zz),z(zz+1),gx,gy,rq,zq,w,psi,pr,pz)
      xi=(rq-r(rr))/dr;eta=(zq-z(zz))/dz
      call rf_cell_trace(rr,zz,xi,eta,ec,shape,nw,dummy,inside)
@@ -5297,7 +5300,7 @@ subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
       component(ra(a),za(a),:)=component(ra(a),za(a),:)+psi(a)*pvec
      enddo
      if(write_output)then
-      gq=3*(gx-1)+gy;qp(rr,zz,gq)=sum(pvec);egp(rr,zz,gq,:)=ef;jgp(rr,zz,gq,:)=jq;scalar_gp(rr,zz,gq)=qs
+      gq=ngauss*(gx-1)+gy;qp(rr,zz,gq)=sum(pvec);egp(rr,zz,gq,:)=ef;jgp(rr,zz,gq,:)=jq;scalar_gp(rr,zz,gq)=qs
      endif
     enddo
    enddo
@@ -5314,7 +5317,7 @@ subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
   write(mt,'(i0)')m
   open(newunit=u,file=trim(outputDir)//'material_regular_warm_gauss_m'//trim(mt)//'.bin', &
    access='stream',form='unformatted',status='new')
-  write(u)nr,nz,m,9
+  write(u)nr,nz,m,nquad
   write(u)om,epson0,mu0,i_now,r,z,qp,egp,jgp,scalar_gp
   close(u)
   open(newunit=u,file=trim(outputDir)//'material_warm_node_m'//trim(mt)//'.bin', &
@@ -5440,4 +5443,49 @@ subroutine quanbo_regular_local_mass(delta_ep)
    enddo
   enddo
  enddo
+end subroutine
+
+subroutine quanbo_regular_add_cold_plus
+ use the_whole_varibles,only:nr,nz,rf_ion_plus_sigma,om,epson0,i
+ implicit none
+ complex*16::tensor(3,3),delta_ep(nr,nz,9)
+ integer::rr,zz,a,b
+ call quanbo_regular_build
+ do rr=1,nr
+  do zz=1,nz
+   tensor=i*rf_ion_plus_sigma(rr,zz)/(epson0*om)
+   do a=1,3
+    do b=1,3
+     delta_ep(rr,zz,3*(a-1)+b)=tensor(a,b)
+    enddo
+   enddo
+  enddo
+ enddo
+ call quanbo_regular_local_mass(delta_ep)
+end subroutine
+
+subroutine quanbo_regular_cold_work(component)
+ use the_whole_varibles,only:nr,nz,e_m,rf_ion_plus_chi
+ use quanbo_regular_weak_state
+ implicit none
+ real*8,intent(out)::component(nr,nz,3)
+ complex*16::v(3*nr*nz),q(nr*nz),g
+ real*8::power
+ integer::rr,zz,node,a
+ do rr=1,nr
+  do zz=1,nz
+   node=(rr-1)*nz+zz
+   v(3*node-2:3*node)=e_m(rr,zz,:)
+  enddo
+ enddo
+ q=0d0
+ do node=1,nr*nz
+  if(.not.regular_free(node))cycle
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1;g=0d0
+  do a=1,regular_nc(node)
+   g=g+regular_c(a,node)*v(regular_cc(a,node))/regular_mass(node)
+  enddo
+  q(node)=rf_ion_plus_chi(rr,zz)*g
+ enddo
+ call quanbo_regular_integrate(v,q,component,power,.false.)
 end subroutine

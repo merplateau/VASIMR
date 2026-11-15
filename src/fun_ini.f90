@@ -1043,6 +1043,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,l1)') 'consistent_primal_cell_material=',rf_cell_material_active()
     write(iu,'(a,l1)') 'regular_first_cell_pole=',rf_regular_pole_active()
     write(iu,'(a,l1)') 'matched_ion_eplus_channel=',rf_split_ion_plus_active()
+    write(iu,'(a,l1)') 'cell_integrated_eplus_projection=',rf_weak_eplus_active()
     write(iu,'(a)') 'dev_rf_jz_snapshot='//trim(dev_rf_jz_snapshot)
     write(iu,'(a,i0)') 'quanbo_open_boundary=',quanboOpenBoundary
     write(iu,'(a,i0)') 'quanbo_pml_requested_cells_per_side=',quanboPmlCells

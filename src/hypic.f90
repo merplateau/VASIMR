@@ -612,6 +612,10 @@ contains
         rf_split_ion_plus_active=rf_regular_pole_active().and..not.rf_material_vacuum_probe
     end function
 
+    pure logical function rf_weak_eplus_active()
+        rf_weak_eplus_active=rf_split_ion_plus_active()
+    end function
+
     pure complex*16 function rf_ion_plus_chi(rr,zz)
         integer,intent(in)::rr,zz
         real*8::ba,br,bz
@@ -1006,12 +1010,17 @@ module quanbo_regular_weak_state
  logical,allocatable::regular_free(:)
 contains
  pure subroutine regular_basis(r0,r1,z0,z1,gx,gy,rq,zq,wr,psi,pr,pz)
+  use the_whole_varibles,only:rf_weak_eplus_active
   real*8,intent(in)::r0,r1,z0,z1
   integer,intent(in)::gx,gy
   real*8,intent(out)::rq,zq,wr,psi(4),pr(4),pz(4)
-  real*8::x,y,drho,dzz,gg(3),ww(3)
-  gg=(/-.77459666924148337704d0,0d0,.77459666924148337704d0/)
-  ww=(/5d0/18d0,4d0/9d0,5d0/18d0/)
+  real*8::x,y,drho,dzz,gg(5),ww(5)
+  gg=(/-.9061798459386639928d0,-.5384693101056830910d0,0d0,.5384693101056830910d0,.9061798459386639928d0/)
+  ww=(/.1184634425280945438d0,.2393143352496832340d0,.2844444444444444444d0,.2393143352496832340d0,.1184634425280945438d0/)
+  if(.not.rf_weak_eplus_active())then
+   gg(1:3)=(/-.77459666924148337704d0,0d0,.77459666924148337704d0/)
+   ww(1:3)=(/5d0/18d0,4d0/9d0,5d0/18d0/)
+  endif
   x=(1d0+gg(gx))/2d0;y=(1d0+gg(gy))/2d0
   drho=r1*r1-r0*r0;dzz=z1-z0;rq=sqrt(r0*r0+x*drho);zq=z0+y*dzz
   wr=.5d0*drho*dzz*ww(gx)*ww(gy)

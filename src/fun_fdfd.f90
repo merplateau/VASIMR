@@ -2073,19 +2073,27 @@ subroutine findjp
     implicit none
     integer*4 :: ndirec1,ndirec2
     complex*16::plus_sigma(3,3)
+    real*8::cold_plus_component(nr,nz,3)
     jp_m=0.0D0
     Do ndirec1=1,3
         Do ndirec2=1,3
             jp_m(:,:,ndirec1)=jp_m(:,:,ndirec1)+si(:,:,ndirec1,ndirec2)*e_int(:,:,ndirec2)
         EndDo
     EndDo
-    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==3)then
+    if(rf_split_ion_plus_active())then
       do ir=1,nr
        do iz=1,nz
         plus_sigma=rf_ion_plus_sigma(ir,iz)
         jp_m(ir,iz,:)=jp_m(ir,iz,:)-matmul(plus_sigma,e_int(ir,iz,:))
        enddo
       enddo
+    endif
+    if(rf_weak_eplus_active().and.quanboPhysicsLevel==0)then
+      call quanbo_regular_cold_work(cold_plus_component)
+      block
+       use quanbo_regular_weak_state,only:regular_delta_current
+       jp_m=jp_m+regular_delta_current
+      end block
     endif
 end subroutine findjp
 
@@ -4696,7 +4704,7 @@ subroutine region9_device_audit(solution)
         quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
-        quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active,rf_ion_plus_sigma
+        quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active,rf_ion_plus_sigma,rf_weak_eplus_active
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
@@ -4837,7 +4845,7 @@ subroutine region9_device_audit(solution)
        enddo
       enddo
     endif
-    if(rf_split_ion_plus_active().and.quanboPhysicsLevel==3)then
+    if(rf_split_ion_plus_active())then
       do rr=1,nr
        do zz=1,nz
         plus_sigma=rf_ion_plus_sigma(rr,zz)
@@ -4846,7 +4854,7 @@ subroutine region9_device_audit(solution)
        enddo
       enddo
     endif
-    if(region9CutCellInterface==7)then
+    if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
       qpower(:,:,1)=qpower(:,:,1)+regular_warm_density &
        -pi*real(sum(conjg(e_int)*regular_delta_current,dim=3),8)
     endif
@@ -4866,7 +4874,7 @@ end subroutine region9_device_audit
 subroutine region9_device_schur_csr(field_csr)
     use types,only:sparse_complex
     use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask,region9CutCellInterface, &
-        rf_cell_material_active
+        rf_cell_material_active,rf_weak_eplus_active
     implicit none
     type(sparse_complex),intent(out)::field_csr
     type(sparse_complex)::saved_field
@@ -4914,13 +4922,13 @@ subroutine region9_device_schur_csr(field_csr)
             endif
           enddo
         enddo
-        if(region9CutCellInterface==7)then
+        if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
           call quanbo_regular_local_mass(node_delta)
         else
           call region9_add_node_delta_mass(node_delta)
         endif
         deallocate(node_delta)
-        if(region9CutCellInterface==7)then
+        if(region9CutCellInterface==7.or.rf_weak_eplus_active())then
           write(*,*)'PRECONDITIONER: exact cold operator plus regular C-adjoint local response.'
         else
           write(*,*)'PRECONDITIONER: exact cold cell Hodge plus local NODE warm delta; A unchanged.'
@@ -5270,7 +5278,7 @@ end function
 subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
         m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface, &
-        rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int
+        rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int,rf_weak_eplus_active
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
@@ -5340,6 +5348,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
         ion_component(rr,zz,:)=pi*real(conjg(e_int(rr,zz,:))*matmul(tensor,e_int(rr,zz,:)),8)
        enddo
       enddo
+      if(rf_weak_eplus_active())call quanbo_regular_cold_work(ion_component)
       node_species(:,:,1)=node_species(:,:,1)+sum(ion_component,dim=3)
       node_component=node_component+ion_component
       if(write_output)then
@@ -5519,10 +5528,14 @@ subroutine region9_load_test_current
 end subroutine
 
 subroutine region9_add_cold_plus_node
- use the_whole_varibles,only:nr,nz,omc2,A_helicon,plasma_node_rz_weight,rf_row_mass,rf_ion_plus_chi
+ use the_whole_varibles,only:nr,nz,omc2,A_helicon,plasma_node_rz_weight,rf_row_mass,rf_ion_plus_chi,rf_weak_eplus_active,om
  implicit none
  integer::rr,zz,n,cols(5),aa,bb
  complex*16::weights(5),factor
+ if(rf_weak_eplus_active().and.abs(om)>tiny(1d0))then
+  call quanbo_regular_add_cold_plus
+  return
+ endif
  do rr=1,nr-1
   do zz=1,nz
    call region9_device_eplus_trace(rr,zz,n,cols,weights)

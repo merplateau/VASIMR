@@ -34,7 +34,7 @@ unchanged. The Schur approximation, saved physical current and species
 work use the same partition. Vacuum geometry audit probes explicitly turn
 off material partitioning while retaining the regular pole space.
 
-Tests extract the actual Fortran cell assembly and actual node injection
+The prescribed-response tests extract the actual Fortran cell assembly and actual node injection
 on a tilted inhomogeneous magnetic field. Discrete cold-limit difference
 is exactly zero; changing resonant chi from 1e3 to 1e6 changes the warm
 nonresonant base by 2.20e-13 relative, versus 998 without the partition.
@@ -48,3 +48,12 @@ Scope remains the regular-pole compatible straight PEC path, |m|=1.
 Historical versions, archived geometry paths, PML and other mode paths are
 preserved. Validation artifacts and frozen source fixtures are archived in
 D:/Data/resource/magnetic_beach_axis_consistent_20261115.
+
+Validation scope correction (subsequent axis-control-volume study):
+The zero cold-limit difference above supplies a prescribed local cold current
+through C; it does not eliminate the actual auxiliary response equations.
+The separate axis extrapolation in 6.1.36 still leaves a 0.00629485 relative
+Schur-operator defect in that stronger test. See
+axis_auxiliary_control_volume_20261115.md for the paired response correction
+and actual auxiliary cold-limit verification. The channel partition remains
+necessary, but is not sufficient on its own to fix the axis.

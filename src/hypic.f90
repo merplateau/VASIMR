@@ -648,6 +648,49 @@ contains
         enddo
     end function
 
+    pure function rf_cell_species_sigma(rr,zz,nw,species) result(tensor)
+        ! Interpolate scalar gyrotropic responses, then rotate once at the
+        ! same Gauss-point B as the regular weak E+ channel. Averaging
+        ! already rotated tensors leaks the huge parallel response into
+        ! the perpendicular subspace when the direction of B varies.
+        integer,intent(in)::rr,zz,species
+        real*8,intent(in)::nw(4)
+        complex*16::tensor(3,3),basis(3,3),eigen(3),s(3,3),hall
+        real*8::br,bz,ba
+        integer::ra(4),za(4),t,a,b,k
+        ra=(/rr,rr+1,rr,rr+1/);za=(/zz,zz,zz+1,zz+1/)
+        eigen=0d0;br=0d0;bz=0d0
+        do t=1,4
+            ba=b0_DC(ra(t),za(t),4)
+            br=b0_DC(ra(t),za(t),1)/ba;bz=b0_DC(ra(t),za(t),3)/ba
+            s=si_species(ra(t),za(t),species,:,:)
+            hall=i*(bz*s(2,1)-br*s(2,3))
+            eigen(1)=eigen(1)+nw(t)*(s(2,2)+hall)
+            eigen(2)=eigen(2)+nw(t)*(s(2,2)-hall)
+            eigen(3)=eigen(3)+nw(t)*(br*br*s(1,1)+br*bz*(s(1,3)+s(3,1))+bz*bz*s(3,3))
+        enddo
+        ! Remove the replaced channel before tensor reconstruction, avoiding
+        ! subtraction of two large nearly cancelling resonant tensors.
+        if(species==1.and.rf_split_ion_plus_active())eigen(1)=0d0
+        br=0d0;bz=0d0
+        do t=1,4
+            br=br+nw(t)*b0_DC(ra(t),za(t),1)
+            bz=bz+nw(t)*b0_DC(ra(t),za(t),3)
+        enddo
+        ba=sqrt(br*br+bz*bz);br=br/ba;bz=bz/ba
+        basis(:,1)=(/dcmplx(bz,0d0),-i,dcmplx(-br,0d0)/)/sqrt(2d0)
+        basis(:,2)=conjg(basis(:,1))
+        basis(:,3)=(/dcmplx(br,0d0),dcmplx(0d0,0d0),dcmplx(bz,0d0)/)
+        tensor=0d0
+        do k=1,3
+            do a=1,3
+                do b=1,3
+                    tensor(a,b)=tensor(a,b)+eigen(k)*basis(a,k)*conjg(basis(b,k))
+                enddo
+            enddo
+        enddo
+    end function rf_cell_species_sigma
+
     pure subroutine rf_cell_trace(rr,zz,xi,eta,columns,shape,node_weights,weight,inside)
         ! Lowest-order cylindrical H(curl) traces on one primal r-z cell.
         integer,intent(in)::rr,zz

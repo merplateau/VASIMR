@@ -925,7 +925,11 @@ subroutine find_Dielectric_tensor
     endif
 
 
-    if(fdfdConservativeInterface==0)then
+    ! Cell H(curl) assembly integrates the full one-sided plasma tensor.
+    ! A material interface is handled by the weak form and its vacuum cells;
+    ! projecting a boundary-node tensor before interpolation creates a
+    ! mesh-width anisotropic layer and breaks the parallel-field cancellation.
+    if(fdfdConservativeInterface==0.and..not.rf_cell_material_active())then
     ! Remove the tensor direction normal to each plasma/vacuum face.  A step
     ! adds an axial shoulder in addition to the local cylindrical wall.
     if(iswitch_wall_expansion==2)then
@@ -4212,7 +4216,8 @@ subroutine region9_compatible_device_A_core(variance_ep)
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
-        rf_cell_material_active,rf_regular_pole_active,rf_split_ion_plus_active,rf_ion_plus_sigma
+        rf_cell_material_active,rf_regular_pole_active,rf_split_ion_plus_active,rf_ion_plus_sigma, &
+        rf_cell_species_sigma,rf_material_vacuum_probe
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4364,8 +4369,8 @@ subroutine region9_compatible_device_A_core(variance_ep)
 contains
     subroutine cell_material
       integer::rr,zz,gx,gy,cols(8),araw(8),braw(8),na0,nb0,ka,kb,a,b,k,t
-      integer::ra(4),za(4),ae(16),be(16),nae,nbe
-      complex*16::S(3,8),tensor(3,3),aw0(8),bw0(8),awe(16),bwe(16),value
+      integer::ra(4),za(4),ae(16),be(16),nae,nbe,sp
+      complex*16::S(3,8),tensor(3,3),aw0(8),bw0(8),awe(16),bwe(16),value,species_sigma(3,3)
       real*8::xi,eta,nw(4),volume,g(2)
       logical::inside
       g=(/-.57735026918962576451d0,.57735026918962576451d0/)
@@ -4377,7 +4382,19 @@ contains
           xi=(1d0+g(gx))/2d0;eta=(1d0+g(gy))/2d0
           call rf_cell_trace(rr,zz,xi,eta,cols,S,nw,volume,inside)
           tensor=0d0
-          if(inside)then
+          if(inside.and.rf_cell_material_active())then
+           do a=1,3
+            tensor(a,a)=1d0
+           enddo
+           ! Geometry-only power audits must remain vacuum, independently
+           ! of the stored species tensors.
+           if(.not.rf_material_vacuum_probe)then
+            do sp=1,2
+             species_sigma=rf_cell_species_sigma(rr,zz,nw,sp)
+             tensor=tensor+i*species_sigma/(epson0*om)
+            enddo
+           endif
+          elseif(inside)then
            do a=1,3
             do b=1,3
              do t=1,4
@@ -4399,7 +4416,7 @@ contains
             tensor(a,a)=1d0
            enddo
           endif
-          if(inside.and.rf_split_ion_plus_active().and.abs(om)>tiny(1d0))then
+          if(inside.and..not.rf_cell_material_active().and.rf_split_ion_plus_active().and.abs(om)>tiny(1d0))then
             do t=1,4
               tensor=tensor-nw(t)*i*rf_ion_plus_sigma(ra(t),za(t))/(epson0*om)
             enddo
@@ -5287,7 +5304,8 @@ end function
 subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
         m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface, &
-        rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int,rf_weak_eplus_active
+        rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int,rf_weak_eplus_active, &
+        rf_cell_material_active,rf_cell_species_sigma
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
@@ -5322,11 +5340,15 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
         zi=zz;if(eta>.5d0)zi=zz+1
         do sp=1,2
          if(region9CutCellInterface>=5.and.sp==1)cycle
-         tensor=0d0
-         do t=1,4
-          tensor=tensor+nw(t)*si_species(ra(t),za(t),sp,:,:)
-         enddo
-         if(sp==1.and.rf_split_ion_plus_active())then
+         if(rf_cell_material_active())then
+          tensor=rf_cell_species_sigma(rr,zz,nw,sp)
+         else
+          tensor=0d0
+          do t=1,4
+           tensor=tensor+nw(t)*si_species(ra(t),za(t),sp,:,:)
+          enddo
+         endif
+         if(sp==1.and..not.rf_cell_material_active().and.rf_split_ion_plus_active())then
           do t=1,4
            tensor=tensor-nw(t)*rf_ion_plus_sigma(ra(t),za(t))
           enddo

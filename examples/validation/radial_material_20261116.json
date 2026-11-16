@@ -1,0 +1,466 @@
+﻿{
+    "parent_checkpoint":  "5fcf2e714163b1975623086cbb8ae513e00eca95",
+    "axial_nodes":  301,
+    "source_scope":  "One-sided complete material tensors plus common Gauss-point gyrotropic frame; common axis-regular flux background. PEC, curl-curl, warm auxiliaries, fixed current, density/temperature/scalar-flow inputs and fit unchanged.",
+    "solver_precision_controls":  {
+                                      "comparisons":  [
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@combined-Nr61-mminus",
+                                                              "after":  "rgrid-repair-20261116@aligned-Nr61-mminus",
+                                                              "full_E_relative_L2":  0.28253979227930504,
+                                                              "axis_Etheta_relative_L2":  0.0038112877911978455,
+                                                              "B_relative_L2":  0.0010361309843676554
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@residual-Nr61-mplus",
+                                                              "after":  "rgrid-repair-20261116@fieldnorm-Nr61-mplus",
+                                                              "full_E_relative_L2":  6.0876412927805646E-07,
+                                                              "axis_Etheta_relative_L2":  8.1054344146346535E-07,
+                                                              "B_relative_L2":  3.5530033945677341E-08
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@residual-Nr61-mminus",
+                                                              "after":  "rgrid-repair-20261116@fieldnorm-Nr61-mminus",
+                                                              "full_E_relative_L2":  6.247202323265719E-07,
+                                                              "axis_Etheta_relative_L2":  5.063669749417399E-06,
+                                                              "B_relative_L2":  3.9983910411560438E-08
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@aligned-Nr61-mminus",
+                                                              "after":  "rgrid-repair-20261116@aligned-Nr181-mminus",
+                                                              "full_E_relative_L2":  1.542288656441349,
+                                                              "axis_Etheta_relative_L2":  0.12088042533686677,
+                                                              "B_relative_L2":  0.09569957111254118
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@aligned-Nr61-mplus",
+                                                              "after":  "rgrid-repair-20261116@aligned-Nr181-mplus",
+                                                              "full_E_relative_L2":  1.6778489650363517,
+                                                              "axis_Etheta_relative_L2":  0.06058320773552637,
+                                                              "B_relative_L2":  0.0938462912771019
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@aligned-Nr61-mplus",
+                                                              "after":  "rgrid-repair-20261116@residual-Nr61-mplus",
+                                                              "full_E_relative_L2":  5.5973073386210506E-07,
+                                                              "axis_Etheta_relative_L2":  6.2712324614495046E-07,
+                                                              "B_relative_L2":  8.3860518212640287E-08
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@aligned-Nr181-mminus",
+                                                              "after":  "rgrid-repair-20261116@fieldnorm-Nr181-mminus",
+                                                              "full_E_relative_L2":  1.7184725853881741E-06,
+                                                              "axis_Etheta_relative_L2":  4.4687668448659252E-05,
+                                                              "B_relative_L2":  3.0383005951558282E-08
+                                                          },
+                                                          {
+                                                              "before":  "rgrid-repair-20261116@aligned-Nr61-mminus",
+                                                              "after":  "rgrid-repair-20261116@residual-Nr61-mminus",
+                                                              "full_E_relative_L2":  4.0379379621598826E-07,
+                                                              "axis_Etheta_relative_L2":  5.076017266816012E-06,
+                                                              "B_relative_L2":  3.0222502984881483E-08
+                                                          }
+                                                      ],
+                                      "conclusion":  "Independent stricter residual and field-norm controls change the fields by far less than radial refinement. They exclude early iterative stopping as the explanation at tested Nr61/181.",
+                                      "source":  "control_reports_0300.zip; immutable complete JSON reports and regression records."
+                                  },
+    "frozen_resource_root":  "D:/Data/resource/vasimr_radial_repair_20261116",
+    "source_files":  [
+                         {
+                             "path":  "src/hypic.f90",
+                             "previous_sha256":  "c22d649b11100aaea84f7ac927dab09e0c5ae538eee9541d789ba5708e61f257",
+                             "sha256":  "8b637b18923d6f83a72a9d6ef97ae38450be3c91dccb0a44c61474fe32f8c7e9"
+                         },
+                         {
+                             "path":  "src/fun_fdfd.f90",
+                             "previous_sha256":  "0d5e5b041cf1a48413f444a2b21df6b6f8ab04a3d0f1b13e14b325754bdbca6b",
+                             "sha256":  "2f124e2ff26bd43e245528c7c6eccbe97dc3efed98be4bb57602cba7cb243e8c"
+                         }
+                     ],
+    "background_definition":  {
+                                  "original_B0_sha256":  "ac87350ca80b6719d0ed5eba1ad8357a9a8ce53a97a2f6fb6474f4c5ee81988b",
+                                  "levels":  [
+                                                 {
+                                                     "nr":  61,
+                                                     "path":  "D:/Data/resource/vasimr_radial_repair_20261116/inputs/B0_flux_Nr61.dat",
+                                                     "sha256":  "88054485d13f1fb1ba134fffbbdc1417e1386aaae664f3d05f2a2c84f6ef5efd",
+                                                     "max_Bz_difference_from_original_table_T":  0.0,
+                                                     "reference_interpolant_Bz_serialization_error_T":  1.3322676295501878E-15,
+                                                     "Br_first_cell_slope_raw_at_z0p25_Tpm":  4.874,
+                                                     "relative_full_B_change_cylindrical_L2":  0.010087100624000804,
+                                                     "relative_core_B_change_cylindrical_L2":  0.0017630328805297612
+                                                 },
+                                                 {
+                                                     "nr":  121,
+                                                     "path":  "D:/Data/resource/vasimr_radial_repair_20261116/inputs/B0_flux_Nr121.dat",
+                                                     "sha256":  "1284b32bd4e2ab103d84c07c59843ea31b19d5dbc4fe1d1876d0246cbe99941d",
+                                                     "max_Bz_difference_from_original_table_T":  0.0,
+                                                     "reference_interpolant_Bz_serialization_error_T":  5.0000000001659828E-05,
+                                                     "Br_first_cell_slope_raw_at_z0p25_Tpm":  4.87384,
+                                                     "relative_full_B_change_cylindrical_L2":  0.010042668236265938,
+                                                     "relative_core_B_change_cylindrical_L2":  0.001745547652683778
+                                                 },
+                                                 {
+                                                     "nr":  181,
+                                                     "path":  "D:/Data/resource/vasimr_radial_repair_20261116/inputs/B0_flux_Nr181.dat",
+                                                     "sha256":  "9b13dba38d65b6df4ab5cfe3fbcb5f2d087fdeab1182adf9eff089c3934fc656",
+                                                     "max_Bz_difference_from_original_table_T":  0.0,
+                                                     "reference_interpolant_Bz_serialization_error_T":  0.0,
+                                                     "Br_first_cell_slope_raw_at_z0p25_Tpm":  4.8738,
+                                                     "relative_full_B_change_cylindrical_L2":  0.010028404407362431,
+                                                     "relative_core_B_change_cylindrical_L2":  0.0017431837711325345
+                                                 },
+                                                 {
+                                                     "nr":  241,
+                                                     "path":  "D:/Data/resource/vasimr_radial_repair_20261116/inputs/B0_flux_Nr241.dat",
+                                                     "sha256":  "aa5b9935e1c4df0f65ea838693c36fa0ed23ddacb74947ebe2c21da874b34a9d",
+                                                     "max_Bz_difference_from_original_table_T":  0.0,
+                                                     "reference_interpolant_Bz_serialization_error_T":  5.0000000001659828E-05,
+                                                     "Br_first_cell_slope_raw_at_z0p25_Tpm":  4.87392,
+                                                     "relative_full_B_change_cylindrical_L2":  0.010020641114640148,
+                                                     "relative_core_B_change_cylindrical_L2":  0.0017376755566696712
+                                                 },
+                                                 {
+                                                     "nr":  301,
+                                                     "path":  "D:/Data/resource/vasimr_radial_repair_20261116/inputs/B0_flux_Nr301.dat",
+                                                     "sha256":  "5bdc1749099ee91880b23caec984287b7149f9e883a4bc81033d8001a02ecca8",
+                                                     "max_Bz_difference_from_original_table_T":  0.0,
+                                                     "reference_interpolant_Bz_serialization_error_T":  4.3999999999932982E-05,
+                                                     "Br_first_cell_slope_raw_at_z0p25_Tpm":  4.8738,
+                                                     "relative_full_B_change_cylindrical_L2":  0.0100162693742525,
+                                                     "relative_core_B_change_cylindrical_L2":  0.0017362787133901932
+                                                 }
+                                             ],
+                                  "definition":  "psi(r,z)=integral_0^r s*Bz(s,z) ds; Bz fixed by the original 181-node radial-linear interpolant and shape-preserving C1 PCHIP in z; Br=-psi_z/r, Br(0)=0. No grid-dependent transition or fitted smoothing width. Bz at the original nodes is retained.",
+                                  "regularity":  "Original Bz is radially constant in its first source interval. Thus Br=-r*d_z Bz(0,z)/2 there, with an h-independent slope; div B=0 analytically for the common flux interpolant.",
+                                  "changed_quantity":  "Br is reconstructed throughout the domain; this is explicitly a background-reconstruction control, not an intervention confined to one axis node.",
+                                  "axis_slope_raw_Tpm":  4.873846153846201,
+                                  "serialization":  "Same existing fixed-width E12.4 input format. Frozen Bz values are copied exactly on every grid, preserving historical half-way rounding choices. Only Br is changed; interpolation/serialization error is reported separately.",
+                                  "references":  [
+                                                     "https://jopss.jaea.go.jp/pdfdata/JAERI-Research-2003-028.pdf",
+                                                     "https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html"
+                                                 ]
+                              },
+    "modes":  [
+                  -1,
+                  1
+              ],
+    "last_grid_pair":  {
+                           "from_nr":  241,
+                           "to_nr":  301,
+                           "mode_minus":  {
+                                              "full_box":  {
+                                                               "all_complex_E_relative_L2":  0.12752841324370576,
+                                                               "complex_Etheta_relative_L2":  0.03952610793552858,
+                                                               "componentwise_relative_L2":  [
+                                                                                                 0.13544546867304355,
+                                                                                                 0.03952610793552858,
+                                                                                                 0.1286403088777259
+                                                                                             ],
+                                                               "all_complex_B_relative_L2":  0.03297980979998035
+                                                           },
+                                              "plasma":  {
+                                                             "all_complex_E_relative_L2":  0.13907039133050159,
+                                                             "complex_Etheta_relative_L2":  0.026334258484169534,
+                                                             "componentwise_relative_L2":  [
+                                                                                               0.15150523286709033,
+                                                                                               0.026334258484169534,
+                                                                                               0.1296314401342551
+                                                                                           ],
+                                                             "all_complex_B_relative_L2":  0.012716260040946675
+                                                         },
+                                              "density_weighted_plasma":  {
+                                                                              "all_complex_E_relative_L2":  0.03280265550703298,
+                                                                              "complex_Etheta_relative_L2":  0.002790822343532686,
+                                                                              "componentwise_relative_L2":  [
+                                                                                                                0.036939028342009184,
+                                                                                                                0.002790822343532686,
+                                                                                                                0.010696508056063491
+                                                                                                            ],
+                                                                              "all_complex_B_relative_L2":  0.013788415514314442
+                                                                          },
+                                              "near_axis":  {
+                                                                "all_complex_E_relative_L2":  0.0487418215618466,
+                                                                "complex_Etheta_relative_L2":  0.012368746864766184,
+                                                                "componentwise_relative_L2":  [
+                                                                                                  0.0632485934844125,
+                                                                                                  0.012368746864766184,
+                                                                                                  0.0166314270504821
+                                                                                              ],
+                                                                "all_complex_B_relative_L2":  0.014611422285288701
+                                                            },
+                                              "downstream_wall":  {
+                                                                      "all_complex_E_relative_L2":  0.13202062545141946,
+                                                                      "complex_Etheta_relative_L2":  0.12185847515796623,
+                                                                      "componentwise_relative_L2":  [
+                                                                                                        0.13097968925908338,
+                                                                                                        0.12185847515796623,
+                                                                                                        0.14152455392074054
+                                                                                                    ],
+                                                                      "all_complex_B_relative_L2":  0.003141115909520479
+                                                                  },
+                                              "axis_complex_Etheta_relative_L2":  0.07973882397794609
+                                          },
+                           "mode_plus":  {
+                                             "full_box":  {
+                                                              "all_complex_E_relative_L2":  0.16127112582360717,
+                                                              "complex_Etheta_relative_L2":  0.020375596151302123,
+                                                              "componentwise_relative_L2":  [
+                                                                                                0.18548651589962561,
+                                                                                                0.020375596151302123,
+                                                                                                0.30660592399183134
+                                                                                            ],
+                                                              "all_complex_B_relative_L2":  0.032036570009599134
+                                                          },
+                                             "plasma":  {
+                                                            "all_complex_E_relative_L2":  0.13722066671046892,
+                                                            "complex_Etheta_relative_L2":  0.020994361020278997,
+                                                            "componentwise_relative_L2":  [
+                                                                                              0.14896707364642103,
+                                                                                              0.020994361020278997,
+                                                                                              0.3355492008600958
+                                                                                          ],
+                                                            "all_complex_B_relative_L2":  0.012342078774689626
+                                                        },
+                                             "density_weighted_plasma":  {
+                                                                             "all_complex_E_relative_L2":  0.019877922313296506,
+                                                                             "complex_Etheta_relative_L2":  0.004498013962602889,
+                                                                             "componentwise_relative_L2":  [
+                                                                                                               0.027293262779842384,
+                                                                                                               0.004498013962602889,
+                                                                                                               0.014916390269661095
+                                                                                                           ],
+                                                                             "all_complex_B_relative_L2":  0.01002895689900149
+                                                                         },
+                                             "near_axis":  {
+                                                               "all_complex_E_relative_L2":  0.0071900909315560325,
+                                                               "complex_Etheta_relative_L2":  0.004492324377022588,
+                                                               "componentwise_relative_L2":  [
+                                                                                                 0.009190322303653832,
+                                                                                                 0.004492324377022588,
+                                                                                                 0.006227548452462023
+                                                                                             ],
+                                                               "all_complex_B_relative_L2":  0.009781037237212438
+                                                           },
+                                             "downstream_wall":  {
+                                                                     "all_complex_E_relative_L2":  0.36675855452935546,
+                                                                     "complex_Etheta_relative_L2":  0.37699429954425123,
+                                                                     "componentwise_relative_L2":  [
+                                                                                                       0.3666290379000484,
+                                                                                                       0.37699429954425123,
+                                                                                                       0.36790565338187275
+                                                                                                   ],
+                                                                     "all_complex_B_relative_L2":  0.0037986946356942984
+                                                                 },
+                                             "axis_complex_Etheta_relative_L2":  0.005393705225926065
+                                         },
+                           "deposition":  {
+                                              "ion":  {
+                                                          "signed_cell_average_relative_L2":  0.025280026241283882,
+                                                          "signed_cell_average_relative_L1":  0.025654664881617,
+                                                          "signed_axial_line_relative_L2":  0.0013590709618725573
+                                                      },
+                                              "electron":  {
+                                                               "signed_cell_average_relative_L2":  0.08780709359116354,
+                                                               "signed_cell_average_relative_L1":  0.03450800881267067,
+                                                               "signed_axial_line_relative_L2":  0.0032370870247207468
+                                                           }
+                                          },
+                           "power_relative_change":  {
+                                                         "source_W":  -0.0013895260763006068,
+                                                         "ion_W":  -0.0009707894126990135,
+                                                         "electron_W":  -0.001997696966623108
+                                                     }
+                       },
+    "grid_independence_claim":  "Report field and signed-work changes separately; passing native gates does not certify grid independence.",
+    "diagnostic_exe_sha256":  "553220d335b2a6257e4d9c710c4449112a0a29b609e225ce38779c812e8f0d64",
+    "validation_status":  "PASSED_NATIVE_GATES_AND_ARCHIVE_INVARIANTS",
+    "material_invariants":  {
+                                "constant_direction_relative_error":  1.1248130091825391E-16,
+                                "old_parallel_leak_relative":  0.02342653138772636,
+                                "aligned_parallel_leak_relative":  5.0371164782124973E-18,
+                                "removed_ion_plus_relative_error":  3.0309124748463895E-17
+                            },
+    "historical_selector_regression":  [
+                                           {
+                                               "sha256":  "d014fcf0a14327276a7f1c9276e66d0a7d77d92833a5f2a9ec81a66e5e5566af",
+                                               "identical":  true,
+                                               "file":  "compatible_fields_m-1.bin"
+                                           },
+                                           {
+                                               "sha256":  "5c428f0dfcdc0b9a2856318bc705ca4c197c6b11b5ab16cb903f982d491b4a85",
+                                               "identical":  true,
+                                               "file":  "compatible_power_m-1.dat"
+                                           }
+                                       ],
+    "native_results":  [
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr61-mminus",
+                               "nr":  61,
+                               "mode":  -1,
+                               "source_W":  0.0915108780927789,
+                               "species_W":  [
+                                                 0.06543896769222589,
+                                                 0.0260719033737728
+                                             ],
+                               "linear_residual":  5.0556605262230294E-08,
+                               "relative_power_gap":  7.6786283332614093E-08,
+                               "PEC_error":  0.0,
+                               "pole_error":  2.2247786310271853E-16,
+                               "negative_ion_work_W":  -0.004451220902738843,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr61-mplus",
+                               "nr":  61,
+                               "mode":  1,
+                               "source_W":  0.0296457366296094,
+                               "species_W":  [
+                                                 0.00538600813343874,
+                                                 0.02425972338703729
+                                             ],
+                               "linear_residual":  8.1475353557280516E-08,
+                               "relative_power_gap":  1.72339565505794E-07,
+                               "PEC_error":  0.0,
+                               "pole_error":  1.776573666601473E-15,
+                               "negative_ion_work_W":  -0.0024272355859643073,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr121-mminus",
+                               "nr":  121,
+                               "mode":  -1,
+                               "source_W":  0.09042624242649991,
+                               "species_W":  [
+                                                 0.06485722060099774,
+                                                 0.025569019424262707
+                                             ],
+                               "linear_residual":  7.0751913216765326E-08,
+                               "relative_power_gap":  2.6554674758539521E-08,
+                               "PEC_error":  0.0,
+                               "pole_error":  3.6082248300317588E-16,
+                               "negative_ion_work_W":  -0.004402642586776782,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr121-mplus",
+                               "nr":  121,
+                               "mode":  1,
+                               "source_W":  0.028734647800700786,
+                               "species_W":  [
+                                                 0.005466310793491273,
+                                                 0.023268338529428743
+                                             ],
+                               "linear_residual":  9.4954320643860819E-08,
+                               "relative_power_gap":  5.2975044036244166E-08,
+                               "PEC_error":  0.0,
+                               "pole_error":  1.831026719408895E-15,
+                               "negative_ion_work_W":  -0.002414219129708379,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr181-mminus",
+                               "nr":  181,
+                               "mode":  -1,
+                               "source_W":  0.09002142232812622,
+                               "species_W":  [
+                                                 0.06461084824101589,
+                                                 0.02541057175592604
+                                             ],
+                               "linear_residual":  8.7752519952399883E-08,
+                               "relative_power_gap":  2.5895883900332742E-08,
+                               "PEC_error":  0.0,
+                               "pole_error":  5.7219584981527971E-16,
+                               "negative_ion_work_W":  -0.0043916460144913,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr181-mplus",
+                               "nr":  181,
+                               "mode":  1,
+                               "source_W":  0.02840264869088646,
+                               "species_W":  [
+                                                 0.005454825835733924,
+                                                 0.022947823133306098
+                                             ],
+                               "linear_residual":  9.7150584193643809E-08,
+                               "relative_power_gap":  9.79322605580079E-09,
+                               "PEC_error":  0.0,
+                               "pole_error":  1.7901808365247238E-15,
+                               "negative_ion_work_W":  -0.002421201831705328,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr241-mminus",
+                               "nr":  241,
+                               "mode":  -1,
+                               "source_W":  0.08999721697715694,
+                               "species_W":  [
+                                                 0.06459976725402454,
+                                                 0.025397453857700696
+                                             ],
+                               "linear_residual":  9.8498361901202781E-08,
+                               "relative_power_gap":  4.5941068222287891E-08,
+                               "PEC_error":  0.0,
+                               "pole_error":  1.1105699151271774E-15,
+                               "negative_ion_work_W":  -0.004400209736818752,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr241-mplus",
+                               "nr":  241,
+                               "mode":  1,
+                               "source_W":  0.02827968521080006,
+                               "species_W":  [
+                                                 0.005443380786874784,
+                                                 0.022836304496287645
+                                             ],
+                               "linear_residual":  9.8244347891398936E-08,
+                               "relative_power_gap":  2.5588109991058398E-09,
+                               "PEC_error":  0.0,
+                               "pole_error":  1.7901808365247238E-15,
+                               "negative_ion_work_W":  -0.0024328295412074066,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr301-mminus",
+                               "nr":  301,
+                               "mode":  -1,
+                               "source_W":  0.08992256235048261,
+                               "species_W":  [
+                                                 0.06454625444542195,
+                                                 0.025376307420684956
+                                             ],
+                               "linear_residual":  9.7157518310105314E-08,
+                               "relative_power_gap":  5.3865870094234735E-09,
+                               "PEC_error":  0.0,
+                               "pole_error":  2.2039045623040502E-15,
+                               "negative_ion_work_W":  -0.004401915755703562,
+                               "negative_electron_work_W":  0.0
+                           },
+                           {
+                               "id":  "rgrid-repair-20261116@aligned-Nr301-mplus",
+                               "nr":  301,
+                               "mode":  1,
+                               "source_W":  0.028189990997660154,
+                               "species_W":  [
+                                                 0.005428896448927167,
+                                                 0.022761094500550787
+                                             ],
+                               "linear_residual":  9.6323129520366525E-08,
+                               "relative_power_gap":  1.7091953412943451E-09,
+                               "PEC_error":  0.0,
+                               "pole_error":  3.9983445677392E-15,
+                               "negative_ion_work_W":  -0.002436725944370783,
+                               "negative_electron_work_W":  0.0
+                           }
+                       ],
+    "radial_nodes":  [
+                         61,
+                         121,
+                         181,
+                         241,
+                         301
+                     ],
+    "schema":  "RADIAL_MATERIAL_VALIDATION_V1"
+}

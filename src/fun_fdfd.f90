@@ -640,6 +640,12 @@ subroutine find_Dielectric_tensor
                 vi=0.0d0
             endif
 
+            ! Level 3 temporarily selects cold model 1 for its base tensor.
+            ! Honor the electron switch there without changing ion collisions
+            ! or the archived cold/Level-0 paths.
+            if(iswitch_dielectric==1.and.solverType==1.and.quanboPhysicsLevel==3 &
+                .and.iswitch_fdfd_electron_collisions==0)ve=0.0d0
+
             b0r=b0_DC(ir,iz,1)
             b0z=b0_DC(ir,iz,3)
             b0_abs=b0_DC(ir,iz,4)

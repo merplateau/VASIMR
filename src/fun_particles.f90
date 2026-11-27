@@ -674,6 +674,12 @@ subroutine mover
         error stop 71
     endif
     particle_rf_work_tol=particle_rf_work_tol+work_rf_step
+    if(rf_pic_coupling.and.state_power_on_off/=0d0)then
+        if(rf_pic_interval_steps==0)rf_pic_work_first_step=it
+        rf_pic_work_last_step=it
+        rf_pic_interval_steps=rf_pic_interval_steps+1
+        rf_pic_interval_work=rf_pic_interval_work+work_rf_step
+    endif
     particle_es_work_tol=particle_es_work_tol+work_es_step
     particle_numerical_work_tol=particle_numerical_work_tol+work_numerical_step
     call find_func_cputime_2_of_2(func_time(4))  !-----2/2
@@ -2453,6 +2459,7 @@ subroutine find_power
         endif
         particle_power_sample_t=t
 
+        if(rf_pic_coupling)call record_pic_energy_window(power_window,Ek_inject_interval_joules)
         Ek_total_last_joules = Ek_total_current_joules
 
         num_loss=1e-2
@@ -2584,9 +2591,17 @@ subroutine accumulateStatisticBeforeFDFD
         t_depo=0.0d0
         n_depo=0.0d0
         n_eff_depo=0.0d0
+        if(rf_pic_coupling)then
+            rf_pic_density_sum=0d0
+            rf_pic_te_sum=0d0
+        endif
     endif
 
     call findStatistic
+    if(rf_pic_coupling.and.statistic_trigger==1)then
+        rf_pic_density_sum=rf_pic_density_sum+n_macro*density_2D
+        rf_pic_te_sum=rf_pic_te_sum+te_2D
+    endif
 end subroutine accumulateStatisticBeforeFDFD
 
 
@@ -2641,6 +2656,7 @@ subroutine prepareStatisticForFDFD
         statistic_ready=1
     endif
 
+    if(rf_pic_coupling)rf_pic_samples=statistic_acc_number
     statistic_trigger=0
     statistic_acc_number=0
 end subroutine prepareStatisticForFDFD

@@ -1,0 +1,50 @@
+# Online VASIMR RF–PIC cases
+
+All cases select only m=-1. Online decks retain the finite-flow `6.0.31@9`
+magnetic/antenna/injection inputs and use the compatible cell-material PEC
+operator. The full-size inlet is at -0.07 m, one node downstream of the field
+maximum at -0.0733333333 m. The coarse 61×101 smoke cases use every third
+magnetic node and the reference physical scale. Their inlet at -0.06 m is one
+coarse node downstream of the sampled maximum at -0.07 m. The 181×301 cases use the
+separately audited J=8, NH=10 response fit over [2,1000] m⁻¹. The spectral gate
+remains 0.8. On this discrete path the historical narrow fit failed that gate
+on the full mesh in `6.1.39@1`.
+
+| Case | Purpose |
+|---|---|
+| `6.1.43@1` | Online smoke, cold startup followed by Level 3 |
+| `6.1.43@2` | Same smoke geometry, always cold |
+| `6.1.43@3` | Full-size online PIC–Level 3, 65 RF periods |
+| `6.1.43@4` | Same full-size PIC conditions, always cold |
+| `6.1.43@5` | Frozen-background Level 3 field-only regression |
+
+Online Level 3 selects the cold Maxwell response for the initial solve. The
+normal RF gate and refresh schedule still apply. A completed one-period
+statistical sample must pass the existing effective population threshold and
+provide positive finite temperatures plus finite signed flow. The first
+interior PIC plane must have at least two accepted nodes, with support within
+three radial nodes of the axis. A rejected window holds the installed field
+and reports its sample and support counts. The cold control opts into the same
+RF background construction with `quanboPicColdControl=1` at Level 0.
+
+Density and electron temperature are averaged from the PIC density closure
+at the same sampling steps. Those density fields are evaluated by the mover
+on its pre-advance state, and the ion velocity moments use the corresponding
+step endpoints. Downstream densities and valid ion moments pass through.
+The RF-only U/T closure fills insufficient nodes by linear interpolation over
+accepted radii, with one-sided values at endpoints. Entire unsampled planes use
+the closest supported axial plane. The raw PIC arrays remain available and
+unmodified. Across the inlet, the RF background is mapped from the first
+interior plane with the trapezoidal poloidal flux integral. The density scales
+with |B|. The small mapped wall-side segment outside the anchor plasma uses a
+one-sided log-density slope and endpoint moments. The number of such nodes is
+recorded. A nonmonotone flux interval or undefined match fails explicitly.
+
+`1rf_pic_refresh.dat` records actual solve numbers and exact sample endpoints.
+`rf_pic_background_m-1_solve*.bin` contains int32 `nr,nz,anchor,samples`, followed
+by float64 r, z, raw and applied arrays `(nr,nz,5)` in the order n, U, Tparallel,
+Tperp, Te, and the original effective count. Field/deposition audit filenames
+carry the same per-case solve ID. The original mover accumulates Lorentz RF
+work by field ID in `1rf_pic_applied.dat` and PIC energy channels by power
+window in `1rf_pic_energy.dat`. The solver's signed frequency-domain species
+deposition does not contribute a particle heat source.

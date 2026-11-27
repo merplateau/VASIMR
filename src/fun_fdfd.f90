@@ -11,7 +11,7 @@ subroutine fdfd_ini
         & iswitch_vacum_dielectric_type, &
         & solverType, &
         & fdfdConservativeInterface, region9AuditVariant, region9CutCellInterface, region9CellAxisConsistent, &
-        & quanboPhysicsLevel, &
+        & quanboPhysicsLevel, quanboPicColdControl, &
         & quanboFullAccess, &
         & quanboOpenBoundary, &
         & quanboPmlCells, &
@@ -49,6 +49,7 @@ subroutine fdfd_ini
     region9CellAxisConsistent=0
     fdfdConservativeInterface=0
     quanboPhysicsLevel=0
+    quanboPicColdControl=0
     quanboFullAccess=0
     quanboOpenBoundary=0
     quanboPmlCells=12
@@ -238,6 +239,23 @@ subroutine fdfd_ini
         quanboAssumeZeroParallelFlow==0))then
         write(*,*) 'FATAL ERROR: required PIC ion closure needs Level 2, statistical U/T, and flow enabled.'
         error stop 71
+    endif
+
+    if(quanboPicColdControl<0.or.quanboPicColdControl>1)error stop 252
+    rf_pic_coupling=iswitch_rf_solver==1.and.solverType==1.and. &
+        (quanboPhysicsLevel==3.or.quanboPicColdControl==1).and. &
+        dev_Only4CalE==0.and.dev_Only4CalMag==0.and.dev_only_replay==0.and.iswitch_frozen_field==0
+    if(quanboPicColdControl==1.and.(.not.rf_pic_coupling.or.quanboPhysicsLevel/=0))then
+        write(*,*)'FATAL: quanboPicColdControl requires online PIC with Level 0.'
+        error stop 252
+    endif
+    if(rf_pic_coupling)then
+        if(iswitch_RF2/=0.or.iswitch_analytic_profile/=0.or.dev_fdfd_moment_override/=0.or. &
+            len_trim(dev_rf_jz_snapshot)/=0.or.fdfdConservativeInterface==3.or. &
+            iswitch_T_closure_type/=2.or.iswitch_v_closure_type/=2)then
+            write(*,*)'FATAL: online cold/kinetic coupling requires a live single RF tone and statistical U/T.'
+            error stop 252
+        endif
     endif
 
     !switch_plasma_vacuum_boundary=43 !switch boundary of plasma-vacuum rp; 0:nothing more; 1:tangent continuous ;2:tangent continuous + Div(E)=0(vacuum);
@@ -548,6 +566,8 @@ subroutine find_Dielectric_tensor
         ni_in_FDFD(:,1:iz_inject_plane)=ni_read(:,1:iz_inject_plane)
     endif
 
+    if(rf_pic_coupling)ni_in_FDFD=rf_pic_background(:,:,rf_n)
+
     coeff_ompe2= qe_abs*qe_abs/(epson0*me)
     coeff_ompi2= qi*qi/(epson0*mi)
     !mei=me/mp
@@ -627,6 +647,7 @@ subroutine find_Dielectric_tensor
                 if(iswitch_analytic_profile==3 .and. iz<=iz_inject_plane) &
                     te_collision=(tell_uni+2.0d0*t2pp_uni)/3.0d0
             endif
+            if(rf_pic_coupling)te_collision=rf_pic_background(ir,iz,rf_te)
             call find_ve_vi(te_collision,ve,vi)
 
             ! Warm-ion closures are collisionless.  The cold-electron part of
@@ -643,7 +664,7 @@ subroutine find_Dielectric_tensor
             ! Level 3 temporarily selects cold model 1 for its base tensor.
             ! Honor the electron switch there without changing ion collisions
             ! or the archived cold/Level-0 paths.
-            if(iswitch_dielectric==1.and.solverType==1.and.quanboPhysicsLevel==3 &
+            if(iswitch_dielectric==1.and.solverType==1.and.(quanboPhysicsLevel==3.or.rf_pic_coupling) &
                 .and.iswitch_fdfd_electron_collisions==0)ve=0.0d0
 
             b0r=b0_DC(ir,iz,1)
@@ -3086,7 +3107,7 @@ subroutine rf_record_conservative_balance
             *plasma_node_rz_weight(nrp,iz_local)
     enddo
     closure=psource-sum(ptotal_species)
-    write(mode_text,'(i0)')m
+    mode_text=rf_solve_file_label(m)
     open(newunit=unit_id,file=trim(outputDir)//'rf_conservative_balance_m'//trim(mode_text)//'.dat',status='replace')
     write(unit_id,'(a,es25.16e3)')'current_peak_A=',i_now
     write(unit_id,'(a,es25.16e3)')'source_work_W=',psource*scale
@@ -3950,7 +3971,7 @@ subroutine record_region9_audit
         enddo
       enddo
     enddo
-    write(audit_mode,'(i0)')m
+    audit_mode=rf_solve_file_label(m)
     open(newunit=audit_u,file=trim(outputDir)//'region9_audit_m'//trim(audit_mode)//'.bin', &
       access='stream',form='unformatted',status='new')
     write(audit_u)nr,nz,m,region9AuditVariant,A_helicon.nzmax
@@ -3979,7 +4000,7 @@ subroutine record_region9_vacuum_operator
     saved_probe=rf_material_vacuum_probe;rf_material_vacuum_probe=.true.
     call set_A
     rf_material_vacuum_probe=saved_probe
-    write(audit_mode,'(i0)')m
+    audit_mode=rf_solve_file_label(m)
     open(newunit=audit_u,file=trim(outputDir)//'region9_vacuum_operator_m'//trim(audit_mode)//'.bin', &
       access='stream',form='unformatted',status='new')
     write(audit_u)nr,nz,m,region9AuditVariant,A_helicon.nzmax
@@ -4736,7 +4757,8 @@ subroutine region9_device_audit(solution)
         quanboOpenBoundary,quanboPmlEffectiveCells,plasma_node_area,rf_e_mass,r,z,dr,dz,si_species, &
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
-        quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active,rf_ion_plus_sigma,rf_weak_eplus_active
+        quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active, &
+        rf_ion_plus_sigma,rf_weak_eplus_active,rf_solve_file_label
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
@@ -4822,7 +4844,7 @@ subroutine region9_device_audit(solution)
       flux_right=flux_right+pi/mu0*er_mass*real(er*conjg(b_m(rr,jr,2)),8)
     enddo
     pout=flux_right-flux_left
-    write(mode_str,'(i0)')m
+    mode_str=rf_solve_file_label(m)
     open(newunit=u,file=trim(outputDir)//'compatible_power_m'//trim(mode_str)//'.dat',status='new')
     write(u,'(a,i0)')'mode=',m
     write(u,'(a,es25.16e3)')'source_W=',psource
@@ -4998,7 +5020,7 @@ end subroutine
 ! No auxiliary elimination approximation and no preconditioner are used.
 subroutine region9_device_direct(A,x,rhs)
     use types,only:sparse_complex
-    use the_whole_varibles,only:outputDir,m,quanboGmresTolerance,fdfd_relative_residual_max
+    use the_whole_varibles,only:outputDir,m,quanboGmresTolerance,fdfd_relative_residual_max,rf_solve_file_label
     use ifport,only:setenvqq
     implicit none
     type(sparse_complex),intent(inout)::A
@@ -5032,7 +5054,7 @@ subroutine region9_device_direct(A,x,rhs)
     ! summed matrix from the solved CSR after PARDISO releases its factors.
     deallocate(A.row,A.col,A.val)
     allocate(A.row(1),A.col(1),A.val(1));A.row=0;A.col=0;A.val=0d0;A.nzmax=0
-    write(mode_str,'(i0)')m
+    mode_str=rf_solve_file_label(m)
     prefix=trim(outputDir)//'direct_m'//trim(mode_str)
     env_ok=setenvqq('MKL_PARDISO_OOC_FILE_NAME='//trim(prefix))
     if(.not.env_ok)error stop 217
@@ -5311,7 +5333,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
         m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface, &
         rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int,rf_weak_eplus_active, &
-        rf_cell_material_active,rf_cell_species_sigma
+        rf_cell_material_active,rf_cell_species_sigma,rf_solve_file_label
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
@@ -5389,7 +5411,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
       node_species(:,:,1)=node_species(:,:,1)+sum(ion_component,dim=3)
       node_component=node_component+ion_component
       if(write_output)then
-        write(mode_text,'(i0)')m
+        mode_text=rf_solve_file_label(m)
         open(newunit=u,file=trim(outputDir)//'material_cold_plus_node_m'//trim(mode_text)//'.bin', &
           access='stream',form='unformatted',status='new')
         write(u)nr,nz,m
@@ -5403,7 +5425,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
       node_component=node_component+ion_component
     endif
     if(write_output)then
-      write(mode_text,'(i0)')m
+      mode_text=rf_solve_file_label(m)
       open(newunit=u,file=trim(outputDir)//'material_cell_gauss_m'//trim(mode_text)//'.bin', &
         access='stream',form='unformatted',status='new')
       write(u)nr,nz,m,4

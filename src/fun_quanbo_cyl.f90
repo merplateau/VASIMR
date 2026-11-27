@@ -478,6 +478,10 @@ subroutine quanbo_solve_linear_system(A,x_value,rhs_value)
         call get_environment_variable('VASIMR_DEPOSITION_ONLY_FIELD',response_path, &
             length=response_length,status=response_status)
         if(response_status==0.and.response_length>0)then
+            if(rf_pic_coupling)then
+                write(*,*)'FATAL: online RF/PIC requires a full-wave solve at each accepted refresh.'
+                error stop 252
+            endif
             call region9_response_from_field(A,x_value,rhs_value,response_path(1:response_length))
             return
         endif
@@ -3475,7 +3479,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
     call quanbo_read_paper_eplus_fit_file
     call quanbo_validate_paper_eplus_background
 
-    if(maxwellcount==0)then
+    if(maxwellcount==0.or.(rf_pic_coupling.and.rf_pic_level==0))then
         write(*,'(a,i0,a,i0,a)') 'QuanBO-CYL Level 3: paper E+ closure with J=', &
             quanbo_fit_state_count,', N_H=',quanbo_paper_helmholtz_count,'.'
         write(*,'(a,2es12.4,a,es12.4)') '  physical |k_parallel| band [1/m] = ', &
@@ -3710,9 +3714,9 @@ subroutine quanbo_validate_paper_eplus_background
             ! FindRegion is constructed later by the mode-specific Maxwell
             ! assembly; the geometry mask is already final here.
             if(.not.plasma_active_mask(node_ir,node_iz))cycle
-            t_parallel=t_depo(node_ir,node_iz,1)
-            t_perp=t_depo(node_ir,node_iz,2)
-            flow_speed=vl_closure_prev(node_ir,node_iz)
+            t_parallel=paper_ion_temperature(node_ir,node_iz,1)
+            t_perp=paper_ion_temperature(node_ir,node_iz,2)
+            flow_speed=paper_ion_flow(node_ir,node_iz)
             if(.not.ieee_is_finite(t_parallel) .or. .not.ieee_is_finite(t_perp) .or. &
                 .not.ieee_is_finite(flow_speed) .or. t_parallel<=0.0d0 .or. &
                 t_perp<=0.0d0)then
@@ -4231,9 +4235,9 @@ subroutine quanbo_assemble_paper_eplus_matrix
                 b_abs=b0_DC(node_ir,node_iz,4)
                 b_r=b0_DC(node_ir,node_iz,1)/b_abs
                 b_z=b0_DC(node_ir,node_iz,3)/b_abs
-                t_parallel=t_depo(node_ir,node_iz,1)
+                t_parallel=paper_ion_temperature(node_ir,node_iz,1)
                 thermal_speed=sqrt(2.0d0*qe_abs*t_parallel/mi)
-                flow_speed=vl_closure_prev(node_ir,node_iz)
+                flow_speed=paper_ion_flow(node_ir,node_iz)
                 delta_value=1.0d0-q_mass_i*b_abs/om
                 call setTriplet(auxiliary_row,auxiliary_row, &
                     dcmplx(delta_value,0.0d0)-pole_value*thermal_speed/om*alpha_sum, &
@@ -4354,9 +4358,9 @@ subroutine quanbo_assemble_paper_eplus_matrix
             b_abs=b0_DC(node_ir,node_iz,4)
             b_r=b0_DC(node_ir,node_iz,1)/b_abs
             b_z=b0_DC(node_ir,node_iz,3)/b_abs
-            t_parallel=t_depo(node_ir,node_iz,1)
-            t_perp=t_depo(node_ir,node_iz,2)
-            flow_speed=vl_closure_prev(node_ir,node_iz)
+            t_parallel=paper_ion_temperature(node_ir,node_iz,1)
+            t_perp=paper_ion_temperature(node_ir,node_iz,2)
+            flow_speed=paper_ion_flow(node_ir,node_iz)
             anisotropy=t_perp/t_parallel
             if(region9AuditVariant==7)then
                 call region9_device_eplus_trace(node_ir,node_iz,source_count,source_columns,source_weights)
@@ -4483,10 +4487,10 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
             b_abs=b0_DC(node_ir,node_iz,4)
             b_r=b0_DC(node_ir,node_iz,1)/b_abs
             b_z=b0_DC(node_ir,node_iz,3)/b_abs
-            t_parallel=t_depo(node_ir,node_iz,1)
-            t_perp=t_depo(node_ir,node_iz,2)
+            t_parallel=paper_ion_temperature(node_ir,node_iz,1)
+            t_perp=paper_ion_temperature(node_ir,node_iz,2)
             anisotropy=t_perp/t_parallel
-            flow_speed=vl_closure_prev(node_ir,node_iz)
+            flow_speed=paper_ion_flow(node_ir,node_iz)
             e_g=b_z*e_int(node_ir,node_iz,1)-b_r*e_int(node_ir,node_iz,3)
             e_plus=(e_g+i*e_int(node_ir,node_iz,2))*inverse_sqrt_two
 
@@ -4597,7 +4601,7 @@ subroutine quanbo_apply_paper_eplus_current_and_power(solution)
         enddo
     enddo
     if(region9CutCellInterface>=4.or.rf_cell_material_active())then
-      write(cell_mode,'(i0)')m
+      cell_mode=rf_solve_file_label(m)
       open(newunit=cell_u,file=trim(outputDir)//'material_warm_node_m'//trim(cell_mode)//'.bin', &
         access='stream',form='unformatted',status='new')
       write(cell_u)nr,nz,m
@@ -4869,10 +4873,10 @@ subroutine quanbo_conservative_schur_tensor(node_ir,node_iz,tensor_value)
     complex*16 :: sum_w,denominator,chi_estimate,chi_cold,uplus(3),delta_sigma
     b_abs=b0_DC(node_ir,node_iz,4)
     b_r=b0_DC(node_ir,node_iz,1)/b_abs;b_z=b0_DC(node_ir,node_iz,3)/b_abs
-    t_parallel=t_depo(node_ir,node_iz,1)
-    anisotropy=t_depo(node_ir,node_iz,2)/t_parallel
+    t_parallel=paper_ion_temperature(node_ir,node_iz,1)
+    anisotropy=paper_ion_temperature(node_ir,node_iz,2)/t_parallel
     thermal_speed=sqrt(2d0*qe_abs*t_parallel/mi)
-    flow_speed=vl_closure_prev(node_ir,node_iz)
+    flow_speed=paper_ion_flow(node_ir,node_iz)
     k_estimate=max(quanbo_fit_kappa_min,min(quanbo_fit_kappa_max,abs(k_constant)))
     response_scale=qi*qi*ni_in_FDFD(node_ir,node_iz)/(epson0*mi*om*om)
     c0=anisotropy+(1d0-anisotropy)*q_mass_i*b_abs/om
@@ -5120,7 +5124,8 @@ subroutine quanbo_regular_build
 end subroutine
 
 subroutine quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
- use the_whole_varibles,only:nz,b0_DC,t_depo,vl_closure_prev,qi,ni_in_FDFD,epson0,mi,om,si_species,i,rf_split_ion_plus_active
+ use the_whole_varibles,only:nz,b0_DC,paper_ion_temperature,paper_ion_flow,qi,ni_in_FDFD, &
+     epson0,mi,om,si_species,i,rf_split_ion_plus_active
  implicit none
  integer,intent(in)::node
  real*8,intent(out)::eta,anis,c0,flow,thermal
@@ -5130,9 +5135,9 @@ subroutine quanbo_regular_material(node,eta,anis,c0,flow,thermal,cold)
  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
  ba=b0_DC(rr,zz,4);br=b0_DC(rr,zz,1)/ba;bz=b0_DC(rr,zz,3)/ba
  eta=qi*qi*ni_in_FDFD(rr,zz)/(epson0*mi*om*om)
- anis=t_depo(rr,zz,2)/t_depo(rr,zz,1)
+ anis=paper_ion_temperature(rr,zz,2)/paper_ion_temperature(rr,zz,1)
  c0=anis+(1d0-anis)*qi*ba/(mi*om)
- flow=vl_closure_prev(rr,zz);thermal=sqrt(2d0*abs(qi)*t_depo(rr,zz,1)/mi)
+ flow=paper_ion_flow(rr,zz);thermal=sqrt(2d0*abs(qi)*paper_ion_temperature(rr,zz,1)/mi)
  cold=(i*si_species(rr,zz,1,2,2)+bz*si_species(rr,zz,1,1,2)-br*si_species(rr,zz,1,3,2))/(epson0*om)
  if(rf_split_ion_plus_active())cold=0d0
 
@@ -5259,6 +5264,7 @@ end subroutine
 subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
  use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,pi,epson0,om,mu0,i_now, &
  plasma_node_rz_weight,outputDir,m,rf_weak_eplus_active
+ use the_whole_varibles,only:rf_solve_file_label
  use quanbo_regular_weak_state
  implicit none
  complex*16,intent(in)::solution(*),q(nr*nz)
@@ -5331,7 +5337,7 @@ subroutine quanbo_regular_integrate(solution,q,component,power,write_output)
  enddo
  regular_warm_density=sum(component,dim=3)
  if(write_output)then
-  write(mt,'(i0)')m
+  mt=rf_solve_file_label(m)
   open(newunit=u,file=trim(outputDir)//'material_regular_warm_gauss_m'//trim(mt)//'.bin', &
    access='stream',form='unformatted',status='new')
   write(u)nr,nz,m,nquad
@@ -5350,6 +5356,7 @@ subroutine quanbo_apply_regular_eplus(solution)
  use the_whole_varibles,only:nr,nz,nth,th,im,jp_m,jp_record,jp_AC,power_depo_rthz, &
  power_depo_species_m,power_depo_2D,m,outputDir,quanbo_delta_current_peak,quanbo_paper_axis_delta_power, &
  plasma_node_rz_weight,quanbo_fit_state_count,quanbo_paper_helmholtz_count
+ use the_whole_varibles,only:rf_solve_file_label
  use quanbo_regular_weak_state
  implicit none
  complex*16,intent(in)::solution(*)
@@ -5374,7 +5381,7 @@ subroutine quanbo_apply_regular_eplus(solution)
   quanbo_paper_axis_delta_power=quanbo_paper_axis_delta_power &
    +regular_warm_density(1,zz)*plasma_node_rz_weight(1,zz)
  enddo
- write(mt,'(i0)')m
+ mt=rf_solve_file_label(m)
  open(newunit=u,file=trim(outputDir)//'regular_channel_m'//trim(mt)//'.bin', &
   access='stream',form='unformatted',status='new')
  write(u)nr,nz,m,quanbo_fit_state_count,quanbo_paper_helmholtz_count
@@ -5506,3 +5513,233 @@ subroutine quanbo_regular_cold_work(component)
  enddo
  call quanbo_regular_integrate(v,q,component,power,.false.)
 end subroutine
+
+! Online RF/PIC coupling. No feedback is applied through the frequency-domain
+! power density: the particle mover uses the solved Lorentz field as before.
+subroutine refresh_pic_rf(startup)
+    use the_whole_varibles, module_count => count
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    logical,intent(in) :: startup
+    real*8 :: raw(nr,nz,5), background(nr,nz,5), means(5), weight(nr,nz), volume(nr,nz)
+    logical :: valid(nr,nz), anchors_ok, mapped
+    integer :: anchor, requested_level, effective_level, last_sample, extrapolated, u
+    integer :: rr,zz,j,k,left,right,first,last, support(nz)
+    real*8 :: fraction, total_weight
+    character(32) :: label
+
+    anchor=iz_inject_plane+1
+    if(anchor>=nz)error stop 253
+    raw=0d0
+    raw(:,:,rf_n)=ni
+    raw(:,:,rf_te)=te_in_FDFD
+    valid=.false.
+    extrapolated=0
+    if(startup)then
+        allocate(rf_pic_background(nr,nz,5),rf_pic_density_sum(nr,nz),rf_pic_te_sum(nr,nz))
+        rf_pic_samples=0
+        raw(:,:,rf_u)=vl_in_FDFD
+        raw(:,:,rf_tpar)=till_uni
+        raw(:,:,rf_tperp)=tipp_uni
+        background=raw
+        open(newunit=u,file=trim(outputDir)//'1rf_pic_refresh.dat',status='new')
+        write(u,'(a)')'# time_s step solve level samples first_sample last_sample anchor_index '// &
+            'valid_total valid_anchor rf_tail_moments flux_edge_nodes used n_m3 U_mps Tpar_eV Tperp_eV Te_eV residual'
+        close(u)
+        last_sample=0
+    else
+        last_sample=it
+        if(i_switch_power_mode/=1)last_sample=it-1
+        if(statistic_ready==1.and.rf_pic_samples>0)then
+            raw(:,:,rf_n)=rf_pic_density_sum/dble(rf_pic_samples)
+            raw(:,:,rf_u)=nu_depo(:,:,6)
+            raw(:,:,rf_tpar:rf_tperp)=t_depo
+            raw(:,:,rf_te)=rf_pic_te_sum/dble(rf_pic_samples)
+        endif
+        valid=plasma_active_mask.and.n_eff_depo>=closure_min_effective_particles.and.n_depo>=1d-10 &
+            .and.all(ieee_is_finite(raw),dim=3).and.raw(:,:,rf_n)>0d0 &
+            .and.raw(:,:,rf_tpar)>0d0.and.raw(:,:,rf_tperp)>0d0.and.raw(:,:,rf_te)>0d0
+        valid(:,1:iz_inject_plane)=.false.
+        anchors_ok=count(valid(:,anchor))>=2.and.any(valid(1:min(3,nr),anchor))
+        if(statistic_ready/=1.or.rf_pic_samples/=steps_per_rf_period.or..not.anchors_ok)then
+            write(*,'(a,i0,a,i0,a,i0,a,i0)')'RF/PIC: holding field at step ',it, &
+                '; samples=',rf_pic_samples,', anchor support=',count(valid(:,anchor)),', level=',rf_pic_level
+            means=0d0
+            call log_refresh(0)
+            return
+        endif
+        background=raw
+        ! Fill only the RF U/T closure in underresolved bins using the nearest
+        ! sampled z plane and linear interpolation between its accepted radii.
+        ! At radial endpoints use the one-sided limit of the sampled interval.
+        ! The window density and all underlying PIC samples stay independent.
+        support=count(valid,dim=1)
+        do zz=anchor,nz
+            j=zz
+            if(support(j)==0)then
+                j=minloc(abs(z-z(zz)),dim=1,mask=support>0)
+            endif
+            first=findloc(valid(:,j),.true.,dim=1)
+            last=findloc(valid(:,j),.true.,dim=1,back=.true.)
+            left=first
+            right=first
+            do rr=1,nr_wall(zz)
+                if(valid(rr,zz))cycle
+                do while(right<last.and.right<rr)
+                    left=right
+                    k=findloc(valid(right+1:last,j),.true.,dim=1)
+                    right=right+k
+                enddo
+                fraction=0d0
+                if(left/=right)fraction=max(0d0,min(1d0,(r(rr)-r(left))/(r(right)-r(left))))
+                background(rr,zz,rf_u:rf_tperp)=(1d0-fraction)*raw(left,j,rf_u:rf_tperp) &
+                    +fraction*raw(right,j,rf_u:rf_tperp)
+            enddo
+        enddo
+    endif
+
+    if(any(.not.ieee_is_finite(raw(:,:,rf_n)).and.plasma_active_mask))error stop 253
+    if(any(raw(:,:,rf_n)<0d0.and.plasma_active_mask))error stop 253
+    call extend_pic_rf(background,anchor,extrapolated,mapped)
+    if(.not.mapped)then
+        write(*,*)'RF/PIC: undefined magnetic flux mapping at anchor plane ',anchor
+        error stop 253
+    endif
+    if(extrapolated>0)write(*,'(a,i0,a)')'RF/PIC: ',extrapolated, &
+        ' wall-side nodes beyond the anchor plasma use one-sided flux continuation.'
+    rf_pic_background=background
+    do zz=1,nz
+        do rr=1,nr
+            volume(rr,zz)=plasma_node_area(rr,zz)*dz
+        enddo
+    enddo
+    volume(:,1)=0.5d0*volume(:,1)
+    volume(:,nz)=0.5d0*volume(:,nz)
+    weight=volume*background(:,:,rf_n)
+    total_weight=sum(weight)
+    if(total_weight<=0d0)error stop 253
+    means(rf_n)=sum(weight)/sum(volume)
+    do k=rf_u,rf_te
+        means(k)=sum(weight*background(:,:,k))/total_weight
+    enddo
+
+    call record_pic_rf_interval
+    requested_level=quanboPhysicsLevel
+    effective_level=requested_level
+    if(startup)effective_level=0
+    label=rf_solve_file_label(m_start)
+    write(*,'(a,i0,3(a,i0),a,es13.5)')'RF/PIC: starting solve ',maxwellcount+1, &
+        ', step=',it,', level=',effective_level,', samples=',rf_pic_samples,', t[s]=',t
+    flush(6)
+    quanboPhysicsLevel=effective_level
+    call solve_rf_field
+    quanboPhysicsLevel=requested_level
+    if(effective_level==3.and.rf_pic_level/=3)write(*,'(a,i0,a,es13.5)') &
+        'RF/PIC: switched to Level 3 at solve ',maxwellcount,', t[s]=',t
+    rf_pic_level=effective_level
+    call log_refresh(1)
+    open(newunit=u,file=trim(outputDir)//'rf_pic_background_m'//trim(label)//'.bin', &
+        status='new',access='stream',form='unformatted')
+    write(u)nr,nz,anchor,rf_pic_samples
+    write(u)r,z,raw,background,n_eff_depo
+    close(u)
+contains
+    subroutine log_refresh(used)
+        integer,intent(in) :: used
+        integer :: first_sample, tail_nodes
+        first_sample=max(0,last_sample-rf_pic_samples+1)
+        if(rf_pic_samples==0)first_sample=0
+        tail_nodes=count(plasma_active_mask(:,anchor:nz).and..not.valid(:,anchor:nz))
+        if(startup)tail_nodes=0
+        open(newunit=u,file=trim(outputDir)//'1rf_pic_refresh.dat',status='old',position='append')
+        write(u,'(es24.16e3,12(1x,i0),6(1x,es24.16e3))')t,it,maxwellcount,rf_pic_level,rf_pic_samples, &
+            first_sample,last_sample,anchor,count(valid),count(valid(:,anchor)),tail_nodes,extrapolated,used, &
+            means,fdfd_relative_residual_max
+        close(u)
+    end subroutine log_refresh
+end subroutine refresh_pic_rf
+
+subroutine extend_pic_rf(background,anchor,extrapolated,mapped)
+    use the_whole_varibles, only: nr,nz,iz_inject_plane,nr_wall,r,b0_DC,rf_n,rf_u,rf_te
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    real*8,intent(inout) :: background(nr,nz,5)
+    integer,intent(in) :: anchor
+    integer,intent(out) :: extrapolated
+    logical,intent(out) :: mapped
+    real*8 :: flux(nr,anchor), direction, f, fraction, ba, na, gradient
+    integer :: rr,zz,upper,edge
+
+    extrapolated=0
+    mapped=.false.
+    edge=nr_wall(anchor)
+    if(edge<2)return
+    direction=sign(1d0,b0_DC(1,anchor,3))
+    flux(1,:)=0d0
+    do rr=2,nr
+        flux(rr,:)=flux(rr-1,:)+0.5d0*(r(rr)-r(rr-1))*direction* &
+            (r(rr)*b0_DC(rr,1:anchor,3)+r(rr-1)*b0_DC(rr-1,1:anchor,3))
+    enddo
+    if(any(flux(2:edge,anchor)<=flux(1:edge-1,anchor)))return
+    if(any(background(1:edge,anchor,rf_n)<=0d0))return
+    gradient=log(background(edge,anchor,rf_n))-log(background(edge-1,anchor,rf_n))
+    do zz=1,iz_inject_plane
+        if(any(flux(2:nr_wall(zz),zz)<flux(1:nr_wall(zz)-1,zz)))return
+        upper=2
+        do rr=1,nr_wall(zz)
+            f=flux(rr,zz)
+            do while(upper<edge.and.f>flux(upper,anchor))
+                upper=upper+1
+            enddo
+            fraction=(f-flux(upper-1,anchor))/(flux(upper,anchor)-flux(upper-1,anchor))
+            if(fraction>1d0)then
+                ! The wall may cut the mapped flux tube before the anchor.
+                ! Continue the anchor-edge logarithmic density slope and the
+                ! one-sided finite U/T limits. The geometric B map still applies.
+                extrapolated=extrapolated+1
+                na=background(edge,anchor,rf_n)*exp(min(0d0,gradient)*(fraction-1d0))
+                ba=b0_DC(edge,anchor,4)
+                background(rr,zz,rf_u:rf_te)=background(edge,anchor,rf_u:rf_te)
+            else
+                na=(1d0-fraction)*background(upper-1,anchor,rf_n)+fraction*background(upper,anchor,rf_n)
+                ba=(1d0-fraction)*b0_DC(upper-1,anchor,4)+fraction*b0_DC(upper,anchor,4)
+                background(rr,zz,rf_u:rf_te)=(1d0-fraction)*background(upper-1,anchor,rf_u:rf_te) &
+                    +fraction*background(upper,anchor,rf_u:rf_te)
+            endif
+            if(ba<=0d0.or..not.ieee_is_finite(na).or.na<=0d0)return
+            background(rr,zz,rf_n)=na*b0_DC(rr,zz,4)/ba
+        enddo
+    enddo
+    mapped=.true.
+end subroutine extend_pic_rf
+
+subroutine record_pic_rf_interval
+    use the_whole_varibles
+    implicit none
+    integer :: u
+    if(rf_pic_interval_steps==0)return
+    open(newunit=u,file=trim(outputDir)//'1rf_pic_applied.dat',status='unknown',position='append')
+    if(maxwellcount==1)write(u,'(a)')'# solve level first_step last_step steps RF_J RF_W'
+    write(u,'(5(i0,1x),2(es24.16e3,1x))')maxwellcount,rf_pic_level,rf_pic_work_first_step, &
+        rf_pic_work_last_step,rf_pic_interval_steps,rf_pic_interval_work*n_macro*qe_abs, &
+        rf_pic_interval_work*n_macro*qe_abs/(dt*dble(rf_pic_interval_steps))
+    close(u)
+    rf_pic_interval_work=0d0
+    rf_pic_interval_steps=0
+end subroutine record_pic_rf_interval
+
+subroutine record_pic_energy_window(window,inject)
+    use the_whole_varibles
+    implicit none
+    real*8,intent(in) :: window,inject
+    real*8 :: storage, closure
+    integer :: u
+    storage=(Ek_total_current_joules-Ek_total_last_joules)/window
+    closure=absorbed_power-particle_rf_power-particle_es_power-particle_collision_power-particle_numerical_power
+    open(newunit=u,file=trim(outputDir)//'1rf_pic_energy.dat',status='unknown',position='append')
+    if(it==power_window_steps)write(u,'(a)')'# end_s step window_s kinetic_J dK_dt_W injection_W '// &
+        'loss_1_W loss_2_W loss_3_W loss_4_W RF_W ES_W collision_W numerical_W residual_W'
+    write(u,'(es24.16e3,1x,i0,13(1x,es24.16e3))')t,it,window,Ek_total_current_joules,storage,inject/window, &
+        power_loss_ave(1:4),particle_rf_power,particle_es_power,particle_collision_power,particle_numerical_power,closure
+    close(u)
+end subroutine record_pic_energy_window

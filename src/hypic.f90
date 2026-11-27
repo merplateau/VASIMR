@@ -555,6 +555,15 @@ module the_whole_varibles
     real*8,allocatable :: nu_depo_in_FDFD(:,:,:), t_in_dielectric(:,:,:)
     integer(kind=8) :: fdfd_refined_temperature_node_count=0_8
     real*8 :: fdfd_max_raw_ion_anisotropy=0.0d0
+    ! The RF background is separate from the PIC accumulators and source state.
+    integer :: quanboPicColdControl=0
+    logical :: rf_pic_coupling=.false.
+    integer :: rf_pic_samples=0, rf_pic_level=-1
+    integer, parameter :: rf_n=1, rf_u=2, rf_tpar=3, rf_tperp=4, rf_te=5
+    real*8, allocatable :: rf_pic_background(:,:,:), rf_pic_density_sum(:,:), rf_pic_te_sum(:,:)
+    real*8 :: rf_pic_interval_work=0d0
+    integer :: rf_pic_interval_steps=0, rf_pic_work_first_step=0, rf_pic_work_last_step=0
+
     integer*4 :: statistic_trigger=0, statistic_acc_number=0, statistic_ready=0
 
     real*8 :: Ti_inj_perp, Ti_inj_para
@@ -562,6 +571,34 @@ module the_whole_varibles
 
     logical :: rf_material_vacuum_probe=.false.
 contains
+
+    pure real*8 function paper_ion_temperature(rr,zz,comp)
+        integer,intent(in) :: rr,zz,comp
+        if(rf_pic_coupling)then
+            paper_ion_temperature=rf_pic_background(rr,zz,rf_tpar+comp-1)
+        else
+            paper_ion_temperature=t_depo(rr,zz,comp)
+        endif
+    end function
+
+    pure real*8 function paper_ion_flow(rr,zz)
+        integer,intent(in) :: rr,zz
+        if(rf_pic_coupling)then
+            paper_ion_flow=rf_pic_background(rr,zz,rf_u)
+        else
+            paper_ion_flow=vl_closure_prev(rr,zz)
+        endif
+    end function
+
+    function rf_solve_file_label(mode) result(label)
+        integer,intent(in) :: mode
+        character(32) :: label
+        if(rf_pic_coupling)then
+            write(label,'(i0,a,i6.6)')mode,'_solve',maxwellcount+1
+        else
+            write(label,'(i0)')mode
+        endif
+    end function
 
     pure logical function scheduled_fraction_event(step,total_steps,event_count)
         implicit none
@@ -1105,7 +1142,9 @@ Program hypic
     endif
     
     if(iswitch_display/=0) write(*,*)'Fun_ini finished. Fun_fdfd is running.'
-    if(iswitch_rf_solver==1)then
+    if(rf_pic_coupling)then
+        call refresh_pic_rf(.true.)
+    elseif(iswitch_rf_solver==1)then
         call solve_rf_field
         if(iswitch_RF2==1 )call solve_rf_field
     else
@@ -1136,7 +1175,9 @@ Program hypic
             ! Keep the physical density/temperature snapshot current even in a
             ! cold-background run where the RF field solve is intentionally off.
             call set_ne_Te
-            if(iswitch_rf_solver==1)then
+            if(rf_pic_coupling)then
+                call refresh_pic_rf(.false.)
+            elseif(iswitch_rf_solver==1)then
                 call solve_rf_field
                 if(iswitch_RF2==1 )call solve_rf_field
             endif
@@ -1174,6 +1215,8 @@ Program hypic
         if(simulation_converged==1 .and. convergence_prompt_done==0) call handle_convergence_prompt
         if(convergence_exit_requested==1) exit
     enddo
+
+    if(rf_pic_coupling)call record_pic_rf_interval
 
     ! call resetParameters
     ! call maxwell_FDFD

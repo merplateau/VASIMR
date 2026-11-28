@@ -144,7 +144,7 @@ module the_whole_varibles
     real*8 :: z_inject_plane=huge(1.0d0)
     ! One-based grid node that represents the PIC inlet.  The physical PIC
     ! domain is z(iz_inject_plane:nz), with the source plane included.
-    integer*4 :: iz_inject_plane=1
+    integer*4 :: iz_inject_plane=1, pic_initial_beam_fill=0
     real*8 :: pic_axial_length=0.0d0
 
     !!antenna and grid

@@ -96,6 +96,7 @@ subroutine initialize
         & width_ne_z, &
         & width_ne_source_z, &
         & z_inject_plane, &
+        & pic_initial_beam_fill, &
         & radial_weighting_mode, &
         & radial_weighting_alpha, &
         & radial_weighting_radius
@@ -181,6 +182,7 @@ subroutine initialize
     width_ne_r=0.005d0
     inlet_background_density=1.0d17
     z_inject_plane=huge(1.0d0)
+    pic_initial_beam_fill=0
     radial_weighting_mode=0
     radial_weighting_alpha=1.0d0
     radial_weighting_radius=0.0d0
@@ -358,6 +360,9 @@ subroutine initialize
     if(iswitch_analytic_profile<0 .or. iswitch_analytic_profile>3)then
         write(*,*) 'FATAL ERROR: iswitch_analytic_profile must be 0, 1, 2, or 3.'
         error stop 27
+    endif
+    if(pic_initial_beam_fill<0.or.pic_initial_beam_fill>1)then
+        error stop 'pic_initial_beam_fill must be 0 or 1'
     endif
     if(iswitch_particle_baffle<0 .or. iswitch_particle_baffle>1)then
         write(*,*) 'FATAL ERROR: iswitch_particle_baffle must be 0 or 1.'
@@ -576,6 +581,7 @@ subroutine initialize
     !m,  axial resonant position,usually set z_resonance=za
     
     if(use_file_defined_density==1)then
+        if(pic_initial_beam_fill==1)error stop 'Beam prefill requires the inlet radial density profile'
         call set_ne_Te_ini_file
     else
         call set_ne_Te_ini
@@ -1085,6 +1091,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,es26.17e3)') 'peak_density_m-3=',max_density_set
     write(iu,'(a,es26.17e3)') 'source_peak_density_m-3=',n0_set
     write(iu,'(a,es26.17e3)') 'inlet_background_density_m-3=',inlet_background_density
+    if(pic_initial_beam_fill==1)write(iu,'(a,i0)') 'pic_initial_beam_fill=',pic_initial_beam_fill
     write(iu,'(a,i0)') 'fdfd_target_profile_mode=',iswitch_analytic_profile
     if(iswitch_analytic_profile==3)then
         write(iu,'(a)') 'fdfd_upstream_target=flux_mapped_analytic'
@@ -1503,7 +1510,11 @@ subroutine set_ne_Te_ini
         do iz=1,nz
             !if(i_plasma_region(ir,iz)>0.5)then
             tp1=exp(-(r(ir)-r_inject_cener)**2/(2*width_ne_r**2));
-            tp2=exp(-(z(iz)-z_inject_cener)**2/(2*width_ne_z**2));
+            if(pic_initial_beam_fill==1)then
+                tp2=1.0d0
+            else
+                tp2=exp(-(z(iz)-z_inject_cener)**2/(2*width_ne_z**2))
+            endif
             ni(ir,iz)=ni_bd+(max_density_set-ni_bd)*(tp1*tp2);
 
             !exp distribution

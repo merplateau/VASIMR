@@ -174,7 +174,10 @@ subroutine particles_initialization
         !use PDF and random number to generate specific particle distribution
 
         call interp_radial_position(nr,pdf_ne_r_sample,r,rtp)
-        if(iz_inject_plane==1)then
+        if(pic_initial_beam_fill==1)then
+            call random_number(rand_0_1)
+            ztp=z_inject_plane+rand_0_1*pic_axial_length
+        elseif(iz_inject_plane==1)then
             ! Preserve the legacy zs-source path, including call order and RNG
             ! consumption, so z_inject_plane=zs remains bitwise comparable.
             call interp_position(nz,pdf_ne_z,z,ztp)
@@ -198,9 +201,8 @@ subroutine particles_initialization
             x(ip,3)=ztp
             particle_weight_ratio(ip)=hara_radial_weight_ratio(rtp)
 
-            ! The initial volume fill is not a boundary flux.  Keep its original
-            ! isotropic ti_ini Maxwellian (plus the prescribed axial drift)
-            ! separate from the anisotropic inlet sampler.
+            ! A volume sample uses a Maxwellian, while the inlet sampler
+            ! weights the axial distribution by crossing speed.
             call set_initial_particle_velocity(ip)
             t_np(ip)=0.0d0
             life_and_ek(ip,1)=0.0d0
@@ -221,6 +223,7 @@ subroutine particles_initialization
     end do
     !x_e=x
     np_e=n_active
+    if(pic_initial_beam_fill==1.and.iswitch_log==1)call record_initial_beam_fill
 
     continue
 end subroutine particles_initialization
@@ -229,8 +232,10 @@ subroutine set_initial_particle_velocity(ip_set)
     USE the_whole_varibles
     implicit none
     integer*4 :: ip_set,i_comp
-    real*8 :: normal_radius,normal_phase
+    real*8 :: normal_radius,normal_phase,thermal_speed(3)
 
+    thermal_speed=vi_ex
+    if(pic_initial_beam_fill==1)thermal_speed=(/vi_ex_inj_perp,vi_ex_inj_perp,vi_ex_inj_para/)
     do i_comp=1,3
         call random_number(tp1)
         call random_number(tp2)
@@ -240,11 +245,43 @@ subroutine set_initial_particle_velocity(ip_set)
         ! The cosine/sine Box-Muller pair gives two independent standard
         ! normals without advancing the RNG stream.  Reusing one normal made
         ! paired ion/electron velocities perfectly correlated and biased MCC.
-        v(ip_set,i_comp)=vi_ex*normal_radius*cos(normal_phase)
+        v(ip_set,i_comp)=thermal_speed(i_comp)*normal_radius*cos(normal_phase)
         v_e(ip_set,i_comp)=ve_ex*normal_radius*sin(normal_phase)
     enddo
     v(ip_set,3)=v(ip_set,3)+vz0
 end subroutine set_initial_particle_velocity
+
+subroutine record_initial_beam_fill
+    use the_whole_varibles,only:n_active,iz_inject_plane,nz,dz,z_inject_plane,x,v, &
+        particle_weight_ratio,n_macro,mi,qe_abs,outputDir
+    implicit none
+    integer::p,cell,unit,axial_count(iz_inject_plane:nz-1)
+    real*8::weight,weight_sum,mean_velocity(3),mean_square(3),temperature(3)
+
+    axial_count=0
+    weight_sum=0d0;mean_velocity=0d0;mean_square=0d0
+    do p=1,n_active
+        cell=min(nz-1,iz_inject_plane+int((x(p,3)-z_inject_plane)/dz))
+        axial_count(cell)=axial_count(cell)+1
+        weight=particle_weight_ratio(p)
+        weight_sum=weight_sum+weight
+        mean_velocity=mean_velocity+weight*v(p,:)
+        mean_square=mean_square+weight*v(p,:)**2
+    enddo
+    mean_velocity=mean_velocity/weight_sum
+    temperature=mi/qe_abs*max(0d0,mean_square/weight_sum-mean_velocity**2)
+    open(newunit=unit,file=trim(outputDir)//'1pic_initial_beam.dat',status='new')
+    write(unit,'(a,i0)')'macro_particles=',n_active
+    write(unit,'(a,i0)')'occupied_axial_cells=',count(axial_count>0)
+    write(unit,'(a,i0)')'minimum_axial_cell_count=',minval(axial_count)
+    write(unit,'(a,es24.16e3)')'physical_ions=',weight_sum*n_macro
+    write(unit,'(a,es24.16e3)')'z_min_m=',minval(x(1:n_active,3))
+    write(unit,'(a,es24.16e3)')'z_max_m=',maxval(x(1:n_active,3))
+    write(unit,'(a,es24.16e3)')'axial_drift_mps=',mean_velocity(3)
+    write(unit,'(a,es24.16e3)')'T_parallel_eV=',temperature(3)
+    write(unit,'(a,es24.16e3)')'T_perp_eV=',0.5d0*sum(temperature(1:2))
+    close(unit)
+end subroutine record_initial_beam_fill
 
 subroutine set_particle_velocity(ip_set)
     USE the_whole_varibles

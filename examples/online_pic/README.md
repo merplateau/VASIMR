@@ -89,3 +89,17 @@ the cyclotron auxiliary amplitudes. The axisymmetric source has only an
 azimuthal component. Level 0 and Level 3 use the same electric traces and
 adjoint E+ coupling. Spatial ion RF work uses the same installed-field
 windows as in 6.1.44.
+
+### Full-length PIC beam prefill (6.1.46)
+
+`pic_initial_beam_fill=1` in `&injectionConfig` fills the physical PIC domain
+from the injection plane to the outlet with the inlet radial density
+profile. The initial ion volume Maxwellian shares the inlet drift and
+parallel/perpendicular temperatures. Continuous births still use the
+existing flux-weighted axial inlet sampler. The cold startup uses the same
+prefill density. The optional startup diagnostic `1pic_initial_beam.dat`
+records actual particle counts and their weighted velocity moments.
+
+`6.1.46@1` is the coarse single-loop smoke at the upstream boundary.
+`6.1.46@2` is the 500 A production deck with the inlet at -0.5 m and a peak
+inlet and prefill density of 8.2e18 m^-3.

@@ -2,7 +2,7 @@ subroutine grid_ini
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    integer::ir1,ir2,ir3,iz1,iz2,i1,i2,i4,iz_expansion
+    integer::ir1,ir2,ir3,iz1,iz2,i1,i2,i4,iz_expansion,iz_contraction
 
     real*8 :: r_var_1, r_met_1, z_vac_1,r_grid_boundary,z_grid_boundary
     real*8 :: alignment_tolerance,z_alignment_tolerance
@@ -17,7 +17,9 @@ subroutine grid_ini
         & iswitch_wall_expansion, &
         & wall_expansion_z, &
         & wall_expansion_slope, &
-        & wall_expansion_max_radius
+        & wall_expansion_max_radius, &
+        & wall_contraction_radius, &
+        & wall_contraction_z
 
     ! default value, can be changed by namelist 
     nr=101
@@ -26,6 +28,8 @@ subroutine grid_ini
     wall_expansion_z=0.0d0
     wall_expansion_slope=0.0d0
     wall_expansion_max_radius=0.0d0
+    wall_contraction_radius=0.0d0
+    wall_contraction_z=0.0d0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=gridConfig)
@@ -60,11 +64,21 @@ subroutine grid_ini
     endif
 
 
+    if(.not.ieee_is_finite(wall_contraction_radius).or.wall_contraction_radius<0d0) &
+        error stop 'Invalid upstream bore radius'
+    if(wall_contraction_radius>0d0)then
+        if(iswitch_wall_expansion/=2.or..not.ieee_is_finite(wall_contraction_z).or. &
+            wall_contraction_z<=-z_vac_1.or.wall_contraction_z>=wall_expansion_z.or. &
+            wall_contraction_radius<=r_var_1.or.wall_contraction_radius>=wall_expansion_max_radius) &
+            error stop 'The contraction requires an upstream shoulder between the two existing bore radii'
+    endif
+
     ! Device configuration, in metres.  Coupled step mode reuses the dormant
     ! two-cylinder region machinery.  The expansion plane is the common end
     ! node of the narrow segment and start node of the wide segment.
     n_vac=1
     if(iswitch_wall_expansion==2)n_vac=2
+    if(wall_contraction_radius>0d0)n_vac=3
     allocate (r_vac(n_vac),r_met(n_vac),z_vac(n_vac))
     allocate (nr_vac(n_vac),nz_vac(n_vac),nr_met(n_vac),nz_met(n_vac))
 
@@ -72,10 +86,15 @@ subroutine grid_ini
     r_met(1)=r_met_1
     z_vac(1)=z_vac_1
     if(iswitch_wall_expansion==2)then
-        r_vac(2)=wall_expansion_max_radius
-        r_met(2)=r_met_1
-        z_vac(1)=wall_expansion_z
-        z_vac(2)=z_vac_1
+        r_vac(n_vac-1)=r_var_1
+        r_vac(n_vac)=wall_expansion_max_radius
+        r_met(:)=r_met_1
+        z_vac(n_vac-1)=wall_expansion_z
+        z_vac(n_vac)=z_vac_1
+    endif
+    if(n_vac==3)then
+        r_vac(1)=wall_contraction_radius
+        z_vac(1)=wall_contraction_z
     endif
 
 
@@ -112,7 +131,7 @@ subroutine grid_ini
     !nrz_diploe(3)=nint(real(nz)*real((rz_dipole(3)-zs)/zl))-1;
     !nrz_diploe(4)=nint(real(nz)*real((rz_dipole(4)-zs)/zl))+1;
     !
-    rp_source=r_var_1
+    rp_source=r_vac(1)
     nrp_source=nr_vac(1)
     rp_max=maxval(r_vac)
     nrp_max=maxval(nr_vac)
@@ -213,6 +232,17 @@ subroutine grid_ini
         endif
     endif
 
+    if(n_vac==3)then
+        iz_contraction=nz_vac(1)
+        if(iz_contraction<2.or.iz_contraction>=nz_vac(2)) &
+            error stop 'Contraction must have its own interior axial face'
+        if(abs(z(iz_contraction)-wall_contraction_z)>1d-10*dz.or. &
+            abs(r(nr_vac(2))-r_vac(2))>1d-10*dr) &
+            error stop 'Contraction axial face and throat radius must align with the grid'
+        wall_contraction_z=z(iz_contraction)
+        z_vac(1)=wall_contraction_z
+    endif
+
     d2r=2.*dr ; d2z=2.*dz;
     dr22=dr**2; dz22=dz**2;
     dr_2=dr/2.; dz_2=dz/2.
@@ -222,8 +252,9 @@ subroutine grid_ini
     i_plasma_region=0;
     nr_wall=nrp_source
     if(iswitch_wall_expansion==2)then
-        iz_expansion=nz_vac(1)
+        iz_expansion=nz_vac(n_vac-1)
         nr_wall(iz_expansion:nz)=nrp_max
+        if(n_vac==3)nr_wall(iz_contraction+1:iz_expansion-1)=nr_vac(2)
     endif
     plasma_active_mask=.false.
     do iz=1,nz

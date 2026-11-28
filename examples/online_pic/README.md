@@ -103,3 +103,15 @@ records actual particle counts and their weighted velocity moments.
 `6.1.46@1` is the coarse single-loop smoke at the upstream boundary.
 `6.1.46@2` is the 500 A production deck with the inlet at -0.5 m and a peak
 inlet and prefill density of 8.2e18 m^-3.
+
+### Upstream contraction on the compatible PEC grid (6.1.47)
+
+A positive `wall_contraction_radius` together with `wall_contraction_z` in
+`&gridConfig` adds a larger upstream bore to the coupled step geometry.
+`r_var_1` remains the throat radius. The cell midpoint uses the local
+bore for the dielectric and kinetic integration. A shoulder node owns
+half of each neighboring axial cell for PIC and signed power diagnostics.
+PIC tests segment crossings against the physical contraction aperture.
+
+`6.1.47@1` is the coarse smoke. `6.1.47@2` uses the aligned production
+contraction upstream of the magnetic peak and the broadened inlet beam.

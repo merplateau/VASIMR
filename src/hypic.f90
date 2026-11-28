@@ -293,6 +293,7 @@ module the_whole_varibles
     real*8 :: pic_geometry_volume=0.0d0
     real*8 :: wall_expansion_z=0.0d0, wall_expansion_slope=0.0d0
     real*8 :: wall_expansion_max_radius=0.0d0
+    real*8 :: wall_contraction_radius=0.0d0, wall_contraction_z=0.0d0
     real*8 :: zBaffle=-0.08d0, dzBaffle=0.01d0, rBaffle=-1.0d0, zBPeak=0.0d0
     real*8 :: tp1,tp2,tp3
     real*8, allocatable :: r(:),z(:),r2(:)
@@ -621,8 +622,12 @@ contains
         if(iswitch_wall_expansion==1 .and. z_query>wall_expansion_z)then
             wall_radius=min(wall_expansion_max_radius, &
                 rp_source+wall_expansion_slope*(z_query-wall_expansion_z))
-        elseif(iswitch_wall_expansion==2 .and. z_query>=wall_expansion_z)then
-            wall_radius=rp_max
+        elseif(iswitch_wall_expansion==2)then
+            if(z_query>=wall_expansion_z)then
+                wall_radius=rp_max
+            elseif(n_vac==3.and.z_query>=wall_contraction_z)then
+                wall_radius=r_vac(2)
+            endif
         endif
     end function wall_radius
 
@@ -765,6 +770,8 @@ contains
         weight=rho*dr*dz/4d0
         if(iswitch_wall_expansion==0)then
             rb=rp_source
+        elseif(iswitch_wall_expansion==2)then
+            rb=wall_radius(z(zz)+dz/2d0)
         else
             rb=rp_max
             if(z(zz)+dz/2d0<wall_expansion_z)rb=rp_source
@@ -911,11 +918,24 @@ contains
     pure real*8 function plasma_node_area(ir_query,iz_query)
         implicit none
         integer, intent(in) :: ir_query,iz_query
-        real*8::cut_volume,cut_mean(2),cut_cov(2,2)
+        real*8::cut_volume,cut_mean(2),cut_cov(2,2),inner,outer
+        integer::interface,segment
 
         plasma_node_area=0.0d0
         if(ir_query<1 .or. ir_query>nr .or. iz_query<1 .or. iz_query>nz)return
         if(.not.plasma_active_mask(ir_query,iz_query))return
+        if(n_vac==3)then
+            ! The shared node owns a half axial cell from each adjoining bore.
+            do interface=1,n_vac-1
+                if(iz_query/=nz_vac(interface))cycle
+                inner=max(0d0,r(ir_query)-0.5d0*dr)
+                do segment=interface,interface+1
+                    outer=max(inner,min(r(ir_query)+0.5d0*dr,r_vac(segment)))
+                    plasma_node_area=plasma_node_area+0.5d0*pi*(outer**2-inner**2)
+                enddo
+                return
+            enddo
+        endif
         if(rf_step_cut_node(ir_query,iz_query))then
             call rf_step_moments(ir_query,iz_query,cut_volume,cut_mean,cut_cov)
             plasma_node_area=2d0*pi*cut_volume/dz

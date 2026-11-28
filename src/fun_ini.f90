@@ -541,6 +541,8 @@ subroutine initialize
     t_rec_trajectory=trf/200.0d0
 
     call grid_ini
+    if(n_vac==3.and.region9CellAxisConsistent/=1) &
+        error stop 'The upstream shoulder needs the compatible PEC cell-material path'
     ! Geometry is read by grid_ini, after fdfd_ini. Validate only now.
     if(region9CellAxisConsistent==1.and.iswitch_wall_expansion/=2)then
       write(*,*)'FATAL: explicit cell-axis geometry opt-in is for the aligned VASIMR step.'
@@ -1116,6 +1118,14 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'grid_nr=',nr
     write(iu,'(a,i0)') 'grid_nz=',nz
     write(iu,'(a,es26.17e3)') 'plasma_radius_m=',rp
+    if(n_vac==3)then
+        write(iu,'(a,es26.17e3)') 'wall_contraction_z_m=',wall_contraction_z
+        write(iu,'(a,es26.17e3)') 'inlet_bore_radius_m=',r_vac(1)
+        write(iu,'(a,es26.17e3)') 'throat_bore_radius_m=',r_vac(2)
+        write(iu,'(a,es26.17e3)') 'wall_expansion_z_m=',wall_expansion_z
+        write(iu,'(a,es26.17e3)') 'outlet_bore_radius_m=',r_vac(3)
+        write(iu,'(a,es26.17e3)') 'inlet_gaussian_width_m=',width_ne_r
+    endif
     write(iu,'(a,es26.17e3)') 'radial_domain_end_m=',rd
     write(iu,'(a,es26.17e3)') 'axial_domain_start_m=',zs
     write(iu,'(a,es26.17e3)') 'axial_domain_end_m=',zd

@@ -1720,14 +1720,24 @@ subroutine repair_coupled_step_interface_regions(region_map)
     ! separately removes normal plasma conductivity at the shoulder.
     !
     ! Restore ordinary vacuum rows immediately upstream and ordinary plasma
-    ! rows on the first expanded plane.  Keep the two radial interfaces as
-    ! Region 9, exactly as in each uniform cylindrical section.
-    region_map(nrp_source,nz_vac(1)-1)=9
-    if(nrp_max>nrp_source)then
-        region_map(nrp_source+1:nrp_max,nz_vac(1)-1)=2
-        region_map(nrp_source:nrp_max-1,nz_vac(1))=1
-    endif
-    region_map(nrp_max,nz_vac(1))=9
+    ! rows on the first expanded plane. Keep the two radial interfaces.
+    block
+        integer::plane,narrow
+        plane=nz_vac(n_vac-1);narrow=nr_vac(n_vac-1)
+        region_map(narrow,plane-1)=9
+        region_map(narrow+1:nrp_max,plane-1)=2
+        region_map(narrow:nrp_max-1,plane)=1
+        region_map(nrp_max,plane)=9
+        if(n_vac==3)then
+            plane=nz_vac(1)
+            region_map(narrow:nrp_source-1,plane-1)=1
+            region_map(nrp_source,plane-1)=9
+            region_map(2:narrow-1,plane)=1
+            ! Zero the kinetic auxiliary DOF on the annular shoulder.
+            ! The Maxwell field crosses the plasma/vacuum material face.
+            region_map(narrow:nrp_source,plane)=9
+        endif
+    end block
 end subroutine repair_coupled_step_interface_regions
 
 subroutine set(l1,sml1,Als,A1)

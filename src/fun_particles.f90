@@ -593,6 +593,19 @@ pure subroutine particle_segment_plane_wall_test(ip_test,z_plane,inside_at_plane
     inside_at_plane=particle_inside_wall(x_hit,y_hit,z_plane)
 end subroutine particle_segment_plane_wall_test
 
+logical function particle_segment_hits_contraction(ip_test)
+    use the_whole_varibles,only:n_vac,x,x_previous,wall_contraction_z
+    implicit none
+    integer,intent(in)::ip_test
+    logical::inside
+
+    particle_segment_hits_contraction=.false.
+    if(n_vac/=3)return
+    if((x_previous(ip_test,3)<wall_contraction_z).eqv.(x(ip_test,3)<wall_contraction_z))return
+    call particle_segment_plane_wall_test(ip_test,wall_contraction_z,inside)
+    particle_segment_hits_contraction=.not.inside
+end function particle_segment_hits_contraction
+
 subroutine mover
     USE the_whole_varibles
     USE omp_lib, only: omp_get_max_threads
@@ -1707,6 +1720,7 @@ subroutine escape_and_inject
     integer::ip2,iloss
     real*8::zb0,rb1,zb1,zb2,rtp,ztp,v2_lim,vtp2!rb3,zb3,rb4,zb4,
     logical :: lost,baffle_hit,outlet_inside,numerically_invalid
+    logical,external::particle_segment_hits_contraction
 
     if(iswitch_mirror_mode==1)then
         call escape_and_recycle_fixed_mirror
@@ -1758,8 +1772,8 @@ subroutine escape_and_inject
         elseif (baffle_hit)then
             call register_particle_loss(3,1)
             lost=.true.
-        elseif (.not.isnan(rtp) .and. &
-            .not.particle_inside_wall(x(ip,1),x(ip,2),ztp))then
+        elseif(particle_segment_hits_contraction(ip).or.(.not.isnan(rtp) .and. &
+            .not.particle_inside_wall(x(ip,1),x(ip,2),ztp)))then
             call register_particle_loss(3,0)
             lost=.true.
         endif
@@ -1793,6 +1807,7 @@ subroutine escape_and_recycle_fixed_mirror
     implicit none
     real*8 :: rtp,ztp,vtp2,v2_lim
     logical :: lost,baffle_hit,outlet_inside,numerically_invalid
+    logical,external::particle_segment_hits_contraction
 
     call find_func_cputime_1_of_2
     v2_lim=(0.1d0*c)**2
@@ -1830,7 +1845,7 @@ subroutine escape_and_recycle_fixed_mirror
         elseif(baffle_hit)then
             call register_particle_loss(3,1)
             lost=.true.
-        elseif(.not.particle_inside_wall(x(ip,1),x(ip,2),ztp))then
+        elseif(particle_segment_hits_contraction(ip).or..not.particle_inside_wall(x(ip,1),x(ip,2),ztp))then
             call register_particle_loss(3,0)
             lost=.true.
         endif

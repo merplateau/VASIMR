@@ -524,6 +524,7 @@ module the_whole_varibles
     integer*4 :: rec_Erf_all_m
     integer*4 :: rec_dielectric_stat
     integer*4 :: rec_deposition
+    integer :: rec_pic_rf_spatial=0
 
 
     !integer*4 :: recDensity
@@ -562,6 +563,8 @@ module the_whole_varibles
     integer, parameter :: rf_n=1, rf_u=2, rf_tpar=3, rf_tperp=4, rf_te=5
     real*8, allocatable :: rf_pic_background(:,:,:), rf_pic_density_sum(:,:), rf_pic_te_sum(:,:)
     real*8 :: rf_pic_interval_work=0d0
+    logical :: rf_pic_spatial_active=.false.
+    real*8, allocatable :: rf_pic_spatial_work(:,:,:)
     integer :: rf_pic_interval_steps=0, rf_pic_work_first_step=0, rf_pic_work_last_step=0
 
     integer*4 :: statistic_trigger=0, statistic_acc_number=0, statistic_ready=0

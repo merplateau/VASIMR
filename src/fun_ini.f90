@@ -2529,7 +2529,8 @@ subroutine setRec
         & rec_density_Es_2D, &
         & rec_Erf_all_m, &
         & rec_dielectric_stat, &
-        & rec_deposition
+        & rec_deposition, &
+        & rec_pic_rf_spatial
     
     rec_xv_loss = 0
     rec_plasma = 1
@@ -2540,6 +2541,7 @@ subroutine setRec
     rec_Erf_all_m = 1
     rec_dielectric_stat = 1
     rec_deposition = 1
+    rec_pic_rf_spatial = 0
 
     ! recConfig applies to normal runs as well.  The legacy condition silently
     ! ignored user settings and generated hundreds of MB of unwanted snapshots.
@@ -2547,4 +2549,10 @@ subroutine setRec
     read(nmlid, nml=recConfig, iostat=nml_status)
     close(nmlid)
 
+    if(rec_pic_rf_spatial/=0.and.rec_pic_rf_spatial/=1)then
+        error stop 'rec_pic_rf_spatial must be 0 or 1.'
+    endif
+    if(rec_pic_rf_spatial==1.and..not.rf_pic_coupling)then
+        error stop 'rec_pic_rf_spatial requires the online RF/PIC path.'
+    endif
 end subroutine setRec

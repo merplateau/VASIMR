@@ -558,6 +558,7 @@ end subroutine particle_segment_plane_wall_test
 
 subroutine mover
     USE the_whole_varibles
+    USE omp_lib, only: omp_get_max_threads
     USE, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     real*8:: x_old(1:3)
@@ -582,6 +583,10 @@ subroutine mover
     numerical_failure_count=0
     first_failure_index=n_active+1
     v2_limit=(0.1d0*c)**2
+    rf_pic_spatial_active=rec_pic_rf_spatial==1.and.rf_pic_coupling.and.state_power_on_off/=0d0
+    if(rf_pic_spatial_active.and..not.allocated(rf_pic_spatial_work))then
+        allocate(rf_pic_spatial_work(nr,nz,omp_get_max_threads()),source=0d0)
+    endif
     !$omp parallel do default(shared) private(ip_move,x_old,particle_work_rf,particle_work_es, &
     !$omp& particle_work_numerical,particle_t_start,particle_dt,vparallel_now,bmag_now,r_now, &
     !$omp& v2_now,particle_invalid,valid_vparallel,baffle_hit_turn,diag_plane_inside) &
@@ -668,6 +673,7 @@ subroutine mover
         endif
     enddo
     !$omp end parallel do
+    rf_pic_spatial_active=.false.
     if(numerical_failure_count>0)then
         write(*,*) 'FATAL ERROR: particle mover produced nonfinite or superluminal state.'
         write(*,*) 'step, failures, first particle index = ',it,numerical_failure_count,first_failure_index
@@ -1028,6 +1034,7 @@ end subroutine evaluate_particle_rhs
 
 subroutine push_RK4_particle(ip_arg,time_start,dt_step,work_rf,work_es,work_numerical)
     USE the_whole_varibles
+    USE omp_lib, only: omp_get_thread_num
     implicit none
     integer, intent(in) :: ip_arg
     real*8, intent(in) :: time_start,dt_step
@@ -1035,7 +1042,8 @@ subroutine push_RK4_particle(ip_arg,time_start,dt_step,work_rf,work_es,work_nume
     real*8 :: x0(1:3),v0(1:3),x_stage(1:3),v_stage(1:3)
     real*8 :: kx(1:3,1:4),kv(1:3,1:4)
     real*8 :: Erf_stage(1:3,1:4),Es_stage(1:3,1:4)
-    real*8 :: delta_ek
+    real*8 :: delta_ek, rf_dot(4), weighted_step
+    integer :: thread_slot
 
     work_rf=0.0d0
     work_es=0.0d0
@@ -1065,11 +1073,19 @@ subroutine push_RK4_particle(ip_arg,time_start,dt_step,work_rf,work_es,work_nume
     x(ip_arg,1:3)=x0+dt_step*(kx(:,1)+2.0d0*kx(:,2)+2.0d0*kx(:,3)+kx(:,4))/6.0d0
     v(ip_arg,1:3)=v0+dt_step*(kv(:,1)+2.0d0*kv(:,2)+2.0d0*kv(:,3)+kv(:,4))/6.0d0
 
-    work_rf=charger_number*dt_step*( &
-        dot_product(v0,Erf_stage(:,1)) &
-        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,1),Erf_stage(:,2)) &
-        +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,2),Erf_stage(:,3)) &
-        +dot_product(v0+dt_step*kv(:,3),Erf_stage(:,4)))/6.0d0
+    rf_dot(1)=dot_product(v0,Erf_stage(:,1))
+    rf_dot(2)=dot_product(v0+0.5d0*dt_step*kv(:,1),Erf_stage(:,2))
+    rf_dot(3)=dot_product(v0+0.5d0*dt_step*kv(:,2),Erf_stage(:,3))
+    rf_dot(4)=dot_product(v0+dt_step*kv(:,3),Erf_stage(:,4))
+    work_rf=charger_number*dt_step*(rf_dot(1)+2d0*rf_dot(2)+2d0*rf_dot(3)+rf_dot(4))/6d0
+    if(rf_pic_spatial_active)then
+        thread_slot=1+omp_get_thread_num()
+        weighted_step=particle_weight_ratio(ip_arg)*charger_number*dt_step/6d0
+        call bin_pic_rf_stage(thread_slot,x0,weighted_step*rf_dot(1))
+        call bin_pic_rf_stage(thread_slot,x0+0.5d0*dt_step*kx(:,1),2d0*weighted_step*rf_dot(2))
+        call bin_pic_rf_stage(thread_slot,x0+0.5d0*dt_step*kx(:,2),2d0*weighted_step*rf_dot(3))
+        call bin_pic_rf_stage(thread_slot,x0+dt_step*kx(:,3),weighted_step*rf_dot(4))
+    endif
     work_es=charger_number*dt_step*( &
         dot_product(v0,Es_stage(:,1)) &
         +2.0d0*dot_product(v0+0.5d0*dt_step*kv(:,1),Es_stage(:,2)) &
@@ -1079,6 +1095,24 @@ subroutine push_RK4_particle(ip_arg,time_start,dt_step,work_rf,work_es,work_nume
     delta_ek=mass_q_i_05*(sum(v(ip_arg,1:3)**2)-sum(v0**2))
     work_numerical=delta_ek-work_rf-work_es
 end subroutine push_RK4_particle
+
+subroutine bin_pic_rf_stage(thread_slot,position,weighted_work)
+    use the_whole_varibles, only: nr,nz,r,z,dr,dz,rf_pic_spatial_work
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer, intent(in) :: thread_slot
+    real*8, intent(in) :: position(3), weighted_work
+    integer :: rr,zz
+    real*8 :: radius
+
+    ! Zero RF work includes the mover's out-of-domain field return.
+    if(weighted_work==0d0)return
+    if(.not.ieee_is_finite(weighted_work).or..not.all(ieee_is_finite(position)))return
+    radius=sqrt(position(1)**2+position(2)**2)
+    rr=min(nr,max(1,1+nint((radius-r(1))/dr)))
+    zz=min(nz,max(1,1+nint((position(3)-z(1))/dz)))
+    rf_pic_spatial_work(rr,zz,thread_slot)=rf_pic_spatial_work(rr,zz,thread_slot)+weighted_work
+end subroutine bin_pic_rf_stage
 
 subroutine find_density_and_Es_2D
     USE the_whole_varibles

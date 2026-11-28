@@ -5724,9 +5724,59 @@ subroutine record_pic_rf_interval
         rf_pic_work_last_step,rf_pic_interval_steps,rf_pic_interval_work*n_macro*qe_abs, &
         rf_pic_interval_work*n_macro*qe_abs/(dt*dble(rf_pic_interval_steps))
     close(u)
+    if(rec_pic_rf_spatial==1)call record_pic_rf_spatial
     rf_pic_interval_work=0d0
     rf_pic_interval_steps=0
 end subroutine record_pic_rf_interval
+
+subroutine record_pic_rf_spatial
+    use the_whole_varibles
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    implicit none
+    integer :: u,rr,zz
+    real*8 :: work(nr,nz),volume(nr,nz),width,grid_j,ledger_j,closure_j,duration,exterior_j,exterior_abs_j
+    character(32) :: label
+
+    if(m_start/=m_end.or..not.allocated(rf_pic_spatial_work))then
+        error stop 'Spatial PIC RF work requires an allocated single-mode interval.'
+    endif
+    work=sum(rf_pic_spatial_work,dim=3)*(n_macro*qe_abs)
+    grid_j=sum(work)
+    ledger_j=rf_pic_interval_work*n_macro*qe_abs
+    closure_j=grid_j-ledger_j
+    duration=dt*dble(rf_pic_interval_steps)
+    if(.not.ieee_is_finite(closure_j).or.abs(closure_j)>1d-10*max(sum(abs(work)),1d-30))then
+        write(*,*) 'RF/PIC spatial work failed closure. Solve, binned J, ledger J:',maxwellcount,grid_j,ledger_j
+        error stop 'Spatial PIC RF work does not close.'
+    endif
+
+    ! Match the compatible field-audit annular volumes, including the axial
+    ! end factors. Keep any work attributed to an exterior node in that node.
+    exterior_j=0d0
+    exterior_abs_j=0d0
+    do zz=1,nz
+        width=dz
+        if(zz==1.or.zz==nz)width=0.5d0*dz
+        do rr=1,nr
+            volume(rr,zz)=plasma_node_area(rr,zz)*width
+            if(volume(rr,zz)>0d0)cycle
+            volume(rr,zz)=pi*(min(r(nr),r(rr)+0.5d0*dr)**2-max(0d0,r(rr)-0.5d0*dr)**2)*width
+            exterior_j=exterior_j+work(rr,zz)
+            exterior_abs_j=exterior_abs_j+abs(work(rr,zz))
+        enddo
+    enddo
+    write(label,'(i0,a,i6.6)')m_start,'_solve',maxwellcount
+    open(newunit=u,file=trim(outputDir)//'rf_pic_spatial_m'//trim(label)//'.bin', &
+        status='new',access='stream',form='unformatted')
+    write(u)1,nr,nz,m_start,maxwellcount,rf_pic_level,rf_pic_work_first_step,rf_pic_work_last_step,rf_pic_interval_steps
+    write(u)duration,ledger_j,closure_j,exterior_j,exterior_abs_j
+    write(u)r,z,volume,work
+    close(u)
+    write(*,'(a,i0,a,es13.5,a,es13.5,a,es13.5)')'RF/PIC spatial solve ',maxwellcount, &
+        ': PIC grid W=',grid_j/duration,', grid minus ledger W=',closure_j/duration,', exterior W=',exterior_j/duration
+    flush(6)
+    rf_pic_spatial_work=0d0
+end subroutine record_pic_rf_spatial
 
 subroutine record_pic_energy_window(window,inject)
     use the_whole_varibles

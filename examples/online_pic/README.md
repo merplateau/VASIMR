@@ -48,3 +48,27 @@ carry the same per-case solve ID. The original mover accumulates Lorentz RF
 work by field ID in `1rf_pic_applied.dat` and PIC energy channels by power
 window in `1rf_pic_energy.dat`. The solver's signed frequency-domain species
 deposition does not contribute a particle heat source.
+
+## Spatial PIC ion RF work
+
+`rec_pic_rf_spatial=1` in `&recConfig` records the same signed RF work used by
+`1rf_pic_applied.dat`, split by the locations of the four RK4 stage evaluations.
+The stages contribute in the 1:2:2:1 quadrature ratio. A stage is binned to the
+nearest radial and axial grid node. The thread-local accumulators never enter
+the particle update or the field solve. The option defaults to off.
+
+`rf_pic_spatial_m-1_solveNNNNNN.bin` uses little-endian int32
+`schema=1,nr,nz,m,solve,level,first_step,last_step,steps`, then float64
+`duration_s,ledger_J,grid_minus_ledger_J,exterior_J,exterior_abs_net_J`.
+The remaining float64 arrays are `r(nr),z(nz),volume(nr,nz),work_J(nr,nz)`,
+with Fortran radial index fastest. Plasma node volumes match the compatible
+field audit, including axial end factors. A bin outside that plasma geometry
+uses its full annular control volume and is accounted for explicitly.
+Divide work by volume and duration to obtain signed W/m³. Radially sum
+`work_J/duration_s` and divide by the axial control width to obtain W/m.
+The diagnostic checks its full spatial integral against the same field
+interval's RF ledger before writing. Outputs are tied to installed solve IDs.
+
+`6.1.44@1` exercises this diagnostic with the coarse online smoke geometry.
+`6.1.44@2` repeats `6.1.43@9` at 10 km/s, 500 A, m=-1 and with the static
+electric field disabled. The only added input is the spatial recorder.

@@ -642,6 +642,11 @@ contains
             .and.quanboOpenBoundary==0.and.region9CutCellInterface==0
     end function rf_cell_material_active
 
+    pure logical function rf_axisymmetric_cell_active(mode)
+        integer,intent(in)::mode
+        rf_axisymmetric_cell_active=mode==0.and.region9CellAxisConsistent==1.and.rf_cell_material_active()
+    end function
+
     pure logical function rf_regular_pole_active()
         ! Regular |m|=1 first-cell space: Er=a(z), Etheta=i*m*a(z),
         ! Ez=r*b(z). Both axis and r=dr theta traces share a(z).
@@ -651,7 +656,7 @@ contains
 
     pure logical function rf_split_ion_plus_active()
         ! One channel, one discrete C: cold and kinetic E+ share node work.
-        rf_split_ion_plus_active=rf_regular_pole_active().and. &
+        rf_split_ion_plus_active=(rf_regular_pole_active().or.rf_axisymmetric_cell_active(m)).and. &
             (quanboPhysicsLevel==0.or.quanboPhysicsLevel==3).and..not.rf_material_vacuum_probe
     end function
 
@@ -749,6 +754,14 @@ contains
         shape(1,1:2)=(/dcmplx(1d0-eta,0d0),dcmplx(eta,0d0)/)
         shape(3,3:4)=(/dcmplx(1d0-xi,0d0),dcmplx(xi,0d0)/)
         shape(2,5:8)=node_weights*(/r(rr),r(rr+1),r(rr),r(rr+1)/)/rho
+        if(rr==1.and.rf_axisymmetric_cell_active(m))then
+            ! Axis parity for smooth m=0 vectors. The radial edge basis
+            ! integrates to dr, and the axial basis is even in r.
+            shape(1,1:2)=2d0*xi*shape(1,1:2)
+            shape(3,3:4)=(/dcmplx(1d0-xi*xi,0d0),dcmplx(xi*xi,0d0)/)
+            shape(2,5)=0d0;shape(2,6)=xi*(1d0-eta)
+            shape(2,7)=0d0;shape(2,8)=xi*eta
+        endif
         weight=rho*dr*dz/4d0
         if(iswitch_wall_expansion==0)then
             rb=rp_source
@@ -1096,7 +1109,7 @@ module quanbo_regular_weak_state
  logical,allocatable::regular_free(:)
 contains
  pure subroutine regular_basis(r0,r1,z0,z1,gx,gy,rq,zq,wr,psi,pr,pz)
-  use the_whole_varibles,only:rf_weak_eplus_active
+  use the_whole_varibles,only:rf_weak_eplus_active,rf_axisymmetric_cell_active,m
   real*8,intent(in)::r0,r1,z0,z1
   integer,intent(in)::gx,gy
   real*8,intent(out)::rq,zq,wr,psi(4),pr(4),pz(4)
@@ -1112,6 +1125,13 @@ contains
   wr=.5d0*drho*dzz*ww(gx)*ww(gy)
   psi=(/(1-x)*(1-y),x*(1-y),(1-x)*y,x*y/)
   pr=2d0*rq/drho*(/-(1-y),1-y,-y,y/)
+  if(r0==0d0.and.rf_axisymmetric_cell_active(m))then
+   ! E+ and all its auxiliary amplitudes have zero axis values and
+   ! a linear leading radial term. Retain a partition of unity for work.
+   x=rq/r1
+   psi=(/(1-x)*(1-y),x*(1-y),(1-x)*y,x*y/)
+   pr=(/-(1-y),1-y,-y,y/)/r1
+  endif
   pz=(/-(1-x),-x,1-x,x/)/dzz
  end subroutine
 end module

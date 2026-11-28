@@ -1,6 +1,6 @@
 # Online VASIMR RF–PIC cases
 
-All cases select only m=-1. Online decks retain the finite-flow `6.0.31@9`
+The helical cases select only m=-1. Those decks retain the finite-flow `6.0.31@9`
 magnetic/antenna/injection inputs and use the compatible cell-material PEC
 operator. The full-size inlet is at -0.07 m, one node downstream of the field
 maximum at -0.0733333333 m. The coarse 61×101 smoke cases use every third
@@ -41,7 +41,7 @@ one-sided log-density slope and endpoint moments. The number of such nodes is
 recorded. A nonmonotone flux interval or undefined match fails explicitly.
 
 `1rf_pic_refresh.dat` records actual solve numbers and exact sample endpoints.
-`rf_pic_background_m-1_solve*.bin` contains int32 `nr,nz,anchor,samples`, followed
+`rf_pic_background_m<M>_solve*.bin` contains int32 `nr,nz,anchor,samples`, followed
 by float64 r, z, raw and applied arrays `(nr,nz,5)` in the order n, U, Tparallel,
 Tperp, Te, and the original effective count. Field/deposition audit filenames
 carry the same per-case solve ID. The original mover accumulates Lorentz RF
@@ -57,7 +57,7 @@ The stages contribute in the 1:2:2:1 quadrature ratio. A stage is binned to the
 nearest radial and axial grid node. The thread-local accumulators never enter
 the particle update or the field solve. The option defaults to off.
 
-`rf_pic_spatial_m-1_solveNNNNNN.bin` uses little-endian int32
+`rf_pic_spatial_m<M>_solveNNNNNN.bin` uses little-endian int32
 `schema=1,nr,nz,m,solve,level,first_step,last_step,steps`, then float64
 `duration_s,ledger_J,grid_minus_ledger_J,exterior_J,exterior_abs_net_J`.
 The remaining float64 arrays are `r(nr),z(nz),volume(nr,nz),work_J(nr,nz)`,
@@ -72,3 +72,20 @@ interval's RF ledger before writing. Outputs are tied to installed solve IDs.
 `6.1.44@1` exercises this diagnostic with the coarse online smoke geometry.
 `6.1.44@2` repeats `6.1.43@9` at 10 km/s, 500 A, m=-1 and with the static
 electric field disabled. The only added input is the spatial recorder.
+
+### Axisymmetric single loop (6.1.45)
+
+- `6.1.45@1` is a 61 × 101 cold-to-kinetic PIC smoke run for the ring.
+- `6.1.45@2` repeats `6.1.44@2` with an axisymmetric type-0 ring
+  centred at the axial grid node 0.05333333333333334 m, nearest the
+  downstream cold ion cyclotron resonance. The 500 A peak current is
+  preserved by cross-section overlap integration of the unit-current source.
+- `6.1.45@3` repeats the archived `6.1.44@1` helical smoke input for regression.
+
+Variant 7 with the consistent cell axis retains the PEC curl and material
+inner products. For m=0, the first radial cell uses linear transverse
+electric traces and an even axial trace, with homogeneous axis values for
+the cyclotron auxiliary amplitudes. The axisymmetric source has only an
+azimuthal component. Level 0 and Level 3 use the same electric traces and
+adjoint E+ coupling. Spatial ion RF work uses the same installed-field
+windows as in 6.1.44.

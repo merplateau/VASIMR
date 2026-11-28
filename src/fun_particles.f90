@@ -880,6 +880,11 @@ subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_
     do m_loc=m_start,m_end
         Em_tp=s3*e_output(m_loc,ir1,iz1,:)+s1*e_output(m_loc,ir2,iz2,:) &
             +s2*e_output(m_loc,ir2,iz1,:)+s4*e_output(m_loc,ir1,iz2,:)
+        if(ir1==1.and.rf_axisymmetric_cell_active(m_loc))then
+            ! Interpolate the axial component with the even first-cell basis.
+            Em_tp(3)=Em_tp(3)-fr*(1d0-fr)*((1d0-fz)*(e_output(m_loc,ir2,iz1,3)-e_output(m_loc,ir1,iz1,3)) &
+                +fz*(e_output(m_loc,ir2,iz2,3)-e_output(m_loc,ir1,iz2,3)))
+        endif
         phase_factor=exp(cmplx(0.0d0,1.0d0)*m_loc*th_tp)
         c1_6(1:3)=c1_6(1:3)+Em_tp*phase_factor
     enddo

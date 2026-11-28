@@ -5036,7 +5036,8 @@ logical function quanbo_regular_is_free(rr,zz)
 end function
 
 subroutine quanbo_regular_build
- use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,rf_weak_eplus_active,region9CellAxisConsistent
+ use the_whole_varibles,only:nr,nz,r,z,dr,dz,b0_DC,rf_cell_trace,rf_weak_eplus_active,region9CellAxisConsistent, &
+     rf_axisymmetric_cell_active,m
  use quanbo_regular_weak_state
  implicit none
  integer::rr,zz,gx,gy,a,b,k,l,q,node,nodes(4),ra(4),za(4),ec(8),pc(2),np,col,slot,off,nn
@@ -5105,6 +5106,7 @@ subroutine quanbo_regular_build
     rq=r(ra(k));w=(r(rr+1)**2-r(rr)**2)*dz/8d0
     psi=(/(1-xi)*(1-eta),xi*(1-eta),(1-xi)*eta,xi*eta/)
     pr=2d0*rq/(r(rr+1)**2-r(rr)**2)*(/-(1-eta),1-eta,-eta,eta/)
+    if(rr==1.and.rf_axisymmetric_cell_active(m))pr=(/-(1-eta),1-eta,-eta,eta/)/dr
     pz=(/-(1-xi),-xi,1-xi,xi/)/dz
     ba=b0_DC(ra(k),za(k),4)
     br=b0_DC(ra(k),za(k),1)/ba;bz=b0_DC(ra(k),za(k),3)/ba;dp=br*pr+bz*pz
@@ -5146,7 +5148,7 @@ end subroutine
 subroutine quanbo_assemble_regular_eplus
  use the_whole_varibles,only:nr,nz,A_helicon,A_quanbo,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
  quanbo_fit_pole,quanbo_fit_residue,quanbo_paper_alpha,quanbo_paper_beta,omc2,om,qi,b0_DC,mi,rf_row_mass, &
- quanboOpenBoundary,m
+ quanboOpenBoundary,m,rf_axisymmetric_cell_active
  use quanbo_regular_weak_state
  implicit none
  integer::nn,ns,cap,node,rr,zz,j,l,ws,ps,k,a,b,off,nb,ir,jz,row,col,uindex,st
@@ -5154,7 +5156,8 @@ subroutine quanbo_assemble_regular_eplus
  complex*16::cold,delta,pole,res,val
  integer*8::total
  integer,external::quanbo_paper_w_state,quanbo_paper_phi_state,quanbo_paper_state_unknown
- if(quanboOpenBoundary/=0.or.abs(m)/=1)error stop 'regular auxiliary path is defined for PEC |m|=1'
+ if(quanboOpenBoundary/=0.or.(abs(m)/=1.and..not.rf_axisymmetric_cell_active(m))) &
+  error stop 'Regular auxiliary path needs PEC and a supported axis basis'
  call quanbo_regular_build
  nn=nr*nz;ns=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
  total=int(A_helicon.nzmax,8)+int(ns,8)*nn

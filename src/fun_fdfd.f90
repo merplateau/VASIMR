@@ -2007,6 +2007,7 @@ subroutine totalsolve
     if(rf_regular_pole_active())e_int(1,:,1)=e_m(1,:,1)
 
     e_int(1:nr,1:nz,2)=e_m(1:nr,1:nz,2)
+    if(rf_axisymmetric_cell_active(m))e_int(1,:,1:2)=0d0
 
     e_int(1:nr,2:nz,3)=(0.5D0+0.0D0*i)*(e_m(1:nr,2:nz,3)+e_m(1:nr,1:nz-1,3))
     e_int(1:nr,1,3)=e_m(1:nr,1,3)
@@ -4243,7 +4244,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
         A_helicon,omc2,om,epson0,mu0,eq_b,dr,dz,r,i,ja_m_nor,ep,plasma_node_area,pi,si_species, &
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
-        rf_cell_material_active,rf_regular_pole_active,rf_split_ion_plus_active,rf_ion_plus_sigma, &
+        rf_cell_material_active,rf_axisymmetric_cell_active,rf_split_ion_plus_active,rf_ion_plus_sigma, &
         rf_cell_species_sigma,rf_material_vacuum_probe
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
@@ -4253,10 +4254,11 @@ subroutine region9_compatible_device_A_core(variance_ep)
     complex*16,allocatable :: brhs(:)
     real*8 :: rw,zw,wt,rm,rm0,wr,cut_volume,cut_mean(2),cut_cov(2,2)
     complex*16,external :: quanbo_pml_stretch,quanbo_pml_inverse_stretch,region9_absorber_epsilon,region9_absorber_mu
-    if(abs(m)/=1.or.(iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2).or. &
+    if((abs(m)/=1.and..not.rf_axisymmetric_cell_active(m)).or. &
+       (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2).or. &
        iswitch_baffle/=0.or.switch_z_boundary/=1.or.rs/=0d0.or. &
        solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or.fdfdConservativeInterface/=0)then
-        write(*,*)'FATAL: device path supports |m|=1 cold/paper-E+ cylindrical metal box only.'
+        write(*,*)'FATAL: device path needs regular |m|=1 or axisymmetric cell PEC with cold/paper E+.'
         error stop 212
     endif
     call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion)
@@ -4314,7 +4316,11 @@ subroutine region9_compatible_device_A_core(variance_ep)
       do iz0=1,nz-1
         cc=(/idx(ir0,iz0,1),idx(ir0,iz0+1,1),idx(ir0,iz0,3),idx(ir0+1,iz0,3)/)
         cw=(/dcmplx(-1d0/dz,0d0),dcmplx(1d0/dz,0d0),dcmplx(1d0/dr,0d0),dcmplx(-1d0/dr,0d0)/)
-        call curl_form(4,cc,cw,rm*dr*dz*quanbo_pml_inverse_stretch(dble(iz0)+.5d0)/region9_absorber_mu(dble(iz0)+.5d0))
+        ! In the first m=0 cell curl_theta has the same 2*r/dr basis as Er.
+        ! Its cylindrical squared norm is twice the midpoint-weighted norm.
+        wr=rm*dr*dz
+        if(ir0==1.and.rf_axisymmetric_cell_active(m))wr=2d0*wr
+        call curl_form(4,cc,cw,wr*quanbo_pml_inverse_stretch(dble(iz0)+.5d0)/region9_absorber_mu(dble(iz0)+.5d0))
       enddo
       do iz0=1,nz
         zw=dz;if(iz0==1.or.iz0==nz)zw=dz/2d0
@@ -4482,33 +4488,13 @@ contains
       integer::rr,zz,comp,node
       node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
       free=rf_e_free(rr,zz,comp)
-      if(comp==3.and.rr==1)free=.false.
+      if(comp==3.and.rr==1.and..not.rf_axisymmetric_cell_active(m))free=.false.
     end function
     subroutine proj(row,n,cols,weights)
       integer,intent(in)::row
       integer,intent(out)::n,cols(2)
       complex*16,intent(out)::weights(2)
-      integer::rr,zz,comp,node
-      n=0;cols=0;weights=0d0
-      node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
-      if(rf_regular_pole_active().and.comp==2.and.rr<=2)then
-        if(zz>1.and.zz<nz)then
-          n=1;cols(1)=idx(1,zz,1);weights(1)=i*dble(m)
-        endif
-        return
-      endif
-      if(free(row))then
-        n=1;cols(1)=row;weights(1)=1d0
-      elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
-        if(region9CutCellInterface==8)then
-          n=1;cols(1)=row;weights(1)=1d0
-          return
-        endif
-        n=2;cols=(/idx(1,zz,1),idx(2,zz,1)/)
-        weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
-      elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
-        n=1;cols(1)=idx(rr,nz-1,3);weights(1)=1d0
-      endif
+      call region9_device_trace(row,n,cols,weights)
     end subroutine
     subroutine expand(n,cols,weights,ne,ce,we)
       integer,intent(in)::n,cols(n)
@@ -4612,9 +4598,23 @@ end subroutine region9_compatible_device_A_core
 ! the azimuthal winding/end-arc current on the actual staggered grid.
 subroutine region9_compatible_device_source
     use the_whole_varibles,only: m,nr,nz,r,dz,i,ja_m_nor,iswitch_antenna_type, &
-        solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary,dev_rf_jz_snapshot
+        solverType,quanboPhysicsLevel,iswitch_wall_expansion,dev_rf_jz_snapshot, &
+        rf_axisymmetric_cell_active,rf_e_free,dr
     implicit none
     integer :: rr,zz
+    if(rf_axisymmetric_cell_active(m).and.iswitch_antenna_type==0)then
+        ! An axisymmetric ring is closed without an axial return current.
+        if(any(abs(ja_m_nor(:,:,1))>0d0).or.any(abs(ja_m_nor(:,:,3))>0d0))error stop 214
+        if(len_trim(dev_rf_jz_snapshot)>0)error stop 214
+        if(abs(sum(ja_m_nor(:,:,2))*dr*dz-1d0)>1d-10)error stop 'Single-loop source must integrate to 1 A'
+        do rr=1,nr
+            do zz=1,nz
+                if(abs(ja_m_nor(rr,zz,2))==0d0)cycle
+                if(.not.rf_e_free(rr,zz,2))error stop 'Single-loop source overlaps a constrained PEC or axis edge'
+            enddo
+        enddo
+        return
+    endif
     if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
        (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2))then
         write(*,*)'FATAL: compatible source control supports closed cold straight |m|=1 type-11 only.'
@@ -4633,7 +4633,8 @@ end subroutine region9_compatible_device_source
 ! Power-adjoint traces for the new device path. All returned columns are
 ! independent electric DOFs after PEC/axis/normal-ghost elimination.
 subroutine region9_device_trace(row,n,cols,weights)
-    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface,rf_regular_pole_active
+    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface,rf_regular_pole_active, &
+        rf_axisymmetric_cell_active
     implicit none
     integer,intent(in)::row
     integer,intent(out)::n,cols(2)
@@ -4649,18 +4650,21 @@ subroutine region9_device_trace(row,n,cols,weights)
         return
     endif
     isfree=rf_e_free(rr,zz,comp)
-    if(comp==3.and.rr==1)isfree=.false.
+    if(comp==3.and.rr==1.and..not.rf_axisymmetric_cell_active(m))isfree=.false.
     if(isfree)then
         n=1;cols(1)=row;weights(1)=1d0
     elseif(comp==2.and.rr==1.and.zz>1.and.zz<nz)then
+        if(rf_axisymmetric_cell_active(m))return
         if(region9CutCellInterface==8)then
           n=1;cols(1)=row;weights(1)=1d0
           return
         endif
         n=2;cols=(/3*zz-2,3*(nz+zz)-2/)
         weights=(/1.5d0*i*dble(m),-.5d0*i*dble(m)/)
-    elseif(comp==3.and.zz==nz.and.rr>1.and.rr<nr)then
-        n=1;cols(1)=row-3;weights(1)=1d0
+    elseif(comp==3.and.zz==nz.and.rr<nr)then
+        if(rr>1.or.rf_axisymmetric_cell_active(m))then
+            n=1;cols(1)=row-3;weights(1)=1d0
+        endif
     endif
 end subroutine
 
@@ -4758,7 +4762,7 @@ subroutine region9_device_audit(solution)
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
         quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active, &
-        rf_ion_plus_sigma,rf_weak_eplus_active,rf_solve_file_label
+        rf_ion_plus_sigma,rf_weak_eplus_active,rf_solve_file_label,rf_axisymmetric_cell_active
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
@@ -4838,6 +4842,7 @@ subroutine region9_device_audit(solution)
       flux_right=flux_right-pi/mu0*radial*real(et*conjg(b_m(rr,jr,1)),8)
       if(rr==nr)cycle
       er_mass=(r(rr)+dr/2d0)*dr
+      if(rr==1.and.rf_axisymmetric_cell_active(m))er_mass=2d0*er_mass
       er=.5d0*(e_m(rr,jl-1,1)+e_m(rr,jl,1))
       flux_left=flux_left+pi/mu0*er_mass*real(er*conjg(b_m(rr,jl-1,2)),8)
       er=.5d0*(e_m(rr,jr,1)+e_m(rr,jr+1,1))

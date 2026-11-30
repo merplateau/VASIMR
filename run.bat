@@ -144,11 +144,12 @@ set "HYPIC_B0_RESOURCE_SHA256="
 set "HYPIC_KAP_RESOURCE_SHA256="
 set "HYPIC_PLASMA_LOAD_RESOURCE_SHA256="
 set "HYPIC_QUANBO_FIT_SHA256="
+set "HYPIC_QUANBO_LEVEL3_DEFAULT_FIT_PATH="
 set "HYPIC_QUANBO_ELECTRON_FIT_SHA256="
 set "HYPIC_DEV_FDFD_DENSITY_SNAPSHOT_SHA256="
 set "HYPIC_DEV_FDFD_TEMPERATURE_SNAPSHOT_SHA256="
 set "HYPIC_DEV_FDFD_VELOCITY_SNAPSHOT_SHA256="
-for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%src\get_nml_resource_hashes.ps1" -NmlPath "!NML_PATH!"`) do set "%%A=%%B"
+for /f "usebackq tokens=1,* delims==" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%src\get_nml_resource_hashes.ps1" -NmlPath "!NML_PATH!" -BuildCommit "!MF_COMMIT!"`) do set "%%A=%%B"
 if /i not "!HYPIC_RESOURCE_HASH_PREFLIGHT!"=="PASS" (
     echo ERROR: external resource hash/shape preflight failed.
     exit /b 9

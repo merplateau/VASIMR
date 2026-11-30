@@ -1,5 +1,14 @@
 # Unified paper code
 
+## Bundled Level 3 fit (v6.1.50)
+
+For `solverType=1` and `quanboPhysicsLevel=3`, omitting `quanboFitFile` selects
+the tagged `examples/quanbo/paper_eplus_j8_h8_k2_1000.dat` through `run1.bat`.
+The fit keeps the eight kinetic poles and uses eight positive Helmholtz terms
+on the original 2–1000 m⁻¹ band. Explicit fit paths still select their original
+resources, including archived runs. The launcher verifies the bundled file
+against the build commit and records its SHA-256.
+
 ## PEC initialization correction (v6.1.25)
 
 The field-input reader also initializes quanboOpenBoundary. Its default is

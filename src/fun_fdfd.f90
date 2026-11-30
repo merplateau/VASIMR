@@ -2,7 +2,7 @@ subroutine fdfd_ini
     use the_whole_varibles
     implicit none
 
-    integer :: nmlid
+    integer :: nmlid,fit_path_status
 
     namelist /fdfdConfig/ &
         & mTruncation, &
@@ -167,6 +167,11 @@ subroutine fdfd_ini
     if(.not.(quanboUniformTolerance>0.0d0))then
         write(*,*) 'FATAL ERROR: quanboUniformTolerance must be positive.'
         error stop 57
+    endif
+    if(solverType==1 .and. quanboPhysicsLevel==3 .and. len_trim(quanboFitFile)==0)then
+        call get_environment_variable('HYPIC_QUANBO_LEVEL3_DEFAULT_FIT_PATH', &
+            quanboFitFile,status=fit_path_status)
+        if(fit_path_status/=0)quanboFitFile=''
     endif
     if(solverType==1 .and. quanboPhysicsLevel>=1 .and. len_trim(quanboFitFile)==0)then
         write(*,*) 'FATAL ERROR: QuanBO-CYL kinetic levels require quanboFitFile.'

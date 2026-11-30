@@ -1,7 +1,10 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$NmlPath
+    [string]$NmlPath,
+
+    [ValidatePattern('^[0-9a-fA-F]{40}$')]
+    [string]$BuildCommit
 )
 
 Set-StrictMode -Version Latest
@@ -148,10 +151,33 @@ try {
     if ($solverMatches.Count -eq 1) { $solverType = [int]$solverMatches[0].Groups[1].Value }
     if ($levelMatches.Count -eq 1) { $physicsLevel = [int]$levelMatches[0].Groups[1].Value }
     if ($solverType -eq 1 -and $physicsLevel -ge 1) {
-        $fitPath = Get-SingleNmlPathValue -Text $cleanText -Key 'quanboFitFile'
+        $useDefaultFit = $physicsLevel -eq 3 -and $cleanText -notmatch '(?im)\bquanboFitFile\b\s*='
+        if ($useDefaultFit) {
+            if (-not $BuildCommit) {
+                throw 'Omitting quanboFitFile requires a tagged build with a bundled Level 3 fit.'
+            }
+            $repoRoot = Split-Path -Parent $PSScriptRoot
+            $fitResource = 'examples/quanbo/paper_eplus_j8_h8_k2_1000.dat'
+            $fitReference = '{0}:{1}' -f $BuildCommit, $fitResource
+            $expectedFitBlob = & git -C $repoRoot rev-parse --verify --quiet $fitReference
+            if ($LASTEXITCODE -ne 0) {
+                throw 'This tagged build requires an explicit quanboFitFile.'
+            }
+            $fitPath = Join-Path $repoRoot $fitResource
+        }
+        else {
+            $fitPath = Get-SingleNmlPathValue -Text $cleanText -Key 'quanboFitFile'
+        }
         $resolvedFit = (Resolve-Path -LiteralPath $fitPath).Path
         if (-not (Test-Path -LiteralPath $resolvedFit -PathType Leaf)) {
             throw "quanboFitFile is not a regular file: $resolvedFit"
+        }
+        if ($useDefaultFit) {
+            $actualFitBlob = & git -C $repoRoot hash-object --no-filters -- $resolvedFit
+            if ($LASTEXITCODE -ne 0 -or $actualFitBlob -ne $expectedFitBlob) {
+                throw 'The bundled Level 3 fit does not match the tagged build.'
+            }
+            Write-Output "HYPIC_QUANBO_LEVEL3_DEFAULT_FIT_PATH=$resolvedFit"
         }
         $fitHash = (Get-FileHash -LiteralPath $resolvedFit -Algorithm SHA256).Hash.ToLowerInvariant()
         Write-Output "HYPIC_QUANBO_FIT_SHA256=$fitHash"

@@ -1,117 +1,3 @@
-module quanbo_shared_pole_solver
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    implicit none
-    private
-    public :: shared_pole_workspace, initialize_shared_poles, solve_shared_poles
-
-    type shared_pole_workspace
-        complex*16, allocatable :: v(:,:), z(:,:), r(:,:,:), rhs(:,:), s(:,:), coeff(:,:)
-        complex*16, allocatable :: work(:), column(:), projection(:)
-        real*8, allocatable :: c(:,:)
-        integer, allocatable :: finished_at(:)
-    end type
-
-    abstract interface
-        subroutine apply_pole_seed(source, lifted, image)
-            complex*16, intent(in) :: source(:)
-            complex*16, intent(out) :: lifted(:), image(:)
-        end subroutine
-    end interface
-
-contains
-
-    subroutine initialize_shared_poles(state, row_count, block_size, poles, max_steps)
-        type(shared_pole_workspace), intent(out) :: state
-        integer, intent(in) :: row_count, block_size, poles, max_steps
-        allocate(state%v(row_count,max_steps+1),state%z(block_size,max_steps))
-        allocate(state%r(max_steps,max_steps,poles),state%rhs(max_steps+1,poles))
-        allocate(state%s(max_steps,poles),state%c(max_steps,poles),state%coeff(max_steps,poles))
-        allocate(state%work(row_count),state%column(max_steps+1),state%projection(max_steps+1))
-        allocate(state%finished_at(poles))
-    end subroutine
-
-    subroutine solve_shared_poles(state, shifts, source, solutions, apply_seed, tolerance, steps, relative, ok)
-        type(shared_pole_workspace), intent(inout) :: state
-        complex*16, intent(in) :: shifts(:), source(:)
-        complex*16, intent(out) :: solutions(size(state%z,1),size(shifts))
-        procedure(apply_pole_seed) :: apply_seed
-        real*8, intent(in) :: tolerance
-        integer, intent(out) :: steps
-        real*8, intent(out) :: relative
-        logical, intent(out) :: ok
-        complex*16, parameter :: one=(1d0,0d0),zero=(0d0,0d0),minus_one=(-1d0,0d0)
-        complex*16 :: a,b,diagonal
-        real*8 :: scale,beta,magnitude
-        integer :: limit,node_count,block_size,j,k,p,pass
-
-        node_count=size(source); block_size=size(solutions,1); limit=size(state%z,2)
-        scale=norm2(abs(source))
-        steps=0; relative=0d0; ok=.true.
-        if(scale<=tiny(scale))then
-            solutions=zero
-            return
-        endif
-
-        state%finished_at=0
-        state%rhs=zero; state%rhs(1,:)=scale
-        state%v(:,1)=source/scale
-        relative=1d0
-        do k=1,limit
-            steps=k
-            call apply_seed(state%v(:,k),state%z(:,k),state%work)
-            magnitude=norm2(abs(state%work))
-            state%column(1:k)=zero
-            do pass=1,2
-                call zgemv('C',node_count,k,one,state%v,node_count,state%work,1,zero,state%projection,1)
-                call zgemv('N',node_count,k,minus_one,state%v,node_count,state%projection,1,one,state%work,1)
-                state%column(1:k)=state%column(1:k)+state%projection(1:k)
-            enddo
-            beta=norm2(abs(state%work))
-            state%column(k+1)=beta
-            relative=0d0
-            do p=1,size(shifts)
-                if(state%finished_at(p)>0)cycle
-                state%projection(1:k+1)=shifts(p)*state%column(1:k+1)
-                state%projection(k)=state%projection(k)+one
-                do j=1,k-1
-                    a=state%projection(j); b=state%projection(j+1)
-                    state%projection(j)=state%c(j,p)*a+state%s(j,p)*b
-                    state%projection(j+1)=-conjg(state%s(j,p))*a+state%c(j,p)*b
-                enddo
-                call zlartg(state%projection(k),state%projection(k+1),state%c(k,p),state%s(k,p),diagonal)
-                state%r(1:k-1,k,p)=state%projection(1:k-1)
-                state%r(k,k,p)=diagonal
-                a=state%rhs(k,p)
-                state%rhs(k,p)=state%c(k,p)*a
-                state%rhs(k+1,p)=-conjg(state%s(k,p))*a
-                relative=max(relative,abs(state%rhs(k+1,p))/scale)
-                if(abs(state%rhs(k+1,p))<=tolerance*scale)state%finished_at(p)=k
-            enddo
-
-            if(all(state%finished_at>0))exit
-            if(.not.ieee_is_finite(beta).or.beta<=100d0*epsilon(beta)*magnitude)exit
-            state%v(:,k+1)=state%work/beta
-        enddo
-
-        ok=all(state%finished_at>0).and.ieee_is_finite(relative)
-        if(.not.ok)return
-        state%coeff=zero
-        do p=1,size(shifts)
-            k=state%finished_at(p)
-            do j=k,1,-1
-                if(abs(state%r(j,j,p))<=tiny(scale))then
-                    ok=.false.
-                    return
-                endif
-                a=state%rhs(j,p)-sum(state%r(j,j+1:k,p)*state%coeff(j+1:k,p))
-                state%coeff(j,p)=a/state%r(j,j,p)
-            enddo
-        enddo
-        call zgemm('N','N',block_size,size(shifts),steps,one,state%z,block_size, &
-            state%coeff,limit,zero,solutions,block_size)
-    end subroutine
-end module quanbo_shared_pole_solver
-
 subroutine solve_rf_field
     use the_whole_varibles
     implicit none
@@ -629,8 +515,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     use types
     use the_whole_varibles
     use omp_lib
-    use quanbo_shared_pole_solver
-    use quanbo_regular_weak_state, only: regular_mass,regular_c,regular_cc,regular_nc,regular_free
     use ifport,only:setenvqq
     implicit none
     type :: quanbo_pardiso_block
@@ -661,14 +545,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     real*8 :: field_error_residual
     character*16 :: field_left_env
     integer :: field_left_status,field_left_length
-    type(shared_pole_workspace), allocatable :: shared_workspace
-    complex*16, allocatable :: pole_shifts(:), shared_source(:)
-    real*8, allocatable :: thermal_width(:)
-    real*8 :: shared_tolerance,shared_worst,shared_wall,shared_mark,profile_total,profile_mark
-    real*8 :: profile_prepare,profile_loop,profile_recover,profile_field,profile_call
-    integer, parameter :: shared_max_steps=64
-    integer :: shared_seed,shared_calls,shared_steps,shared_peak_steps
-    logical :: shared_enabled,shared_fallback,profile_bofw
 
     reduced_field=region9AuditVariant==7.and.quanboPhysicsLevel==3
     krylov_n=A.n
@@ -690,18 +566,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         write(*,*)'ITERATIVE left field preconditioning; physical and field-error residual gates both required.'
         flush(6)
     endif
-    shared_enabled=solver_env_flag('VASIMR_SHARED_POLE_KRYLOV')
-    profile_bofw=shared_enabled.or.solver_env_flag('VASIMR_BOFW_PROFILE')
-    if(shared_enabled)then
-        if(.not.(reduced_field.and.dev_Only4CalE==1.and.quanboOpenBoundary==0.and. &
-            (region9CutCellInterface==7.or.rf_weak_eplus_active()))) &
-            error stop 'Shared pole Krylov requires the field-only compatible Level 3 PEC solve'
-        call prepare_shared_operator
-    endif
-    shared_fallback=.false.
-    shared_calls=0;shared_steps=0;shared_peak_steps=0;shared_worst=0d0;shared_wall=0d0
-    profile_total=omp_get_wtime()
-    profile_prepare=0d0;profile_recover=0d0;profile_field=0d0
     field_error_residual=0d0
     call findnzmax(A)
     allocate(A_csr.row(A.n+1),A_csr.col(A.nzmax),A_csr.val(A.nzmax))
@@ -729,9 +593,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         total_iterations=0
         converged=.true.
     else
-        profile_mark=omp_get_wtime()
         call build_block_preconditioner
-        profile_prepare=omp_get_wtime()-profile_mark
         if(reduced_field)call load_initial_field
         if(field_left_preconditioning)then
             call apply_field_inverse(rhs_value(1:krylov_n),work)
@@ -748,7 +610,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         converged=.false.
     endif
 
-    profile_mark=omp_get_wtime()
     do while(.not.converged .and. total_iterations<quanboGmresMaxIterations)
         call csr_matvec(x_value,ax_value)
         residual=rhs_value-ax_value
@@ -929,7 +790,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
         if(used_columns==0)exit
     enddo
 
-    profile_loop=omp_get_wtime()-profile_mark
     quanbo_linear_iterations=max(quanbo_linear_iterations,total_iterations)
     quanbo_preconditioned_residual=max(quanbo_preconditioned_residual,estimated_residual)
     fdfd_relative_residual_max=max(fdfd_relative_residual_max,actual_residual)
@@ -947,18 +807,6 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     deallocate(residual,work,ax_value,krylov_basis,hessenberg)
     if(allocated(preconditioned_basis))deallocate(preconditioned_basis)
     deallocate(rotation_s,rotation_c,rotated_rhs,small_solution)
-    if(profile_bofw)then
-        write(*,'(a,l1,a,i0,a,i0,a,i0)') 'BOFW PROFILE shared_fallback=',shared_fallback, &
-            ' shared_calls=',shared_calls,' shared_steps=',shared_steps,' shared_max_steps=',shared_peak_steps
-        write(*,'(a,es16.8)') 'BOFW PROFILE shared_relative_shift_residual=',shared_worst
-        write(*,'(a,f12.6)') 'BOFW PROFILE shared_aux_wall_s=',shared_wall
-        write(*,'(a,f12.6)') 'BOFW PROFILE total_linear_wall_s=',omp_get_wtime()-profile_total
-        write(*,'(a,f12.6)') 'BOFW PROFILE build_factors_wall_s=',profile_prepare
-        write(*,'(a,f12.6)') 'BOFW PROFILE krylov_loop_wall_s=',profile_loop
-        write(*,'(a,f12.6)') 'BOFW PROFILE aux_recover_wall_s=',profile_recover
-        write(*,'(a,f12.6)') 'BOFW PROFILE field_backsolve_wall_s=',profile_field
-        flush(6)
-    endif
 
 contains
     subroutine build_block_preconditioner
@@ -1009,7 +857,6 @@ contains
             call coo_to_csr(A_helicon,cold_field_csr)
             endif
         endif
-        if(shared_enabled)block_count=2
         allocate(preconditioner_blocks(block_count))
         do block_index=1,block_count
             if(block_index==1)then
@@ -1018,8 +865,6 @@ contains
             else
                 preconditioner_blocks(block_index)%offset=base_unknowns &
                     +(block_index-2)*auxiliary_block_size
-                if(shared_enabled)preconditioner_blocks(block_index)%offset=base_unknowns &
-                    +(shared_seed-1)*auxiliary_block_size
                 preconditioner_blocks(block_index)%n=auxiliary_block_size
             endif
             allocate(preconditioner_blocks(block_index)%row( &
@@ -1265,9 +1110,7 @@ contains
         complex*16,intent(out)::full_value(A.n)
         full_value=0d0
         preconditioner_blocks(1)%rhs=input_field
-        profile_call=omp_get_wtime()
         call solve_preconditioner_block(1)
-        profile_field=profile_field+omp_get_wtime()-profile_call
         full_value(1:krylov_n)=preconditioner_blocks(1)%solution
         call recover_auxiliary(full_value)
     end subroutine
@@ -1275,37 +1118,7 @@ contains
     subroutine recover_auxiliary(full_value)
         implicit none
         complex*16,intent(inout)::full_value(A.n)
-        integer::block_index,first_index,last_index,local_row,global_row,local_entry,global_column,inner_steps
-        real*8::started,inner_relative
-        logical::inner_ok
-
-        started=omp_get_wtime()
-        if(shared_enabled)then
-            call shared_pole_response(full_value(1:krylov_n),full_value(krylov_n+1:), &
-                inner_steps,inner_relative,inner_ok)
-            shared_calls=shared_calls+1
-            shared_steps=shared_steps+inner_steps
-            shared_peak_steps=max(shared_peak_steps,inner_steps)
-            shared_worst=max(shared_worst,inner_relative)
-            shared_wall=shared_wall+omp_get_wtime()-started
-            if(inner_ok)then
-                profile_recover=profile_recover+omp_get_wtime()-started
-                return
-            endif
-
-            write(*,'(a,i0,a,es13.5)') 'Shared pole solve fell back to independent LU after ', &
-                inner_steps,' inner steps, residual=',inner_relative
-            flush(6)
-            profile_recover=profile_recover+omp_get_wtime()-started
-            deallocate(shared_workspace)
-            call release_block_preconditioner
-            shared_enabled=.false.
-            shared_fallback=.true.
-            shared_mark=omp_get_wtime()
-            call build_block_preconditioner
-            profile_prepare=profile_prepare+omp_get_wtime()-shared_mark
-            started=omp_get_wtime()
-        endif
+        integer::block_index,first_index,last_index,local_row,global_row,local_entry,global_column
         !$omp parallel do default(shared) &
         !$omp& private(block_index,first_index,last_index,local_row,global_row,local_entry,global_column) &
         !$omp& schedule(static)
@@ -1328,88 +1141,6 @@ contains
             full_value(first_index:last_index)=preconditioner_blocks(block_index)%solution
         enddo
         !$omp end parallel do
-        profile_recover=profile_recover+omp_get_wtime()-started
-    end subroutine recover_auxiliary
-
-    logical function solver_env_flag(key)
-        character(*), intent(in) :: key
-        character(8) :: value
-        integer :: status,length
-        call get_environment_variable(key,value,length=length,status=status)
-        solver_env_flag=status==0.and.length==1.and.value=='1'
-    end function
-
-    subroutine prepare_shared_operator
-        integer :: j,extent,poles
-        real*8 :: eta,anisotropy,c0,velocity,thermal
-        real*8 :: spread(quanbo_fit_state_count)
-        complex*16 :: cold
-
-        extent=nr*nz
-        poles=quanbo_fit_state_count
-        do j=1,poles
-            spread(j)=maxval(abs(quanbo_fit_pole- quanbo_fit_pole(j)))
-        enddo
-        shared_seed=minloc(spread,dim=1)
-        shared_tolerance=max(1d-13,min(1d-10,0.01d0*quanboGmresTolerance))
-        allocate(pole_shifts(poles),thermal_width(extent),shared_source(extent),shared_workspace)
-        pole_shifts=quanbo_fit_pole-quanbo_fit_pole(shared_seed)
-        thermal_width=0d0
-        do j=1,extent
-            if(.not.regular_free(j))cycle
-            call quanbo_regular_material(j,eta,anisotropy,c0,velocity,thermal,cold)
-            thermal_width(j)=thermal/om
-        enddo
-        call initialize_shared_poles(shared_workspace,extent,(1+quanbo_paper_helmholtz_count)*extent, &
-            poles,min(shared_max_steps,extent))
-        write(*,'(a,i0,a,i0,a,es11.4)') 'BOFW shared pole solve: ',poles,' shifts, seed pole ', &
-            shared_seed, ', inner relative tolerance=',shared_tolerance
-        flush(6)
-    end subroutine
-
-    subroutine shared_pole_response(electric,auxiliary,steps,relative,ok)
-        complex*16, intent(in) :: electric(krylov_n)
-        complex*16, intent(out) :: auxiliary((1+quanbo_paper_helmholtz_count)*nr*nz,quanbo_fit_state_count)
-        integer, intent(out) :: steps
-        real*8, intent(out) :: relative
-        logical, intent(out) :: ok
-        integer :: node,k
-        complex*16 :: projected
-
-        ! Each W row has the same projected E+ source, and the Helmholtz
-        ! rows have zero source. The shift changes only the W rows.
-        !$omp parallel do private(node,k,projected) schedule(static)
-        do node=1,nr*nz
-            shared_source(node)=0d0
-            if(.not.regular_free(node))cycle
-            projected=0d0
-            do k=1,regular_nc(node)
-                projected=projected+regular_c(k,node)*electric(regular_cc(k,node))
-            enddo
-            shared_source(node)=projected/regular_mass(node)
-        enddo
-        !$omp end parallel do
-        call solve_shared_poles(shared_workspace,pole_shifts,shared_source,auxiliary, &
-            apply_shared_seed,shared_tolerance,steps,relative,ok)
-    end subroutine
-
-    subroutine apply_shared_seed(source,lifted,image)
-        complex*16, intent(in) :: source(:)
-        complex*16, intent(out) :: lifted(:),image(:)
-        integer :: extent,h,first,last
-
-        extent=nr*nz
-        preconditioner_blocks(2)%rhs(1:extent)=source
-        preconditioner_blocks(2)%rhs(extent+1:)=0d0
-        call solve_preconditioner_block(2)
-        lifted=preconditioner_blocks(2)%solution
-        image=-sum(quanbo_paper_alpha)*lifted(1:extent)
-        do h=1,quanbo_paper_helmholtz_count
-            first=h*extent+1
-            last=first+extent-1
-            image=image+quanbo_paper_alpha(h)*quanbo_paper_beta(h)**2*lifted(first:last)
-        enddo
-        image=thermal_width*image
     end subroutine
 
     subroutine solve_preconditioner_block(block_index)

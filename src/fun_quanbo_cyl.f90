@@ -572,6 +572,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     A_csr.n=A.n
     A_csr.nzmax=A.nzmax
     call coo_to_csr(A,A_csr)
+    if(quanboIonSck2==1)write(*,'(a,i0)')'SCK augmented CSR nnz=',A_csr.nzmax
     if(reduced_field)call quanbo_release_coo_for_krylov(A,A_csr)
     allocate(residual(A.n),work(A.n),ax_value(A.n))
     allocate(krylov_basis(krylov_n,quanboGmresRestart+1))
@@ -838,7 +839,7 @@ contains
             ! the strong W-Phi response while retaining only J independent
             ! auxiliary factors.
             auxiliary_block_size=(1+quanbo_paper_helmholtz_count)*node_count
-            block_count=1+quanbo_fit_state_count
+            block_count=1+quanbo_fit_state_count*(1+quanboIonSck2)
         else
             auxiliary_block_size=node_count
             block_count=1+(A_csr.n-base_unknowns)/node_count
@@ -3485,7 +3486,12 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         write(*,'(a,2es12.4,a,es12.4)') '  physical |k_parallel| band [1/m] = ', &
             quanbo_fit_kappa_min,quanbo_fit_kappa_max,', max relative error=', &
             quanbo_fit_max_error
-        write(*,'(a)') '  Ion Eminus, ion parallel, and every electron channel remain cold.'
+        if(quanboIonSck2==1)then
+            write(*,'(a,i0)')'  Ion SCK n=2 resonant plus, local counter-rotating FLR; independent pole blocks=', &
+                2*quanbo_fit_state_count
+        else
+            write(*,'(a)') '  Ion Eminus, ion parallel, and every electron channel remain cold.'
+        endif
         if(quanboColdLimitTest==1)then
             write(*,'(a)') '  Explicit cold-limit test: uniform isotropic Ti and zero U_parallel.'
         else
@@ -3521,6 +3527,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         call set_eq_b
         call set_A
         call do_reallocate
+        if(quanboIonSck2==1.and..not.rf_weak_eplus_active())error stop 'SCK requires regular mode trace'
         call quanbo_assemble_paper_eplus_matrix
 
         allocate(quanbo_rhs(A_quanbo.n),quanbo_solution(A_quanbo.n))
@@ -3540,6 +3547,7 @@ subroutine maxwell_quanbo_cyl_paper_eplus
         call totalsolve
         call quanbo_audit_paper_parallel_spectrum
         call quanbo_apply_paper_eplus_current_and_power(quanbo_solution)
+        if(quanboIonSck2==1)call quanbo_sck_diagnostics(quanbo_solution)
         if(fdfdConservativeInterface==1)call rf_record_conservative_balance
         if(region9AuditVariant==7)call region9_device_audit(quanbo_solution)
         call accumulate_axis_regularity(axis_regularity_numerator,axis_regularity_denominator)
@@ -5148,7 +5156,7 @@ end subroutine
 subroutine quanbo_assemble_regular_eplus
  use the_whole_varibles,only:nr,nz,A_helicon,A_quanbo,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
  quanbo_fit_pole,quanbo_fit_residue,quanbo_paper_alpha,quanbo_paper_beta,omc2,om,qi,b0_DC,mi,rf_row_mass, &
- quanboOpenBoundary,m,rf_axisymmetric_cell_active
+ quanboOpenBoundary,m,rf_axisymmetric_cell_active,quanboIonSck2
  use quanbo_regular_weak_state
  implicit none
  integer::nn,ns,cap,node,rr,zz,j,l,ws,ps,k,a,b,off,nb,ir,jz,row,col,uindex,st
@@ -5168,9 +5176,11 @@ subroutine quanbo_assemble_regular_eplus
    (1+k+quanbo_paper_helmholtz_count+regular_nc(node)+regular_nc(node)*(1+k) &
     +quanbo_paper_helmholtz_count*(l+2))
  enddo
+ if(quanboIonSck2==1)call quanbo_sck_capacity(total)
+ if(total>=huge(cap))error stop 'Regular COO capacity exceeds 32-bit index'
  cap=int(total)
  allocate(A_quanbo.row(cap),A_quanbo.col(cap),A_quanbo.val(cap))
- A_quanbo.n=(3+ns)*nn;A_quanbo.nzmax=A_helicon.nzmax
+ A_quanbo.n=(3+ns*(1+quanboIonSck2))*nn;A_quanbo.nzmax=A_helicon.nzmax
  A_quanbo.row(1:A_helicon.nzmax)=A_helicon.row(1:A_helicon.nzmax)
  A_quanbo.col(1:A_helicon.nzmax)=A_helicon.col(1:A_helicon.nzmax)
  A_quanbo.val(1:A_helicon.nzmax)=A_helicon.val(1:A_helicon.nzmax)
@@ -5229,6 +5239,8 @@ subroutine quanbo_assemble_regular_eplus
    enddo
   enddo
  enddo
+ if(quanboIonSck2==1)call quanbo_assemble_sck
+ if(A_quanbo.nzmax<cap)A_quanbo.col(A_quanbo.nzmax+1)=0
  call findnzmax(A_quanbo)
 end subroutine
 
@@ -5796,3 +5808,336 @@ subroutine record_pic_energy_window(window,inject)
         power_loss_ave(1:4),particle_rf_power,particle_es_power,particle_collision_power,particle_numerical_power,closure
     close(u)
 end subroutine record_pic_energy_window
+
+! Fixed transverse phases: e1=(bz,0,-br), e2=e_phi.  Differentiating
+! projected circular amplitudes includes magnetic-frame rotation.  The
+! azimuthal spin connection is -bz/r in both helicities.
+subroutine quanbo_sck_drive(node,n,cols,grad)
+ use the_whole_varibles,only:nr,nz,r,dr,dz,m,b0_DC,rf_material_trace,rf_axisymmetric_cell_active,nr_wall
+ implicit none
+ integer,intent(in)::node
+ integer,intent(out)::n,cols(32)
+ complex*16,intent(out)::grad(32,2)
+ integer::rr,zz,k,lo,hi
+ real*8::br,bz
+ rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+ n=0;cols=0;grad=0d0
+ if(rr<=1.or.rr>=nr.or.zz<=1.or.zz>=nz)return
+ br=b0_DC(rr,zz,1)/b0_DC(rr,zz,4);bz=b0_DC(rr,zz,3)/b0_DC(rr,zz,4)
+ call add(rr,zz,(-m-bz)/r(rr),(m-bz)/r(rr))
+ lo=rr-1;hi=min(rr+1,nr_wall(zz))
+ call add(lo,zz,-bz/((hi-lo)*dr),-bz/((hi-lo)*dr))
+ call add(hi,zz,bz/((hi-lo)*dr),bz/((hi-lo)*dr))
+ lo=zz;hi=zz
+ if(rr<=nr_wall(zz-1))lo=zz-1
+ if(rr<=nr_wall(zz+1))hi=zz+1
+ if(hi>lo)then
+  call add(rr,lo,br/((hi-lo)*dz),br/((hi-lo)*dz))
+  call add(rr,hi,-br/((hi-lo)*dz),-br/((hi-lo)*dz))
+ endif
+contains
+ subroutine add(ir,jz,dp,dm)
+  integer,intent(in)::ir,jz
+  real*8,intent(in)::dp,dm
+  integer::comp,j,l,count,nt,raw(2),ec(2),p
+  complex*16::weights(2),tw(2),v(2),factor
+  real*8::ba
+  if(dp==0d0.and.dm==0d0)return
+  ba=b0_DC(ir,jz,4)
+  do comp=1,3
+   call rf_material_trace(ir,jz,comp,count,raw,weights)
+   select case(comp)
+   case(1)
+    if(ir==1.and.rf_axisymmetric_cell_active(m))cycle
+    if(ir==nr_wall(jz).and.ir>1)then
+     count=1;raw(1)=3*((ir-2)*nz+jz)-2;weights(1)=1d0
+    endif
+    v=b0_DC(ir,jz,3)/ba
+   case(2)
+    v=(/(0d0,1d0),(0d0,-1d0)/)
+   case(3)
+    v=-b0_DC(ir,jz,1)/ba
+   end select
+   do j=1,count
+    call region9_device_trace(raw(j),nt,ec,tw)
+    do l=1,nt
+     factor=weights(j)*tw(l)/sqrt(2d0)
+     if(abs(factor)*maxval(abs(v))==0d0)cycle
+     do p=1,n
+      if(cols(p)==ec(l))exit
+     enddo
+     if(p>n)then
+      if(p>size(cols))error stop 'SCK drive support'
+      n=p;cols(p)=ec(l)
+     endif
+     grad(p,:)=grad(p,:)+factor*v*(/dp,dm/)
+    enddo
+   enddo
+  enddo
+ end subroutine
+end subroutine
+
+! q_lambda = local * Gplus + sum(coeff * W), W driven by dr*Gplus.
+! From the v_perp^4 Maxwellian moment and the Vlasov force weight
+! 1-kU/omega+(A-1)k(v_parallel-U)/omega. J-pole residues sum to -1.
+subroutine quanbo_sck_response(node,local,rho,n,cols,coeff)
+ use the_whole_varibles,only:nr,nz,dr,om,qi,mi,b0_DC,c,quanbo_fit_state_count,quanbo_fit_residue
+ use quanbo_regular_weak_state
+ implicit none
+ integer,intent(in)::node
+ integer,intent(out)::n,cols(80)
+ complex*16,intent(out)::coeff(80)
+ real*8,intent(out)::local,rho
+ real*8::eta,anis,c0,flow,vt,ratio,f
+ complex*16::cold,pole_weight
+ integer::j,ws,rr,zz,off,nb
+ integer,external::quanbo_paper_w_state,quanbo_paper_state_unknown
+ rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+ call quanbo_regular_material(node,eta,anis,c0,flow,vt,cold)
+ ratio=qi*b0_DC(rr,zz,4)/(mi*om)
+ f=.5d0*eta*anis*(vt/(c*ratio))**2
+ local=-f*(anis-1d0);rho=f/(1d0+2d0*ratio)
+ c0=anis+(1d0-anis)*2d0*ratio
+ n=0
+ do j=1,quanbo_fit_state_count
+  ws=quanbo_paper_w_state(j+quanbo_fit_state_count)
+  pole_weight=-f*quanbo_fit_residue(j)/dr
+  n=n+1;cols(n)=quanbo_paper_state_unknown(ws,node);coeff(n)=pole_weight*c0
+  do off=1,9
+   if(abs(regular_h(off,node))==0d0.or.flow==0d0)cycle
+   nb=node+((off-1)/3-1)*nz+mod(off-1,3)-1
+   if(nb<=nz)cycle
+   n=n+1;cols(n)=quanbo_paper_state_unknown(ws,nb)
+   coeff(n)=-pole_weight*anis*flow/om*regular_h(off,node)/regular_mass(node)
+  enddo
+ enddo
+end subroutine
+
+subroutine quanbo_sck_capacity(total)
+ use the_whole_varibles,only:nr,nz,quanbo_fit_state_count,quanbo_paper_helmholtz_count
+ use quanbo_regular_weak_state
+ implicit none
+ integer*8,intent(inout)::total
+ integer::node,n,cols(32),h,g,j,nh
+ complex*16::grad(32,2)
+ j=quanbo_fit_state_count;nh=quanbo_paper_helmholtz_count
+ do node=1,nr*nz
+  if(node<=nz.or..not.regular_free(node))then
+   total=total+j*(1+nh)
+  else
+   call quanbo_sck_drive(node,n,cols,grad)
+   h=count(abs(regular_h(:,node))>0d0);g=count(regular_g(:,node)/=0d0)
+   total=total+n*n+j*(n*(1+h)+1+h+n+nh*(3+g))
+  endif
+ enddo
+end subroutine
+
+subroutine quanbo_assemble_sck
+ use the_whole_varibles,only:nr,nz,qi,mi,om,b0_DC,dr,A_quanbo,rf_row_mass,quanbo_fit_pole, &
+  quanbo_fit_state_count,quanbo_paper_helmholtz_count,quanbo_paper_alpha,quanbo_paper_beta
+ use quanbo_regular_weak_state
+ implicit none
+ integer::node,rr,zz,j,l,n,ng,gc(32),wc(80),a,b,row,ws,ps,wr,pr,nb,off
+ complex*16::grad(32,2),coeff(80),fac,entry,pole,cold
+ real*8::local,rho,eta,anis,c0,flow,vt,beta,alpha
+ integer,external::quanbo_paper_w_state,quanbo_paper_state_unknown
+ do node=1,nr*nz
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+  if(rr==1.or..not.regular_free(node))then
+   do j=1,quanbo_fit_state_count
+    ws=quanbo_paper_w_state(j+quanbo_fit_state_count)
+    do l=0,quanbo_paper_helmholtz_count
+     row=quanbo_paper_state_unknown(ws+l,node)
+     call setTriplet(row,row,(1d0,0d0),A_quanbo)
+    enddo
+   enddo
+   cycle
+  endif
+  call quanbo_sck_drive(node,ng,gc,grad)
+  call quanbo_sck_response(node,local,rho,n,wc,coeff)
+  do a=1,ng
+   row=gc(a);fac=regular_mass(node)/rf_row_mass(row)
+   do b=1,ng
+    entry=fac*(local*conjg(grad(a,1))*grad(b,1)+rho*conjg(grad(a,2))*grad(b,2))
+    if(abs(entry)>0d0)call setTriplet(row,gc(b),entry,A_quanbo)
+   enddo
+   do b=1,n
+    entry=fac*conjg(grad(a,1))*coeff(b)
+    if(abs(entry)>0d0)call setTriplet(row,wc(b),entry,A_quanbo)
+   enddo
+  enddo
+  call quanbo_regular_material(node,eta,anis,c0,flow,vt,cold)
+  do j=1,quanbo_fit_state_count
+   ws=quanbo_paper_w_state(j+quanbo_fit_state_count);wr=quanbo_paper_state_unknown(ws,node)
+   pole=quanbo_fit_pole(j)
+   entry=1d0-2d0*qi*b0_DC(rr,zz,4)/(mi*om)-pole*vt/om*sum(quanbo_paper_alpha)
+   call setTriplet(wr,wr,entry,A_quanbo)
+   do a=1,ng
+    call setTriplet(wr,gc(a),-dr*grad(a,1),A_quanbo)
+   enddo
+   do off=1,9
+    if(abs(regular_h(off,node))==0d0)cycle
+    nb=node+((off-1)/3-1)*nz+mod(off-1,3)-1
+    if(nb<=nz)cycle
+    call setTriplet(wr,quanbo_paper_state_unknown(ws,nb),-flow/om*regular_h(off,node)/regular_mass(node),A_quanbo)
+   enddo
+   do l=1,quanbo_paper_helmholtz_count
+    beta=quanbo_paper_beta(l);alpha=quanbo_paper_alpha(l)
+    ps=ws+l;pr=quanbo_paper_state_unknown(ps,node)
+    call setTriplet(wr,pr,pole*vt/om*alpha*beta**2,A_quanbo)
+    call setTriplet(pr,pr,dcmplx(beta**2,0d0),A_quanbo)
+    call setTriplet(pr,wr,(-1d0,0d0),A_quanbo)
+    do off=1,9
+     if(regular_g(off,node)==0d0)cycle
+     nb=node+((off-1)/3-1)*nz+mod(off-1,3)-1
+     if(nb<=nz)cycle
+     call setTriplet(pr,quanbo_paper_state_unknown(ps,nb),dcmplx(regular_g(off,node)/regular_mass(node),0d0),A_quanbo)
+    enddo
+   enddo
+  enddo
+ enddo
+end subroutine
+
+subroutine quanbo_sck_diagnostics(solution)
+ use the_whole_varibles,only:nr,nz,m,pi,om,mu0,rf_row_mass,rf_material_trace,rf_solve_file_label, &
+  jp_m,nth,th,im,jp_record,jp_ac,power_depo_rthz,power_depo_species_m,power_depo_2D, &
+  plasma_node_rz_weight,outputDir,i_now,quanbo_fit_kappa_max,quanboMaxOutOfBandEnergyFraction
+ use quanbo_regular_weak_state
+ implicit none
+ complex*16,intent(in)::solution(*)
+ complex*16,allocatable::drive(:,:),native_j(:,:),node_j(:,:,:)
+ real*8,allocatable::work(:,:,:)
+ complex*16::grad(32,2),coeff(80),flux(2),v,w(2),tw(2),phase
+ integer::node,ng,n,gc(32),wc(80),a,row,s,k,rr,zz,t,u,comp,raw(2),ec(2),nt,l,j,off,nb
+ real*8::local,rho,weight,p_node,p_adj(2),p_weak(2),den,energy,bound,pm
+ character*32::mt
+ allocate(drive(nr*nz,2),native_j(3*nr*nz,2),node_j(nr,nz,3),work(nr,nz,2))
+ drive=0d0;native_j=0d0;node_j=0d0;work=0d0;p_adj=0d0;p_weak=0d0
+ do node=nz+1,nr*nz
+  if(.not.regular_free(node))cycle
+  rr=(node-1)/nz+1;zz=mod(node-1,nz)+1
+  call quanbo_sck_drive(node,ng,gc,grad)
+  call quanbo_sck_response(node,local,rho,n,wc,coeff)
+  do a=1,ng
+   drive(node,:)=drive(node,:)+grad(a,:)*solution(gc(a))
+  enddo
+  flux=(/local,rho/)*drive(node,:)
+  do a=1,n
+   flux(1)=flux(1)+coeff(a)*solution(wc(a))
+  enddo
+  weight=regular_mass(node);pm=plasma_node_rz_weight(rr,zz)
+  do s=1,2
+   work(rr,zz,s)=-pi*weight*aimag(conjg(drive(node,s))*flux(s))/(om*mu0)
+   p_weak(s)=p_weak(s)+work(rr,zz,s)
+   do a=1,ng
+    row=gc(a);comp=mod(row-1,3)+1
+    v=(0d0,1d0)*weight*conjg(grad(a,s))*flux(s)/(om*mu0)
+    native_j(row,s)=native_j(row,s)+v/rf_row_mass(row)
+    p_node=pi*real(conjg(solution(row))*v,8)/pm
+    power_depo_rthz(rr,zz,comp)=power_depo_rthz(rr,zz,comp)+p_node
+   enddo
+  enddo
+  power_depo_species_m(rr,zz,1,m)=power_depo_species_m(rr,zz,1,m)+sum(work(rr,zz,:))/pm
+ enddo
+ do row=1,3*nr*nz
+  p_adj=p_adj+pi*rf_row_mass(row)*real(conjg(solution(row))*native_j(row,:),8)
+ enddo
+ do rr=1,nr
+  do zz=1,nz
+   node=(rr-1)*nz+zz
+   if(plasma_node_rz_weight(rr,zz)<=0d0)cycle
+   do comp=1,3
+    call rf_material_trace(rr,zz,comp,n,raw,w)
+    do k=1,n
+     call region9_device_trace(raw(k),nt,ec,tw)
+     do l=1,nt
+      node_j(rr,zz,comp)=node_j(rr,zz,comp)+w(k)*tw(l)*sum(native_j(ec(l),:))
+     enddo
+    enddo
+   enddo
+   regular_warm_density(rr,zz)=regular_warm_density(rr,zz)+sum(work(rr,zz,:))/plasma_node_rz_weight(rr,zz)
+  enddo
+ enddo
+ regular_delta_current=regular_delta_current+node_j
+ jp_m=jp_m+node_j
+ do t=1,nth
+  phase=exp(im*th(t));jp_record(:,t,:,:)=jp_record(:,t,:,:)+phase*node_j
+  jp_ac(:,t,:,:)=jp_ac(:,t,:,:)+phase*node_j
+ enddo
+ power_depo_2D=sum(power_depo_rthz,dim=3)
+ den=sum(regular_mass*abs(drive(:,1))**2);energy=0d0
+ do node=nz+1,nr*nz
+  if(.not.regular_free(node))cycle
+  do off=1,9
+   if(regular_g(off,node)==0d0)cycle
+   nb=node+((off-1)/3-1)*nz+mod(off-1,3)-1
+   energy=energy+regular_g(off,node)*real(conjg(drive(node,1))*drive(nb,1),8)
+  enddo
+ enddo
+ energy=max(0d0,energy)/max(tiny(1d0),den);bound=min(1d0,energy/quanbo_fit_kappa_max**2)
+ write(*,'(a,2es18.9)')'SCK drive k_parallel rms and upper-band energy bound=',sqrt(energy),bound
+ write(*,'(a,2es18.9)')'SCK resonant and counter-rotating weak work [W]=',p_weak*i_now**2
+ write(*,'(a,2es18.9)')'SCK native current work minus weak work [W]=',(p_adj-p_weak)*i_now**2
+ if(bound>quanboMaxOutOfBandEnergyFraction)error stop 'SCK upper fitted-band gate'
+ mt=rf_solve_file_label(m)
+ open(newunit=u,file=trim(outputDir)//'ion_sck_m'//trim(mt)//'.bin',status='new',access='stream',form='unformatted')
+ write(u)nr,nz,m,i_now,drive,work,native_j,p_weak,p_adj
+ close(u)
+end subroutine
+
+
+! Field preconditioner only. Freeze the same ion SCK symbol at the two
+! signed antenna wave numbers used by the n=1 field preconditioner.
+subroutine quanbo_sck_add_field_preconditioner
+ use the_whole_varibles,only:nr,nz,qi,mi,om,c,b0_DC,rf_row_mass,A_helicon,k_constant, &
+  quanbo_fit_state_count,quanbo_fit_pole,quanbo_fit_residue,quanbo_fit_kappa_min,quanbo_fit_kappa_max, &
+  quanbo_paper_alpha,quanbo_paper_beta
+ use quanbo_regular_weak_state,only:regular_mass,regular_free
+ implicit none
+ integer :: node,rr,zz,j,a,b,sgn,n,cols(32),revised_capacity
+ integer*8 :: required
+ real*8 :: kabs,habs,n0,detuning,ratio,eta,anis,c1,flow,vt,scale,rho,weight
+ complex*16 :: grad(32,2),lambda,resolvent,cold,value
+ required=int(A_helicon%nzmax,8)
+ do node=nz+1,nr*nz
+    if(.not.regular_free(node))cycle
+    call quanbo_sck_drive(node,n,cols,grad)
+    required=required+int(n,8)*n
+ enddo
+ if(required>=huge(revised_capacity))error stop 'SCK field preconditioner exceeds LP64'
+ revised_capacity=int(required)+1
+ if(size(A_helicon%col)<revised_capacity)then
+    if(A_helicon%nzmax<size(A_helicon%col))A_helicon%col(A_helicon%nzmax+1)=0
+    call reallocate(A_helicon,revised_capacity)
+ endif
+ kabs=max(quanbo_fit_kappa_min,min(quanbo_fit_kappa_max,abs(k_constant)))
+ habs=sum(quanbo_paper_alpha*kabs**2/(kabs**2+quanbo_paper_beta**2))
+ do node=nz+1,nr*nz
+    if(.not.regular_free(node))cycle
+    rr=(node-1)/nz+1
+    zz=mod(node-1,nz)+1
+    ratio=qi*b0_DC(rr,zz,4)/(mi*om)
+    call quanbo_regular_material(node,eta,anis,c1,flow,vt,cold)
+    scale=.5d0*eta*anis*(vt/(c*ratio))**2
+    rho=scale/(1d0+2d0*ratio)
+    lambda=-scale*(anis-1d0)
+    do sgn=-1,1,2
+       n0=1d0-sgn*kabs*flow/om
+       detuning=n0-2d0*ratio
+       resolvent=0d0
+       do j=1,quanbo_fit_state_count
+          resolvent=resolvent+quanbo_fit_residue(j)/(detuning-quanbo_fit_pole(j)*vt*habs/om)
+       enddo
+       lambda=lambda-.5d0*scale*(n0+(anis-1d0)*detuning)*resolvent
+    enddo
+    call quanbo_sck_drive(node,n,cols,grad)
+    do a=1,n
+       weight=regular_mass(node)/rf_row_mass(cols(a))
+       do b=1,n
+          value=weight*(conjg(grad(a,1))*lambda*grad(b,1)+conjg(grad(a,2))*rho*grad(b,2))
+          if(abs(value)>0d0)call setTriplet(cols(a),cols(b),value,A_helicon)
+       enddo
+    enddo
+ enddo
+ write(*,'(a,es14.6)')'Field preconditioner includes local ion SCK symbol at +/- k [1/m]: ',kabs
+end subroutine

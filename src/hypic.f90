@@ -170,7 +170,7 @@ module the_whole_varibles
     ! QuanBO-CYL is released in validated physics levels.  Level 0 is the
     ! cold-plasma cylindrical Maxwell reference; higher levels are admitted
     ! only after their own causality/passivity gates are implemented.
-    integer*4 :: quanboPhysicsLevel=0
+    integer*4 :: quanboPhysicsLevel=0, quanboIonSck2=0
     ! 1 permits explicitly requested extrapolation outside the certified
     ! detuning and kappa boxes.  It never disables fit/passivity/pole or
     ! linear-solve audits, and every extrapolated solve is marked in health.

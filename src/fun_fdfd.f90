@@ -11,7 +11,7 @@ subroutine fdfd_ini
         & iswitch_vacum_dielectric_type, &
         & solverType, &
         & fdfdConservativeInterface, region9AuditVariant, region9CutCellInterface, region9CellAxisConsistent, &
-        & quanboPhysicsLevel, quanboPicColdControl, &
+        & quanboPhysicsLevel, quanboPicColdControl, quanboIonSck2, &
         & quanboFullAccess, &
         & quanboOpenBoundary, &
         & quanboPmlCells, &
@@ -49,6 +49,7 @@ subroutine fdfd_ini
     region9CellAxisConsistent=0
     fdfdConservativeInterface=0
     quanboPhysicsLevel=0
+    quanboIonSck2=0
     quanboPicColdControl=0
     quanboFullAccess=0
     quanboOpenBoundary=0
@@ -76,6 +77,9 @@ subroutine fdfd_ini
     read(nmlid, nml=fdfdConfig)
     close(nmlid)
 
+    if(quanboIonSck2<0.or.quanboIonSck2>1)error stop 'quanboIonSck2 must be 0 or 1'
+    if(quanboIonSck2==1.and.(solverType/=1.or.quanboPhysicsLevel/=3.or.quanboLinearSolver/=2.or. &
+      .not.rf_cell_material_active()))error stop 'Ion SCK needs Level 3 regular PEC field-Schur solver'
     if(region9CellAxisConsistent<0.or.region9CellAxisConsistent>1)error stop 250
     if(region9CellAxisConsistent==1)then
       if(region9AuditVariant/=7.or.region9CutCellInterface/=0.or.quanboOpenBoundary/=0.or. &
@@ -4948,7 +4952,7 @@ end subroutine region9_device_audit
 subroutine region9_device_schur_csr(field_csr)
     use types,only:sparse_complex
     use the_whole_varibles,only:nr,nz,ep,eq_b,A_helicon,si,epson0,om,i,plasma_active_mask,region9CutCellInterface, &
-        rf_cell_material_active,rf_weak_eplus_active
+        rf_cell_material_active,rf_weak_eplus_active,quanboIonSck2
     implicit none
     type(sparse_complex),intent(out)::field_csr
     type(sparse_complex)::saved_field
@@ -5022,6 +5026,7 @@ subroutine region9_device_schur_csr(field_csr)
     else
         call region9_compatible_device_A
     endif
+    if(quanboIonSck2==1)call quanbo_sck_add_field_preconditioner
     call region9_restore_main_axis(A_helicon,eq_b)
     field_csr.n=A_helicon.n;field_csr.nzmax=A_helicon.nzmax
     allocate(field_csr.row(field_csr.n+1),field_csr.col(field_csr.nzmax),field_csr.val(field_csr.nzmax))

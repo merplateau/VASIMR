@@ -199,7 +199,11 @@ subroutine particles_initialization
             x(ip,1)=xtp
             x(ip,2)=ytp
             x(ip,3)=ztp
-            particle_weight_ratio(ip)=hara_radial_weight_ratio(rtp)
+            if(inlet_shape==1)then
+                particle_weight_ratio(ip)=hara_radial_weight_ratio((0.5d0+int(rtp/dr))*dr)
+            else
+                particle_weight_ratio(ip)=hara_radial_weight_ratio(rtp)
+            endif
 
             ! A volume sample uses a Maxwellian, while the inlet sampler
             ! weights the axial distribution by crossing speed.
@@ -221,6 +225,12 @@ subroutine particles_initialization
             ip=ip+1;
         endif
     end do
+    ! Wall rejection changes the mean initial importance weight. Conserve
+    ! the mask-integrated prefill inventory without rescaling later births.
+    if(inlet_shape==1.and.radial_weighting_mode==1.and.n_active>0)then
+        particle_weight_ratio(1:n_active)=particle_weight_ratio(1:n_active)* &
+            (ntar_set/sum(particle_weight_ratio(1:n_active)))
+    endif
     !x_e=x
     np_e=n_active
     if(pic_initial_beam_fill==1.and.iswitch_log==1)call record_initial_beam_fill
@@ -426,6 +436,37 @@ subroutine injection_sub(rtp,x3,v3,v_ex)
     v3(3)=v_ex*tp3+vz0
 end subroutine injection_sub
 
+! Use the same shell weight as configure_radial_importance_cdf.
+! Its inverse-probability correction is constant within each area-uniform shell.
+subroutine mapped_birth_weight(radius,weight)
+    use the_whole_varibles
+    implicit none
+    real*8,intent(in)::radius
+    real*8,intent(out)::weight
+    integer :: j,u
+    integer,save :: births=0
+    real*8,allocatable,save :: counts(:)
+    real*8 :: hara_radial_weight_ratio,cumulative
+    j=min(nrp_source,2+int(radius/dr))
+    weight=hara_radial_weight_ratio(0.5d0*(r_particle_inj(j-1)+r_particle_inj(j)))
+    if(iswitch_log/=1.or.births>=100000)return
+    if(.not.allocated(counts))allocate(counts(nrp_source),source=0d0)
+    counts(j)=counts(j)+weight
+    births=births+1
+    if(births/=100000)return
+    open(newunit=u,file=trim(outputDir)//'1inlet_sampling.dat',status='replace',action='write')
+    write(u,'(a)')'# First 100000 births: radius_m density_m-3 target_CDF importance_CDF weighted_CDF shell_weight'
+    cumulative=0d0
+    do j=1,nrp_source
+        cumulative=cumulative+counts(j)
+        write(u,'(6es24.15e3)')r_particle_inj(j),inlet_background_density+ &
+            (n0_set-inlet_background_density)*inlet_profile(r_particle_inj(j)), &
+            pdf_ne_source_r(j),pdf_ne_source_r_sample(j),cumulative/sum(counts),counts(j)
+    enddo
+    close(u)
+    deallocate(counts)
+end subroutine mapped_birth_weight
+
 subroutine injection_inlet_sub(ip_set)
     USE the_whole_varibles
     implicit none
@@ -440,7 +481,11 @@ subroutine injection_inlet_sub(ip_set)
     th_tp=2*pi*rand_0_1
     x(ip_set,1)=rtp*cos(th_tp)
     x(ip_set,2)=rtp*sin(th_tp)
-    particle_weight_ratio(ip_set)=hara_radial_weight_ratio(rtp)
+    if(inlet_shape==1)then
+        call mapped_birth_weight(rtp,particle_weight_ratio(ip_set))
+    else
+        particle_weight_ratio(ip_set)=hara_radial_weight_ratio(rtp)
+    endif
 
     call set_particle_velocity(ip_set)
     ! Births are uniform over the current step.  The mover advances a newborn

@@ -92,6 +92,7 @@ subroutine initialize
         & CrCzType, &
         & Cr_guess, &
         & Cz_guess, &
+        & inlet_shape, inlet_scale, &
         & width_ne_r, &
         & width_ne_z, &
         & width_ne_source_z, &
@@ -179,6 +180,7 @@ subroutine initialize
     Ti_inj_perp=0.1d0
     Ti_inj_para=1.0d0
     TminLim=3.0d0
+    inlet_shape=0; inlet_scale=1d0
     width_ne_r=0.005d0
     inlet_background_density=1.0d17
     z_inject_plane=huge(1.0d0)
@@ -360,6 +362,13 @@ subroutine initialize
     if(iswitch_analytic_profile<0 .or. iswitch_analytic_profile>3)then
         write(*,*) 'FATAL ERROR: iswitch_analytic_profile must be 0, 1, 2, or 3.'
         error stop 27
+    endif
+    if(inlet_shape<0.or.inlet_shape>1)error stop 'Unknown inlet_shape'
+    if(inlet_shape==1)then
+        if(.not.ieee_is_finite(inlet_scale).or.inlet_scale<=0d0)error stop 'Invalid inlet_scale'
+        if(iswitch_mirror_mode/=0.or.CrCzType/=2)error stop 'Mapped inlet needs integrated open flow'
+        if(iswitch_analytic_profile==1.or.iswitch_analytic_profile==2) &
+            error stop 'Incompatible RF density override for mapped inlet'
     endif
     if(pic_initial_beam_fill<0.or.pic_initial_beam_fill>1)then
         error stop 'pic_initial_beam_fill must be 0 or 1'
@@ -582,7 +591,9 @@ subroutine initialize
     ! z_resonance=za !@namelist 
     !m,  axial resonant position,usually set z_resonance=za
     
+    if(inlet_shape==1.and.0.0051d0*inlet_scale>=rp_source)error stop 'Mapped peak outside inlet'
     if(use_file_defined_density==1)then
+        if(inlet_shape==1)error stop 'Cannot combine mapped inlet and file density'
         if(pic_initial_beam_fill==1)error stop 'Beam prefill requires the inlet radial density profile'
         call set_ne_Te_ini_file
     else
@@ -1006,7 +1017,8 @@ subroutine record_physical_configuration(z_requested)
         scaling_mode_effective=b0_scaling_mode
         if(b0_scaling_mode==1)auto_lock_applied=1
     endif
-    particle_rate=deltaN_real*n_macro/dt
+    ! Injection count includes importance oversampling; report physical ions.
+    particle_rate=deltaN_real*n_macro/dt/radial_weighting_source_multiplier
     flux_integral_rate=n0_set*source_effective_area*inlet_flux_speed
     ! Ion-equivalent flow only: Ilin reports neutral gas feed, so equality
     ! requires an explicit 100% ionisation/throughput assumption.
@@ -1124,7 +1136,14 @@ subroutine record_physical_configuration(z_requested)
         write(iu,'(a,es26.17e3)') 'throat_bore_radius_m=',r_vac(2)
         write(iu,'(a,es26.17e3)') 'wall_expansion_z_m=',wall_expansion_z
         write(iu,'(a,es26.17e3)') 'outlet_bore_radius_m=',r_vac(3)
-        write(iu,'(a,es26.17e3)') 'inlet_gaussian_width_m=',width_ne_r
+        if(inlet_shape==0)write(iu,'(a,es26.17e3)') 'inlet_gaussian_width_m=',width_ne_r
+    endif
+    write(iu,'(a,i0)') 'inlet_shape=',inlet_shape
+    if(inlet_shape==1)then
+        write(iu,'(a,es26.17e3)') 'inlet_scale=',inlet_scale
+        write(iu,'(a,es26.17e3)') 'inlet_peak_radius_m=',0.0051d0*inlet_scale
+        write(iu,'(a,es26.17e3)') 'inlet_axis_density_m3=',inlet_background_density+ &
+            (n0_set-inlet_background_density)*inlet_profile(0d0)
     endif
     write(iu,'(a,es26.17e3)') 'radial_domain_end_m=',rd
     write(iu,'(a,es26.17e3)') 'axial_domain_start_m=',zs
@@ -1514,12 +1533,12 @@ subroutine set_ne_Te_ini
         error stop 74
     endif
     !set initial plasma
-    ! Gaussian distribution: ni(r,z)=n0*exp(-r^2/(2*rw^2))*exp(-(z-zc)^2/(2*zw^2))
+    ! Shared peak-normalized radial profile for prefill and continuous injection.
     ni=1e7; !initial set to avoid null value
     do ir=1,nr
         do iz=1,nz
             !if(i_plasma_region(ir,iz)>0.5)then
-            tp1=exp(-(r(ir)-r_inject_cener)**2/(2*width_ne_r**2));
+            tp1=inlet_profile(r(ir));
             if(pic_initial_beam_fill==1)then
                 tp2=1.0d0
             else
@@ -1604,7 +1623,7 @@ subroutine set_ne_Te_ini
     !set plasma souce (inject with time)
     !plasma souce in z direction
     !set initial plasma
-    ! Gaussian distribution: ni(r,z)=n0*exp(-r^2/(2*rw^2))*exp(-(z-zc)^2/(2*zw^2))
+    ! Shared peak-normalized radial profile for prefill and continuous injection.
     !pdf_ne_source_r=pdf_ne_r
 
     ! Define n0_set as the peak inlet density.  The small analytic background
@@ -1613,7 +1632,7 @@ subroutine set_ne_Te_ini
     ! when n0_set differs from max_density_set.
     source_beta=ni_bd/n0_set
     do ir=1,nrp_source
-        tp1=exp(-(r_particle_inj(ir)-r_inject_cener)**2/(2*width_ne_r**2));
+        tp1=inlet_profile(r_particle_inj(ir));
         sr(ir)=source_beta+(1.0d0-source_beta)*tp1
     enddo
     sr_half(2:nrp_source)=0.5*(sr(1:nrp_source-1)+sr(2:nrp_source))
@@ -2141,6 +2160,8 @@ subroutine presetDensityProfile
                 r_mapped=r(ir)*sqrt(b_ratio)
                 ni_read(ir,iz)=analytic_background+(n0_set-analytic_background)* &
                     b_ratio*exp(-0.5d0*(r_mapped/width_ne_r)**2)
+                if(inlet_shape==1)ni_read(ir,iz)=analytic_background+(n0_set-analytic_background)* &
+                    b_ratio*inlet_profile(r_mapped)
             enddo
         enddo
     end if

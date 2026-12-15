@@ -140,6 +140,9 @@ module the_whole_varibles
     real*8 :: power_control_requested_current=0.0d0
     real*8 :: power_control_estimated_total_power=0.0d0
     integer(kind=8) :: power_control_update_count=0_8
+    ! 0: legacy Gaussian. 1: scaled weakly hollow mapped inlet (SI radii).
+    integer :: inlet_shape=0
+    real*8 :: inlet_scale=1d0
     real*8 :: width_ne_r,width_ne_z,z_inject_cener ,r_inject_cener,width_ne_source_r,width_ne_source_z
     real*8 :: z_inject_plane=huge(1.0d0)
     ! One-based grid node that represents the PIC inlet.  The physical PIC
@@ -575,6 +578,26 @@ module the_whole_varibles
 
     logical :: rf_material_vacuum_probe=.false.
 contains
+
+    pure real*8 function mapped_shape_mm(u)
+        real*8, intent(in) :: u
+        real*8 :: tail
+        ! Beyond 100 mm at reference scale both components are below double precision range.
+        mapped_shape_mm=0d0
+        if(u>=100d0)return
+        tail=exp(-11.46d0*((u/11.555d0)**2-1d0))
+        mapped_shape_mm=(1d0-0.0538d0*exp(-(u/3.254d0)**2))* &
+            (0.308d0*tail/(1d0+tail)+0.692d0*exp(-(u/15.823d0)**4.309d0))
+    end function
+
+    pure real*8 function inlet_profile(radius)
+        real*8,intent(in)::radius
+        if(inlet_shape==1)then
+            inlet_profile=mapped_shape_mm(1000d0*abs(radius)/inlet_scale)/mapped_shape_mm(5.1d0)
+        else
+            inlet_profile=exp(-(radius-r_inject_cener)**2/(2*width_ne_r**2))
+        endif
+    end function
 
     pure real*8 function paper_ion_temperature(rr,zz,comp)
         integer,intent(in) :: rr,zz,comp

@@ -389,6 +389,10 @@ subroutine grid_ini
 
     Erf6=0.
     e_output=0.0D0
+    if(iswitch_RF_magnetic_field==1)then
+        allocate(b_output(m_start:m_end,1:nr,1:nz,1:n3))
+        b_output=0d0
+    endif
     antenna_source_norm_m=0.0d0
     ni=0.;e_int=0.;Q_ie=0;
     e_AC=0.0D0; b_AC=0.0D0; jp_AC=0.0D0;

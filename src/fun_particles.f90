@@ -928,6 +928,9 @@ subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_
     real*8 :: Es_dc(1:3),Erf_cyl(1:3)
     complex*16 :: c1_6(1:6),Em_tp(1:3),phase_factor,phase_rf1,phase_rf2
 
+    complex*16 :: Bwave(3)
+    real*8 :: Bosc(3)
+
     ! RK stages are evaluated away from the particle's beginning-of-step cell
     ! and at different RF phases, so the cached particle weights cannot be used.
     B_mover=0.0d0
@@ -972,6 +975,7 @@ subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_
 
     c1_6=(0.0d0,0.0d0)
     th_tp=atan2(ytp,xtp)
+    if(iswitch_RF_magnetic_field==1)Bwave=0d0
     do m_loc=m_start,m_end
         Em_tp=s3*e_output(m_loc,ir1,iz1,:)+s1*e_output(m_loc,ir2,iz2,:) &
             +s2*e_output(m_loc,ir2,iz1,:)+s4*e_output(m_loc,ir1,iz2,:)
@@ -982,6 +986,10 @@ subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_
         endif
         phase_factor=exp(cmplx(0.0d0,1.0d0)*m_loc*th_tp)
         c1_6(1:3)=c1_6(1:3)+Em_tp*phase_factor
+        if(iswitch_RF_magnetic_field==1.and.m_loc==m_specific)then
+            Bwave=phase_factor*(s3*b_output(m_loc,ir1,iz1,:)+s1*b_output(m_loc,ir2,iz2,:) &
+                               +s2*b_output(m_loc,ir2,iz1,:)+s4*b_output(m_loc,ir1,iz2,:))
+        endif
     enddo
     if(iswitch_RF2==1)then
         c1_6(4:6)=s3*Erf6(ir1,iz1,4:6)+s1*Erf6(ir2,iz2,4:6) &
@@ -992,6 +1000,11 @@ subroutine interpolation_E_B_at(position,time_field,B_mover,E_mover,Erf_cart,Es_
     phase_rf2=exp(-i*2.0d0*pi*frequency2*time_field)
     Erf_cyl=state_power_on_off*(real(phase_rf1*c1_6(1:3))+real(phase_rf2*c1_6(4:6)))
     if(iswitch_cancel_Erf_before_peak==1 .and. position(3)<zBPeak+1.0d-3)Erf_cyl=0.0d0
+    if(iswitch_RF_magnetic_field==1)then
+        Bosc=state_power_on_off*real(phase_rf1*Bwave,8)
+        if(iswitch_cancel_Erf_before_peak==1.and.position(3)<zBPeak+1d-3)Bosc=0d0
+        B_mover=B_mover+[Bosc(1)*costh-Bosc(2)*sinth,Bosc(1)*sinth+Bosc(2)*costh,Bosc(3)]
+    endif
     erthz=Es_dc+Erf_cyl
 
     E_mover(1)=erthz(1)*costh-erthz(2)*sinth

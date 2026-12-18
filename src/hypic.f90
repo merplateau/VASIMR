@@ -152,6 +152,8 @@ module the_whole_varibles
 
     !!antenna and grid
     integer,parameter :: ns=3,nth=200,n3=3
+    integer :: iswitch_RF_magnetic_field=0
+    complex*16, allocatable :: b_output(:,:,:,:)
     integer iswitch_RF2
     integer::nr,nz,n_vac,nra,nza,i_vac,nz6
     integer*4 :: nzx2,nrd,nzs,nzd,nrp,nrp_source,nrp_max,itp,ir,iz,ierror

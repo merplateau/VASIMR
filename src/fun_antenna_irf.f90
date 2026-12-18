@@ -467,6 +467,7 @@ subroutine update_and_calculate
     ptotal_m(:)=irf_tmp*irf_tmp*ptotal_m(:)
 
     e_output=irf_tmp*e_output
+    if(iswitch_RF_magnetic_field==1)b_output=irf_tmp*b_output
     Xkz_e=irf_tmp*Xkz_e
     max_eth(:)=irf_tmp*max_eth(:)
 

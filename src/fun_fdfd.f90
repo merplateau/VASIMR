@@ -2077,6 +2077,24 @@ subroutine totalsolve
 
 
     e_output(m,:,:,:)=e_int(:,:,:)
+    if(iswitch_RF_magnetic_field==1)then
+        ! Yee faces: Br at z+1/2, Btheta at (r+1/2,z+1/2), Bz at r+1/2.
+        ! Use a one-sided sample at the outer edges and regular |m|=1 axis.
+        block
+          integer :: j,k,jm,km
+          do k=1,nz
+            km=max(1,k-1)
+            do j=1,nr
+              jm=max(1,j-1)
+              b_output(m,j,k,1)=0.5d0*(b_m(j,k,1)+b_m(j,km,1))
+              b_output(m,j,k,2)=0.25d0*(b_m(j,k,2)+b_m(jm,k,2)+b_m(j,km,2)+b_m(jm,km,2))
+              b_output(m,j,k,3)=0.5d0*(b_m(j,k,3)+b_m(jm,k,3))
+            enddo
+            b_output(m,1,k,2)=i*m*b_output(m,1,k,1)
+            b_output(m,1,k,3)=0d0
+          enddo
+        end block
+    endif
     if(iswitch_wall_expansion==2)then
         max_eth(m)=maxval(abs(e_output(m,:,:,2)),mask=plasma_active_mask)
     else

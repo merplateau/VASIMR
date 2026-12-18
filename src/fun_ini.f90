@@ -33,7 +33,7 @@ subroutine initialize
         & TminLim, &
         & iswitch_analytic_profile, &
         & iswitch_mcc, &
-        & iswitch_antenna_type, &
+        & iswitch_antenna_type, iswitch_RF_magnetic_field, &
         & i_switch_power_mode, &
         & power, &
         & matching_loading_resolution, &
@@ -549,6 +549,12 @@ subroutine initialize
     t_rec_evolution=1.0d0*trf
     t_rec_trajectory=trf/200.0d0
 
+    if(iswitch_RF_magnetic_field<0.or.iswitch_RF_magnetic_field>1) error stop 'RF magnetic switch must be 0 or 1'
+    if(iswitch_RF_magnetic_field==1)then
+      if(iswitch_RF2/=0.or.dev_only_replay/=0.or.iswitch_analytic_profile/=0.or.solverType/=1.or. &
+         iswitch_frozen_field/=0.or.iswitch_play_trajectory/=0.or. &
+         iswitch_specific_mode/=1.or.abs(m_specific)/=1) error stop 'RF B requires online single |m|=1 full wave'
+    endif
     call grid_ini
     if(n_vac==3.and.region9CellAxisConsistent/=1) &
         error stop 'The upstream shoulder needs the compatible PEC cell-material path'
@@ -1043,6 +1049,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'dielectric_model=',iswitch_dielectric
     write(iu,'(a,i0)') 'k_parallel_closure_type=',k_closure_type
     write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
+    write(iu,'(a,i0)') 'rf_magnetic_field=',iswitch_RF_magnetic_field
     write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
     write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
     write(iu,'(a,i0)') 'antenna_power_control_mode=',i_switch_power_mode

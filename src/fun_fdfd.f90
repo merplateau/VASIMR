@@ -43,6 +43,7 @@ subroutine fdfd_ini
 
     ! Omitted selectors in historical NML files must retain the legacy FDFD
     ! path exactly.
+    iswitch_specific_mode=0; mTruncation=1; m_specific=-1
     solverType=0
     region9AuditVariant=0
     region9CutCellInterface=0
@@ -96,6 +97,15 @@ subroutine fdfd_ini
         endif
     endif
 
+    if(iswitch_specific_mode==2)then
+        if(.not.rf_cell_material_active().or.solverType/=1.or.quanboOpenBoundary/=0.or. &
+            (quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3)) &
+            error stop 'Odd modes require compatible PEC cells and Level 0 or 3'
+        if(mTruncation<1.or.mTruncation>9.or.mod(mTruncation,2)/=1) &
+            error stop 'mTruncation must be one of 1, 3, 5, 7, 9 for odd modes'
+        if(iswitch_antenna_type/=11.and..not.(abs(iswitch_antenna_type)==1.and.mTruncation==1)) &
+            error stop 'Odd modes require type 11, or type +/-1 with mTruncation=1'
+    endif
     if(iswitch_antenna_type==0)then
         m_start=0
         m_end=-m_start
@@ -109,6 +119,9 @@ subroutine fdfd_ini
             m_start = m_specific
             m_end = m_specific
             m_delta=+2
+        else if(iswitch_specific_mode==2)then
+            m_delta=2
+            write(*,'(a,3i4)')'Odd-m RF range (first,last,step): ',m_start,m_end,m_delta
         end if
     endif
 
@@ -2026,7 +2039,7 @@ subroutine totalsolve
     if(rf_regular_pole_active())e_int(1,:,1)=e_m(1,:,1)
 
     e_int(1:nr,1:nz,2)=e_m(1:nr,1:nz,2)
-    if(rf_axisymmetric_cell_active(m))e_int(1,:,1:2)=0d0
+    if(rf_axisymmetric_cell_active(m).or.rf_higher_odd(m))e_int(1,:,1:2)=0d0
 
     e_int(1:nr,2:nz,3)=(0.5D0+0.0D0*i)*(e_m(1:nr,2:nz,3)+e_m(1:nr,1:nz-1,3))
     e_int(1:nr,1,3)=e_m(1:nr,1,3)
@@ -2048,6 +2061,7 @@ subroutine totalsolve
       enddo
     endif
     if(fdfdConservativeInterface==1)call rf_interpolate_plasma_field
+    if(rf_higher_odd(m))e_int(1,:,:)=0d0
     call findb
     if((region9AuditVariant==4.or.region9AuditVariant==5))then
         do iz=1,nz-1
@@ -2061,6 +2075,7 @@ subroutine totalsolve
               -quanbo_device_q(dble(iz)+.5d0)*(e_m(1,iz+1,2)-e_m(1,iz,2))/dz)/(i*om)
         enddo
     endif
+    if(rf_higher_odd(m))b_m(1,:,1)=0d0
     call findjp
     call ptotalsolve
     do ith=1,nth
@@ -2090,6 +2105,7 @@ subroutine totalsolve
               b_output(m,j,k,2)=0.25d0*(b_m(j,k,2)+b_m(jm,k,2)+b_m(j,km,2)+b_m(jm,km,2))
               b_output(m,j,k,3)=0.5d0*(b_m(j,k,3)+b_m(jm,k,3))
             enddo
+            if(rf_higher_odd(m))b_output(m,1,k,1)=0d0
             b_output(m,1,k,2)=i*m*b_output(m,1,k,1)
             b_output(m,1,k,3)=0d0
           enddo
@@ -2961,12 +2977,13 @@ end subroutine MHD_coeff
 
 
 subroutine find_dTe(dt_te0)
+    use, intrinsic :: ieee_arithmetic, only: ieee_value,ieee_quiet_nan
     use the_whole_varibles
     implicit none
     real*8::para_in(1:5),dTe_2D(nrp,nz),dt_te0
     integer Nte_max
     Nte_max=300
-    dTe_2D=sqrt(-1.)
+    dTe_2D=ieee_value(0.0,ieee_quiet_nan)
     do iz=1,nz
         do ir=1,nrp
             if(i_plasma_region(ir,iz)>0.5)then
@@ -3569,7 +3586,7 @@ subroutine rf_fd_factorize(factor,coo,label,out_of_core)
     use rf_fd_state
     use the_whole_varibles, only: outputDir
     use omp_lib
-    use ifport, only: setenvqq
+    use hypic_platform, only: setenvqq
     implicit none
     type(fd_factor),intent(inout) :: factor
     type(sparse_complex),intent(inout) :: coo
@@ -4252,7 +4269,7 @@ subroutine region9_compatible_antenna_source
     integer :: rr,zz
     if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.quanboPhysicsLevel/=0.or. &
        iswitch_wall_expansion/=0.or.quanboOpenBoundary/=0)then
-        write(*,*)'FATAL: compatible source control supports closed cold straight |m|=1 type-11 only.'
+        write(*,*)'FATAL: unsupported compatible helical mode, antenna type or wall geometry.'
         error stop 213
     endif
     if(maxval(abs(ja_m_nor(:,:,1)))>0d0)error stop 214
@@ -4282,7 +4299,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
         rf_e_mass,rf_e_free,rf_row_mass,FindRegion,n_vac,nr_vac,nr_met,nz_vac,region9AuditVariant, &
         rf_step_cut_node,rf_step_moments,rf_material_trace,rf_material_slope,rf_cell_trace,region9CutCellInterface, &
         rf_cell_material_active,rf_axisymmetric_cell_active,rf_split_ion_plus_active,rf_ion_plus_sigma, &
-        rf_cell_species_sigma,rf_material_vacuum_probe
+        rf_cell_species_sigma,rf_material_vacuum_probe,rf_higher_odd
     implicit none
     complex*16,intent(in)::variance_ep(nr,nz,4)
     integer :: ir0,iz0,c0,row0,a,b,k,l,na,nb,ca(4),cb(4),cap
@@ -4291,11 +4308,11 @@ subroutine region9_compatible_device_A_core(variance_ep)
     complex*16,allocatable :: brhs(:)
     real*8 :: rw,zw,wt,rm,rm0,wr,cut_volume,cut_mean(2),cut_cov(2,2)
     complex*16,external :: quanbo_pml_stretch,quanbo_pml_inverse_stretch,region9_absorber_epsilon,region9_absorber_mu
-    if((abs(m)/=1.and..not.rf_axisymmetric_cell_active(m)).or. &
+    if((abs(m)/=1.and..not.rf_higher_odd(m).and..not.rf_axisymmetric_cell_active(m)).or. &
        (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2).or. &
        iswitch_baffle/=0.or.switch_z_boundary/=1.or.rs/=0d0.or. &
        solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or.fdfdConservativeInterface/=0)then
-        write(*,*)'FATAL: device path needs regular |m|=1 or axisymmetric cell PEC with cold/paper E+.'
+        write(*,*)'FATAL: unsupported device path or RF mode.'
         error stop 212
     endif
     call Find_Region(nr,nz,n_vac,nr_vac,nr_met,nz_vac,FindRegion)
@@ -4333,9 +4350,12 @@ subroutine region9_compatible_device_A_core(variance_ep)
         enddo
       enddo
     enddo
-    ! Br on radial nodes, axial edges. Axis uses the regular |m|=1 limit.
+    ! Br vanishes at the axis for p>1. Replace the first-cell
+    ! contribution to the r=dr radial mass by integral xi**(2*p-1).
     do ir0=1,nr
+      if(ir0==1.and.rf_higher_odd(m))cycle
       rw=(min(r(nr),r(ir0)+dr/2d0)**2-max(0d0,r(ir0)-dr/2d0)**2)/2d0
+      if(ir0==2.and.rf_higher_odd(m))rw=rw+dr**2*(.5d0/dble(abs(m))-.375d0)
       do iz0=1,nz-1
         cc(1:2)=(/idx(ir0,iz0,2),idx(ir0,iz0+1,2)/)
         cw(1:2)=(/dcmplx(1d0/dz,0d0),dcmplx(-1d0/dz,0d0)/)
@@ -4357,6 +4377,7 @@ subroutine region9_compatible_device_A_core(variance_ep)
         ! Its cylindrical squared norm is twice the midpoint-weighted norm.
         wr=rm*dr*dz
         if(ir0==1.and.rf_axisymmetric_cell_active(m))wr=2d0*wr
+        if(ir0==1.and.rf_higher_odd(m))wr=dble(abs(m))*wr
         call curl_form(4,cc,cw,wr*quanbo_pml_inverse_stretch(dble(iz0)+.5d0)/region9_absorber_mu(dble(iz0)+.5d0))
       enddo
       do iz0=1,nz
@@ -4450,7 +4471,9 @@ contains
         do gx=1,2
          do gy=1,2
           xi=(1d0+g(gx))/2d0;eta=(1d0+g(gy))/2d0
+          if(rr==1.and.rf_higher_odd(m))xi=xi**(1d0/dble(abs(m)))
           call rf_cell_trace(rr,zz,xi,eta,cols,S,nw,volume,inside)
+          if(rr==1.and.rf_higher_odd(m))volume=volume/(abs(m)*xi**(abs(m)-1))
           tensor=0d0
           if(inside.and.rf_cell_material_active())then
            do a=1,3
@@ -4636,7 +4659,7 @@ end subroutine region9_compatible_device_A_core
 subroutine region9_compatible_device_source
     use the_whole_varibles,only: m,nr,nz,r,dz,i,ja_m_nor,iswitch_antenna_type, &
         solverType,quanboPhysicsLevel,iswitch_wall_expansion,dev_rf_jz_snapshot, &
-        rf_axisymmetric_cell_active,rf_e_free,dr
+        rf_axisymmetric_cell_active,rf_e_free,dr,rf_higher_odd
     implicit none
     integer :: rr,zz
     if(rf_axisymmetric_cell_active(m).and.iswitch_antenna_type==0)then
@@ -4652,9 +4675,11 @@ subroutine region9_compatible_device_source
         enddo
         return
     endif
-    if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.(quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
+    if((abs(m)/=1.and..not.rf_higher_odd(m)).or. &
+       (iswitch_antenna_type/=11.and.abs(iswitch_antenna_type)/=1).or.solverType/=1.or. &
+       (quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
        (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2))then
-        write(*,*)'FATAL: compatible source control supports closed cold straight |m|=1 type-11 only.'
+        write(*,*)'FATAL: unsupported compatible helical mode, antenna type or wall geometry.'
         error stop 213
     endif
     if(maxval(abs(ja_m_nor(:,:,1)))>0d0)error stop 214
@@ -4670,7 +4695,7 @@ end subroutine region9_compatible_device_source
 ! Power-adjoint traces for the new device path. All returned columns are
 ! independent electric DOFs after PEC/axis/normal-ghost elimination.
 subroutine region9_device_trace(row,n,cols,weights)
-    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface,rf_regular_pole_active, &
+    use the_whole_varibles,only: nr,nz,m,i,rf_e_free,region9CutCellInterface,rf_regular_pole_active,rf_higher_odd, &
         rf_axisymmetric_cell_active
     implicit none
     integer,intent(in)::row
@@ -4680,7 +4705,8 @@ subroutine region9_device_trace(row,n,cols,weights)
     logical::isfree
     node=(row-1)/3;rr=node/nz+1;zz=mod(node,nz)+1;comp=mod(row-1,3)+1
     n=0;cols=0;weights=0d0
-    if(rf_regular_pole_active().and.comp==2.and.rr<=2)then
+    if(rf_higher_odd(m).and.comp==2.and.rr==1)return
+    if((rf_regular_pole_active().or.rf_higher_odd(m)).and.comp==2.and.rr<=2)then
         if(zz>1.and.zz<nz)then
             n=1;cols(1)=3*zz-2;weights(1)=i*dble(m)
         endif
@@ -4706,7 +4732,7 @@ subroutine region9_device_trace(row,n,cols,weights)
 end subroutine
 
 subroutine region9_device_eplus_trace(rr,zz,n,cols,weights)
-    use the_whole_varibles,only:nr,nz,m,b0_DC,i,rf_step_cut_node,rf_material_trace,rf_regular_pole_active
+    use the_whole_varibles,only:nr,nz,m,b0_DC,i,rf_step_cut_node,rf_material_trace,rf_regular_pole_active,rf_higher_odd
     implicit none
     integer,intent(in)::rr,zz
     integer,intent(out)::n,cols(5)
@@ -4716,6 +4742,7 @@ subroutine region9_device_eplus_trace(rr,zz,n,cols,weights)
     real*8::bz,br
     n=0;cols=0;weights=0d0
     if(rr<1.or.rr>=nr.or.zz<1.or.zz>nz)return
+    if(rr==1.and.rf_higher_odd(m))return
     node=(rr-1)*nz+zz
     bz=b0_DC(rr,zz,3)/b0_DC(rr,zz,4);br=b0_DC(rr,zz,1)/b0_DC(rr,zz,4)
     rawcols=(/3*node-2,3*(node-nz)-2,3*node-1,3*node,3*(node-1)/)
@@ -4799,7 +4826,7 @@ subroutine region9_device_audit(solution)
         e_m,e_int,ja_m_nor,b_m,jp_m,power_depo_species_m,ep,eq_b,FindRegion,ir,iz,Region, &
         pi,outputDir,fdfd_relative_residual_max,rf_step_cut_node,rf_cutcell_covariance_power,region9CutCellInterface, &
         quanboPhysicsLevel,rf_cell_material_active,rf_material_vacuum_probe,rf_split_ion_plus_active, &
-        rf_ion_plus_sigma,rf_weak_eplus_active,rf_solve_file_label,rf_axisymmetric_cell_active
+        rf_ion_plus_sigma,rf_weak_eplus_active,rf_solve_file_label,rf_axisymmetric_cell_active,rf_higher_odd
     implicit none
     complex*16,intent(in)::solution(A_quanbo.n)
     type(sparse_complex)::saved_A
@@ -4873,6 +4900,7 @@ subroutine region9_device_audit(solution)
     flux_left=0d0;flux_right=0d0
     do rr=1,nr
       radial=(min(r(nr),r(rr)+dr/2d0)**2-max(0d0,r(rr)-dr/2d0)**2)/2d0
+      if(rr==2.and.rf_higher_odd(m))radial=radial+dr**2*(.5d0/dble(abs(m))-.375d0)
       et=.5d0*(e_m(rr,jl-1,2)+e_m(rr,jl,2))
       flux_left=flux_left-pi/mu0*radial*real(et*conjg(b_m(rr,jl-1,1)),8)
       et=.5d0*(e_m(rr,jr,2)+e_m(rr,jr+1,2))
@@ -4880,6 +4908,7 @@ subroutine region9_device_audit(solution)
       if(rr==nr)cycle
       er_mass=(r(rr)+dr/2d0)*dr
       if(rr==1.and.rf_axisymmetric_cell_active(m))er_mass=2d0*er_mass
+      if(rr==1.and.rf_higher_odd(m))er_mass=dble(abs(m))*er_mass
       er=.5d0*(e_m(rr,jl-1,1)+e_m(rr,jl,1))
       flux_left=flux_left+pi/mu0*er_mass*real(er*conjg(b_m(rr,jl-1,2)),8)
       er=.5d0*(e_m(rr,jr,1)+e_m(rr,jr+1,1))
@@ -5064,7 +5093,7 @@ end subroutine
 subroutine region9_device_direct(A,x,rhs)
     use types,only:sparse_complex
     use the_whole_varibles,only:outputDir,m,quanboGmresTolerance,fdfd_relative_residual_max,rf_solve_file_label
-    use ifport,only:setenvqq
+    use hypic_platform, only: setenvqq
     implicit none
     type(sparse_complex),intent(inout)::A
     complex*16,intent(out)::x(A.n)
@@ -5206,7 +5235,7 @@ subroutine region9_response_from_field(A,x,rhs,path)
     use types,only:sparse_complex
     use the_whole_varibles,only:nr,nz,m,outputDir,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
         quanbo_linear_iterations,fdfd_relative_residual_max
-    use ifport,only:setenvqq
+    use hypic_platform, only: setenvqq
     implicit none
     type(sparse_complex),intent(inout)::A
     complex*16,intent(out)::x(A.n)
@@ -5376,7 +5405,7 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
     use the_whole_varibles,only:nr,nz,rf_cell_trace,e_m,si_species,pi,plasma_node_rz_weight, &
         m,outputDir,om,epson0,mu0,i_now,r,z,region9CutCellInterface, &
         rf_split_ion_plus_active,rf_ion_plus_sigma,quanboPhysicsLevel,e_int,rf_weak_eplus_active, &
-        rf_cell_material_active,rf_cell_species_sigma,rf_solve_file_label
+        rf_cell_material_active,rf_cell_species_sigma,rf_solve_file_label,rf_higher_odd
     implicit none
     real*8,intent(out)::node_species(nr,nz,2),node_component(nr,nz,3)
     logical,intent(in)::write_output
@@ -5399,7 +5428,9 @@ subroutine region9_cell_cold_power(node_species,node_component,write_output)
        do gy=1,2
         gq=2*(gx-1)+gy
         xi=(1d0+g(gx))/2d0;eta=(1d0+g(gy))/2d0
-        call rf_cell_trace(rr,zz,xi,eta,cols,shape,nw,volume,inside)
+        if(rr==1.and.rf_higher_odd(m))xi=xi**(1d0/dble(abs(m)))
+          call rf_cell_trace(rr,zz,xi,eta,cols,shape,nw,volume,inside)
+          if(rr==1.and.rf_higher_odd(m))volume=volume/(abs(m)*xi**(abs(m)-1))
         ef=0d0
         do k=1,8
          node=(cols(k)-1)/3

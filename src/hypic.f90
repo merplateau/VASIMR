@@ -1,6 +1,19 @@
 !ifx hypic.f90 fun_b0.f90 fun_record_display.f90 fun_grid.f90 fun_ini.f90 fun_antenna_irf.f90 fun_particles.f90 fun_mcc.f90 fun_fdfd.f90 -qmkl -o zcal.x
 
 
+module hypic_formats
+    implicit none
+contains
+    function hypic_runtime_format(repetitions,descriptor) result(format_string)
+        integer,intent(in) :: repetitions
+        character(len=*),intent(in) :: descriptor
+        character(len=128) :: format_string
+        character(len=32) :: count
+        write(count,'(i0)')repetitions
+        format_string='('//trim(count)//descriptor//')'
+    end function
+end module hypic_formats
+
 module types
     Type sparse
         Integer :: nzmax
@@ -684,9 +697,14 @@ contains
         rf_regular_pole_active=rf_cell_material_active().and.abs(m)==1
     end function
 
+    pure logical function rf_higher_odd(mode)
+        integer,intent(in)::mode
+        rf_higher_odd=abs(mode)>1.and.abs(mode)<=9.and.mod(abs(mode),2)==1.and. &
+            iswitch_specific_mode==2.and.iswitch_antenna_type==11.and.rf_cell_material_active()
+    end function
     pure logical function rf_split_ion_plus_active()
         ! One channel, one discrete C: cold and kinetic E+ share node work.
-        rf_split_ion_plus_active=(rf_regular_pole_active().or.rf_axisymmetric_cell_active(m)).and. &
+        rf_split_ion_plus_active=(rf_regular_pole_active().or.rf_axisymmetric_cell_active(m).or.rf_higher_odd(m)).and. &
             (quanboPhysicsLevel==0.or.quanboPhysicsLevel==3).and..not.rf_material_vacuum_probe
     end function
 
@@ -792,6 +810,13 @@ contains
             shape(2,5)=0d0;shape(2,6)=xi*(1d0-eta)
             shape(2,7)=0d0;shape(2,8)=xi*eta
         endif
+        if(rr==1.and.rf_higher_odd(m))then
+            ! p=|m|. The first Er unknown is an edge average, not the endpoint.
+            ! Etheta(dr)=i*m*Er_avg enforces the leading circular polarization.
+            shape(1,1:2)=dble(abs(m))*xi**(abs(m)-1)*shape(1,1:2)
+            shape(2,5:8)=xi**(abs(m)-1)*shape(2,5:8)
+            shape(3,3)=0d0;shape(3,4)=xi**abs(m)
+        endif
         weight=rho*dr*dz/4d0
         if(iswitch_wall_expansion==0)then
             rb=rp_source
@@ -874,7 +899,9 @@ contains
             elseif(rr==1)then
                 columns=(/3*node-2,3*(node+nz)-2/)
                 weights=(/dcmplx(1.5d0,0d0),dcmplx(-.5d0,0d0)/)
-                if(rf_regular_pole_active())then
+                if(rf_higher_odd(m))then
+                    n=0;weights=0d0
+                elseif(rf_regular_pole_active())then
                     n=1;columns(1)=3*node-2;weights(1)=1d0
                 endif
             endif
@@ -1036,7 +1063,7 @@ contains
         if(component<=2.and.(iz_query==1.or.iz_query==nz))rf_e_free=.false.
         if(component>=2.and.ir_query==nr)rf_e_free=.false.
         if(component==2.and.ir_query==1)rf_e_free=.false.
-        if(rf_regular_pole_active().and.component==2.and.ir_query==2)rf_e_free=.false.
+        if((rf_regular_pole_active().or.rf_higher_odd(m)).and.component==2.and.ir_query==2)rf_e_free=.false.
     end function
 
     pure real*8 function rf_row_mass(row_index)

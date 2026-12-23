@@ -1,4 +1,5 @@
 subroutine display_main
+    use, intrinsic :: ieee_arithmetic, only: ieee_value,ieee_quiet_nan
     USE the_whole_varibles
     implicit none
     integer,parameter::n6=6
@@ -33,7 +34,7 @@ subroutine display_main
         ti_display=ek_i_display/1.5d0
         te_display=ek_e_display/1.5d0
 
-        tau_eq=sqrt(-1.)
+        tau_eq=ieee_value(0.0,ieee_quiet_nan)
         do ir=1,nr
             do iz=1,nz
                 if(i_plasma_region(ir,iz)>0.5)then
@@ -227,6 +228,7 @@ subroutine display_history_line(label,history,n_hist)
 end subroutine display_history_line
 
 subroutine handle_convergence_prompt
+    use hypic_platform, only: posix_host
     USE the_whole_varibles
     implicit none
     integer :: ierror_resp, ios
@@ -234,6 +236,12 @@ subroutine handle_convergence_prompt
     character(len=64) :: response
     character(len=2000) :: cmd
 
+    if(posix_host)then
+        ! Batch jobs follow the unattended timeout action immediately.
+        convergence_prompt_done=1
+        convergence_exit_requested=1
+        return
+    endif
     response_file=trim(outputDir)//trim('1convergence_response.tmp')
     cmd='powershell -NoProfile -Command "' // &
         '$p=''' // trim(response_file) // '''; ' // &
@@ -943,6 +951,7 @@ end subroutine record_performance_history
 
 
 subroutine rec_time_ave
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     integer,parameter::nz_len=6
@@ -952,7 +961,6 @@ subroutine rec_time_ave
     real*8::ek_ave(1:nz_len),ek_tol(1:nz_len),density(1:nz_len),z_c(1:nz_len)
     real*8::ek_tp1=0, ek_tp2=0, ek_tp3=0, ek_tp4=0,ek_ave_
     real*8::triple_product
-302 format(<nrec_t>(e14.7,' '))
 
     if(mod(it,rec_evolution_steps)==0 .or. it==1)then
         z_count=zl/nz_len
@@ -1047,16 +1055,16 @@ subroutine rec_time_ave
         rec_t(40)=triple_product
         rec_t(41)=tau_E_ave
         rec_t(42)=tau_p_ave
-        write (42,302)rec_t
+        write (42,hypic_runtime_format(nrec_t,"(e14.7,' ')"))rec_t
     endif
 end subroutine rec_time_ave
 
 subroutine rec_time_trajectory
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     real*8:: B_mover(1:3),E_mover(1:3),Erf_mover(1:3),Es_mover(1:3)
     real*8::sinth,costh,xtp,ytp,rtp
-303 format(<nrec_p>(e14.7,' '))
 
     if(mod(it,rec_trajectory_steps)==0)then
         rec_p=0.0d0
@@ -1092,7 +1100,7 @@ subroutine rec_time_trajectory
             rec_p(18:20)=v(ip,1:3)
         endif
         endif
-        write (43,303)rec_p
+        write (43,hypic_runtime_format(nrec_p,"(e14.7,' ')"))rec_p
     endif
 end subroutine rec_time_trajectory
 
@@ -1165,21 +1173,21 @@ subroutine record_profiles
 end subroutine record_profiles
 
 subroutine record_profile_plasma
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
 
-300 format(<nr>(e12.5,' '))
 120 format('plasma_',i0,'.dat')
 
     write (fname,120)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=20,file=fullpath,status='unknown',iostat=ierror)
-    write (20,300)real(i_plasma_region(1:nr,1:nz))
-    write (20,300)ni_in_FDFD(1:nr,1:nz)
-    write (20,300)te_in_FDFD(1:nr,1:nz)
-    write (20,300)power_depo_rthz(1:nr,1:nz,1) &
+    write (20,hypic_runtime_format(nr,"(e12.5,' ')"))real(i_plasma_region(1:nr,1:nz))
+    write (20,hypic_runtime_format(nr,"(e12.5,' ')"))ni_in_FDFD(1:nr,1:nz)
+    write (20,hypic_runtime_format(nr,"(e12.5,' ')"))te_in_FDFD(1:nr,1:nz)
+    write (20,hypic_runtime_format(nr,"(e12.5,' ')"))power_depo_rthz(1:nr,1:nz,1) &
         & +power_depo_rthz(1:nr,1:nz,2)+power_depo_rthz(1:nr,1:nz,3)
     close (20)
 end subroutine record_profile_plasma
@@ -1249,19 +1257,19 @@ subroutine record_profile_schema
 end subroutine record_profile_schema
 
 subroutine record_profile_rf_field
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
 
-300 format(<nr>(e12.5,' '))
 121 format('rf_field_',i0,'.dat')
 
     write (fname,121)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=21,file=fullpath,status='unknown',iostat=ierror)
     do itp=1,6
-        write (21,300)abs(Erf6(1:nr,1:nz,itp))
+        write (21,hypic_runtime_format(nr,"(e12.5,' ')"))abs(Erf6(1:nr,1:nz,itp))
     enddo
     close (21)
 end subroutine record_profile_rf_field
@@ -1288,6 +1296,7 @@ subroutine prepare_record_profile_Ek_ave_z(density_in_z,ek_ave,Es_z,acc_number,t
 end subroutine prepare_record_profile_Ek_ave_z
 
 subroutine record_profile_Ek_ave_z(density_in_z,ek_ave,Es_z)
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     real*8 :: density_in_z(1:nz),ek_ave(1:nz,1:3)
@@ -1295,16 +1304,15 @@ subroutine record_profile_Ek_ave_z(density_in_z,ek_ave,Es_z)
     character*30 fname
     character*256 fullpath
 
-322 format(<nz>(e12.5,' '))
 122 format('Ek_ave_z_',i0,'.dat')
 
     write (fname,122)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=22,file=fullpath,status='unknown',iostat=ierror)
-    write (22,322)z
-    write (22,322)density_in_z
-    write (22,322)ek_ave
-    write (22,322)Es_z
+    write (22,hypic_runtime_format(nz,"(e12.5,' ')"))z
+    write (22,hypic_runtime_format(nz,"(e12.5,' ')"))density_in_z
+    write (22,hypic_runtime_format(nz,"(e12.5,' ')"))ek_ave
+    write (22,hypic_runtime_format(nz,"(e12.5,' ')"))Es_z
     close(22)
 end subroutine record_profile_Ek_ave_z
 
@@ -1323,27 +1331,27 @@ subroutine prepare_record_profile_Ek_total_z(particle_count_z,ek_total_z,acc_num
 end subroutine prepare_record_profile_Ek_total_z
 
 subroutine record_profile_Ek_total_z(particle_count_z,ek_total_z)
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     real*8 :: particle_count_z(1:nz,1:2),ek_total_z(1:nz,1:2,1:3)
     character*30 fname
     character*256 fullpath
 
-322 format(<nz>(e12.5,' '))
 129 format('Ek_total_z_',i0,'.dat')
 
     write (fname,129)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=29,file=fullpath,status='unknown',iostat=ierror)
-    write (29,322)z
-    write (29,322)particle_count_z(:,1)
-    write (29,322)particle_count_z(:,2)
-    write (29,322)ek_total_z(:,1,1)
-    write (29,322)ek_total_z(:,1,2)
-    write (29,322)ek_total_z(:,1,3)
-    write (29,322)ek_total_z(:,2,1)
-    write (29,322)ek_total_z(:,2,2)
-    write (29,322)ek_total_z(:,2,3)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))z
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))particle_count_z(:,1)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))particle_count_z(:,2)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,1,1)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,1,2)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,1,3)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,2,1)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,2,2)
+    write (29,hypic_runtime_format(nz,"(e12.5,' ')"))ek_total_z(:,2,3)
     close(29)
 end subroutine record_profile_Ek_total_z
 
@@ -1374,40 +1382,40 @@ subroutine record_profile_ion_rz
 end subroutine record_profile_ion_rz
 
 subroutine record_profile_density_Es_2D
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
 
-300 format(<nr>(e12.5,' '))
 124 format('density_Es_2D_',i0,'.dat')
 
     write (fname,124)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=24,file=fullpath,status='unknown',iostat=ierror)
-    write (24,300)density_2D
-    write (24,300)Es_2D(:,:,1)
-    write (24,300)Es_2D(:,:,2)
-    write (24,300)Ek_ion_2D
-    write (24,300)te_2D
-    write (24,300)u_mhd(1:nr,1:nz,1)
-    write (24,300)u_mhd(1:nr,1:nz,2)
-    write (24,300)ni
-    write (24,300)te_mhd
-    write (24,300)Q_ie(1:nr,1:nz)
-    write (24,300)u_pic(1:nr,1:nz,1)
-    write (24,300)u_pic(1:nr,1:nz,2)
-    write (24,300)density_2D*n_macro*Ek_ion_2D/(1.5*1e3)*tau_E_ave !triple_product
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))density_2D
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))Es_2D(:,:,1)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))Es_2D(:,:,2)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))Ek_ion_2D
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))te_2D
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))u_mhd(1:nr,1:nz,1)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))u_mhd(1:nr,1:nz,2)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))ni
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))te_mhd
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))Q_ie(1:nr,1:nz)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))u_pic(1:nr,1:nz,1)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))u_pic(1:nr,1:nz,2)
+    write (24,hypic_runtime_format(nr,"(e12.5,' ')"))density_2D*n_macro*Ek_ion_2D/(1.5*1e3)*tau_E_ave !triple_product
     close(24)
 end subroutine record_profile_density_Es_2D
 
 subroutine record_profile_Erf_all_m
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
 
-300 format(<nr>(e12.5,' '))
 125 format('Erf_all_m_',i0,'.dat')
 
     write (fname,125)ifig
@@ -1415,65 +1423,65 @@ subroutine record_profile_Erf_all_m
     open (unit=25,file=fullpath,status='unknown',iostat=ierror)
     do m=m_start,m_end
         do itp=1,3
-            write (25,300)real(e_output(m,1:nr,1:nz,itp))
-            write (25,300)imag(e_output(m,1:nr,1:nz,itp))
+            write (25,hypic_runtime_format(nr,"(e12.5,' ')"))real(e_output(m,1:nr,1:nz,itp))
+            write (25,hypic_runtime_format(nr,"(e12.5,' ')"))imag(e_output(m,1:nr,1:nz,itp))
         enddo
     enddo
     close(25)
 end subroutine record_profile_Erf_all_m
 
 subroutine record_profile_xv_loss
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
 
-301 format(<np_loss_rec>(e12.5,' '))
 126 format('xv_loss_',i0,'.dat')
 
     write (fname,126)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=26,file=fullpath,status='unknown',iostat=ierror)
-    write (26,301)xv_loss
+    write (26,hypic_runtime_format(np_loss_rec,"(e12.5,' ')"))xv_loss
     close(26)
 end subroutine record_profile_xv_loss
 
 subroutine record_profile_dielectric_stat
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
     integer*4 :: i_comp
 
-300 format(<nr>(e12.5,' '))
 127 format('dielectric_stat_',i0,'.dat')
 
     write (fname,127)ifig
     fullpath=trim(outputDir)//trim(fname)
     open (unit=27,file=fullpath,status='unknown',iostat=ierror)
     do i_comp=1,7
-        write (27,300)nu_depo_in_FDFD(:,:,i_comp)
+        write (27,hypic_runtime_format(nr,"(e12.5,' ')"))nu_depo_in_FDFD(:,:,i_comp)
     enddo
     do i_comp=1,4
-        write (27,300)t_in_dielectric(:,:,i_comp)
+        write (27,hypic_runtime_format(nr,"(e12.5,' ')"))t_in_dielectric(:,:,i_comp)
     enddo
     ! Effective smoothed macro-particle occupancy used to decide whether the
     ! dynamic drift/temperature closure is statistically populated.
-    write (27,300)n_depo
+    write (27,hypic_runtime_format(nr,"(e12.5,' ')"))n_depo
     ! Time-average of the instantaneous Kish effective CIC population.  This
     ! deliberately does not count repeated RF-phase observations as independent.
-    write (27,300)n_eff_depo
+    write (27,hypic_runtime_format(nr,"(e12.5,' ')"))n_eff_depo
     close(27)
 end subroutine record_profile_dielectric_stat
 
 subroutine record_profile_deposition
+    use hypic_formats, only: hypic_runtime_format
     USE the_whole_varibles
     implicit none
     character*30 fname
     character*256 fullpath
     integer*4 :: i_species,m_rec
 
-300 format(<nr>(e12.5,' '))
 128 format('deposition_',i0,'.dat')
 
     write (fname,128)ifig
@@ -1481,7 +1489,7 @@ subroutine record_profile_deposition
     open (unit=28,file=fullpath,status='unknown',iostat=ierror)
     do i_species=1,2
         do m_rec=m_start,m_end
-            write (28,300)power_depo_species_m(:,:,i_species,m_rec)
+            write (28,hypic_runtime_format(nr,"(e12.5,' ')"))power_depo_species_m(:,:,i_species,m_rec)
         enddo
     enddo
     close(28)

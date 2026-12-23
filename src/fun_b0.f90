@@ -1,4 +1,5 @@
 subroutine background_b0
+    use hypic_formats, only: hypic_runtime_format
     use the_whole_varibles
     implicit none
     integer::mr,mz,N_coils,i_coil,N_fermag,i_fermag !Ferromagnetic media
@@ -357,34 +358,30 @@ subroutine background_b0
 
     b0_DC(:,:,4)=sqrt(b0_DC(:,:,1)*b0_DC(:,:,1)+b0_DC(:,:,3)*b0_DC(:,:,3))
 
-30  format(<mr>(e12.4,' '))
-31  format(<mz>(e12.4,' '))
     open (unit=101,file=trim(outputDir)//trim('2for_plot_B0.txt'),status='unknown',iostat=ierror)
-    write (101,30)B_c(:,:,1)
-    write (101,30)B_c(:,:,2)
-    write (101,30)A_th
+    write (101,hypic_runtime_format(mr,"(e12.4,' ')"))B_c(:,:,1)
+    write (101,hypic_runtime_format(mr,"(e12.4,' ')"))B_c(:,:,2)
+    write (101,hypic_runtime_format(mr,"(e12.4,' ')"))A_th
     close (101)
 
     open (unit=103,file=trim(outputDir)//trim('2for_plot_r_B0.txt'),status='unknown',iostat=ierror)
-    write (103,30)r_b0
+    write (103,hypic_runtime_format(mr,"(e12.4,' ')"))r_b0
     close (103)
     open (unit=104,file=trim(outputDir)//trim('2for_plot_z_B0.txt'),status='unknown',iostat=ierror)
-    write (104,31)z_b0
+    write (104,hypic_runtime_format(mz,"(e12.4,' ')"))z_b0
     close (104)
 
     continue
 
-32  format(<nr>(e12.4,' '))
     open (unit=106,file=trim(outputDir)//trim('B0_load.txt'),status='unknown',iostat=ierror)
-    write (106,32)b0_DC(1:nr,1:nz,1)
-    write (106,32)b0_DC(1:nr,1:nz,3)
+    write (106,hypic_runtime_format(nr,"(e12.4,' ')"))b0_DC(1:nr,1:nz,1)
+    write (106,hypic_runtime_format(nr,"(e12.4,' ')"))b0_DC(1:nr,1:nz,3)
     close (106)
 
     open (unit=108,file=trim(outputDir)//trim('2for_plot_Ath_iteration.txt'),status='unknown',iostat=ierror)
-    write (108,33)Ath_ite(1:ite)
+    write (108,hypic_runtime_format(ite,"(e12.4,' ')"))Ath_ite(1:ite)
     close (108)
 
-33  format(<ite>(e12.4,' '))
     if(iswitch_display==1)then
         !write(*,*)
         write(*,*)'iteration number is',ite
@@ -429,6 +426,7 @@ subroutine find_relative_mu(b0_tp,mu_tp)
 end subroutine find_relative_mu
 
 subroutine load_B0
+    use hypic_formats, only: hypic_runtime_format
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
@@ -437,14 +435,13 @@ subroutine load_B0
     integer*4 :: read_status,trailing_status
     !load the existing magnetic field data directly.
 
-202 format(<nr>(e12.4,' '))
     open (unit=2002,file=trim(b0Dir),status='old',action='read',iostat=ierror)
     if(ierror/=0)then
         write(*,*) 'FATAL ERROR: B0 resource could not be opened: ',trim(b0Dir)
         error stop 109
     endif
     b0_load=0.0d0
-    read (2002,202,iostat=read_status)b0_load
+    read (2002,hypic_runtime_format(nr,"(e12.4,1x)"),iostat=read_status)b0_load
     if(read_status/=0)then
         close(2002)
         write(*,*) 'FATAL ERROR: B0 resource does not contain the required nr by 2*nz values.'

@@ -1,5 +1,68 @@
 # Unified paper code
 
+## Odd azimuthal modes on Windows and Linux (v7.0.0)
+
+Use the compatible PEC cell formulation (solverType=1, region9AuditVariant=7,
+region9CellAxisConsistent=1, region9CutCellInterface=0, quanboOpenBoundary=0).
+The following entries select a ten-mode online PIC run with both optional
+responses enabled. Other geometry, material and time controls are still needed.
+
+```fortran
+&ini
+    iswitch_antenna_type = 11
+    iswitch_RF_magnetic_field = 1
+/
+&fdfdConfig
+    iswitch_specific_mode = 2
+    mTruncation = 9
+    quanboPhysicsLevel = 3
+    quanboLinearSolver = 2
+    quanboIonSck2 = 1
+/
+```
+
+The double strap (11) accepts positive odd cutoffs 1, 3, 5, 7 and 9.
+Both signs are included in steps of two. The right and left single straps
+(1 and -1) use cutoff 1. Selection 1 still reads m_specific. A loop uses
+the axisymmetric path. The magnetic switch and the ion SCK second harmonic
+default to zero. SCK requires the Level 3 field-Schur solve. The PIC startup
+uses a cold solve until the first adequate background is available.
+
+The antenna current is Fourier decomposed once per field update. PIC uses the
+complex sum of the installed fields with each azimuthal phase at each RK stage.
+B_rf uses the same time phase, current scaling and gating as E_rf. Frozen or
+replayed fields and an independent second RF frequency do not carry this B_rf.
+Higher modes enforce vanishing on-axis fields. In the first cell their
+transverse and axial amplitudes scale as r^(|m|-1) and r^|m|, respectively.
+SCK assembles its two gradient channels at the current signed m and records
+ion_sck_m<M>_solve<NNNNNN>.bin for each kinetic PIC field update.
+
+Single-mode PIC work files retain version 1. A multiple-mode interval writes
+rf_pic_spatial_total_solve<NNNNNN>.bin with the work of the combined field.
+The stream has nine int32 values (2, nr, nz, mode count, solve, level, first
+step, last step, step count), the signed int32 modes and the original float64
+payload (duration, ledger, closure, exterior work and its absolute sum, r, z,
+volume and work in Fortran order). Per-mode full-wave work remains separate.
+
+Build Windows releases with compile1.bat 7.0.0 at the annotated tag. For Linux
+set MKL_RT to the absolute oneMKL runtime library path and run
+`bash src/build_linux.sh /path/to/new-build` with GNU Fortran. The Linux
+build produces vasimr and build.txt. Use a launcher that checks the case
+resources and supplies the HYPIC_* provenance variables. The Windows build
+uses Intel IFPORT, while Linux uses the POSIX environment adapter and exits
+on unattended convergence. Both build the same physics modules.
+
+Run `python3 src/check_odd_modes.py` with GNU Fortran for the magnetic and
+electric interpolation checks. On a 31 x 61 diagnostic mesh, left and right
+paired-mode tests and the ten-mode test reached a kinetic update with both
+switches enabled. Each SCK weak work agreed with its adjoint current work.
+Single-mode and ten-mode controls passed with both switches off. With the
+switches off at 181 x 301, the startup background, ten complex field files
+(including signed ion/electron deposition) and ten power reports matched the
+archived 6.1.47@110 Linux startup byte for byte. These checks cover startup
+and the coupling implementation. Steady-state predictions with both switches
+enabled still require physical validation.
+
 ## Bundled Level 3 fit (v6.1.50)
 
 For `solverType=1` and `quanboPhysicsLevel=3`, omitting `quanboFitFile` selects

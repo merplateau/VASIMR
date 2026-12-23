@@ -553,7 +553,8 @@ subroutine initialize
     if(iswitch_RF_magnetic_field==1)then
       if(iswitch_RF2/=0.or.dev_only_replay/=0.or.iswitch_analytic_profile/=0.or.solverType/=1.or. &
          iswitch_frozen_field/=0.or.iswitch_play_trajectory/=0.or. &
-         iswitch_specific_mode/=1.or.abs(m_specific)/=1) error stop 'RF B requires online single |m|=1 full wave'
+         .not.((iswitch_specific_mode==1.and.abs(m_specific)==1).or.iswitch_specific_mode==2)) &
+          error stop 'RF B requires online |m|=1 or compatible odd modes'
     endif
     call grid_ini
     if(n_vac==3.and.region9CellAxisConsistent/=1) &
@@ -909,13 +910,13 @@ subroutine setup_baffle
 end subroutine setup_baffle
 
 subroutine record_real_B0
+    use hypic_formats, only: hypic_runtime_format
     use the_whole_varibles
     implicit none
 
-32  format(<nr>(e12.4,' '))
     open (unit=107,file=trim(outputDir)//trim('B0_real_load.txt'),status='unknown',iostat=ierror)
-    write (107,32)b0_DC(1:nr,1:nz,1)
-    write (107,32)b0_DC(1:nr,1:nz,3)
+    write (107,hypic_runtime_format(nr,"(e12.4,' ')"))b0_DC(1:nr,1:nz,1)
+    write (107,hypic_runtime_format(nr,"(e12.4,' ')"))b0_DC(1:nr,1:nz,3)
     close (107)
 end subroutine record_real_B0
 
@@ -1050,6 +1051,8 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a,i0)') 'k_parallel_closure_type=',k_closure_type
     write(iu,'(a,es26.17e3)') 'antenna_k_parallel_m-1=',k_constant
     write(iu,'(a,i0)') 'rf_magnetic_field=',iswitch_RF_magnetic_field
+    write(iu,'(a,i0)') 'rf_ion_sck2=',quanboIonSck2
+    write(iu,'(a,3(1x,i0))') 'rf_first_last_stride=',m_start,m_end,m_delta
     write(iu,'(a,i0)') 'antenna_type=',iswitch_antenna_type
     write(iu,'(a,es26.17e3)') 'antenna_requested_peak_current_A=',irf_set
     write(iu,'(a,i0)') 'antenna_power_control_mode=',i_switch_power_mode
@@ -2106,6 +2109,7 @@ subroutine allocate_particle_arrays
 end subroutine allocate_particle_arrays
 
 subroutine presetDensityProfile
+    use hypic_formats, only: hypic_runtime_format
     use the_whole_varibles
     implicit none
     integer :: nmlid
@@ -2126,10 +2130,9 @@ subroutine presetDensityProfile
     !3: te_in_FDFD
     !4: total power_depo_rthz
 
-202 format(<nr>(e12.5,' '))
     if (iswitch_analytic_profile == 1) then
         open (unit=2006,file=trim(plasmaLoadDir),status='old',action='read',iostat=ierror)
-        read (2006,202)plasma_load
+        read (2006,hypic_runtime_format(nr,"(e12.5,1x)"))plasma_load
         close(2006)
 
         ni_read(1:nr,1:nz)=plasma_load(1:nr,nz+1:2*nz)
@@ -2194,13 +2197,13 @@ end function customProfile1
 
     
 subroutine readKapFromFile
+    use hypic_formats, only: hypic_runtime_format
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     integer :: ierror2
     real*8 :: k_scale,k_floor
 
-203 format(<nr>(e12.5,' '))
     open (unit=2007,file=trim(kapDir),status='old',action='read',iostat=ierror)
     if(ierror/=0)then
         write(*,*) 'FATAL ERROR: cannot open local k_parallel table: ',trim(kapDir)
@@ -2247,6 +2250,7 @@ subroutine mkdir_if_not_exist
 end subroutine mkdir_if_not_exist
 
 subroutine mkdir_one_dir(dir_name,must_be_new)
+    use hypic_platform, only: posix_host
     implicit none
     character(len=*), intent(in) :: dir_name
     logical, intent(in) :: must_be_new
@@ -2266,6 +2270,8 @@ subroutine mkdir_one_dir(dir_name,must_be_new)
 
     if(must_be_new)then
         cmd = 'mkdir "' // trim(dir_path) // '"'
+    elseif(posix_host)then
+        cmd = 'mkdir -p -- "' // trim(dir_path) // '"'
     else
         cmd = 'if not exist "' // trim(probe_path) // '" mkdir "' // trim(dir_path) // '"'
     endif
@@ -2437,14 +2443,20 @@ logical function is_hex_identity(value,required_length)
 end function is_hex_identity
 
 subroutine archive_input_nml
+    use hypic_platform, only: posix_host
     use the_whole_varibles
     implicit none
     integer :: cmdstat,exitstat
     character(len=900) :: copy_command,archive_path
 
     archive_path=trim(outputDir)//'1input.nml'
-    copy_command='copy /B "'//trim(nmlfile)//'" "'//trim(archive_path)// &
-        '" >nul && attrib +R "'//trim(archive_path)//'"'
+    if(posix_host)then
+        copy_command='cp -- "'//trim(nmlfile)//'" "'//trim(archive_path)// &
+            '" && chmod a-w -- "'//trim(archive_path)//'"'
+    else
+        copy_command='copy /B "'//trim(nmlfile)//'" "'//trim(archive_path)// &
+            '" >nul && attrib +R "'//trim(archive_path)//'"'
+    endif
     cmdstat=0
     exitstat=0
     call execute_command_line(trim(copy_command),wait=.true.,exitstat=exitstat,cmdstat=cmdstat)
@@ -2456,6 +2468,7 @@ subroutine archive_input_nml
 end subroutine archive_input_nml
 
 subroutine record_build_provenance
+    use hypic_platform, only: posix_host
     use the_whole_varibles
     implicit none
     integer :: provenance_unit,open_status,write_status,close_status,cmdstat,exitstat
@@ -2547,7 +2560,11 @@ subroutine record_build_provenance
         write(*,*) 'FATAL ERROR: immutable build provenance file could not be closed.'
         error stop 87
     endif
-    attrib_command='attrib +R "'//trim(provenance_path)//'"'
+    if(posix_host)then
+        attrib_command='chmod a-w -- "'//trim(provenance_path)//'"'
+    else
+        attrib_command='attrib +R "'//trim(provenance_path)//'"'
+    endif
     cmdstat=0
     exitstat=0
     call execute_command_line(trim(attrib_command),wait=.true.,exitstat=exitstat,cmdstat=cmdstat)

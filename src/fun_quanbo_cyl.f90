@@ -515,7 +515,7 @@ subroutine quanbo_complex_coo_gmres_solve(A,x_value,rhs_value)
     use types
     use the_whole_varibles
     use omp_lib
-    use ifport,only:setenvqq
+    use hypic_platform, only: setenvqq,posix_host
     implicit none
     type :: quanbo_pardiso_block
         integer*4 :: n=0,offset=0,nzmax=0
@@ -928,6 +928,7 @@ contains
             preconditioner_blocks(block_index)%pt=0_8
             preconditioner_blocks(block_index)%iparm=0
             device_ooc_field=region9AuditVariant==7.and.block_index==1
+            if(posix_host.and.iswitch_specific_mode==2)device_ooc_field=.false.
             use_ooc_block=device_ooc_field.or.(auxiliary_ooc.and.block_index>1)
             if(use_ooc_block)then
                 call pardisoinit(preconditioner_blocks(block_index)%pt,13,preconditioner_blocks(block_index)%iparm)
@@ -5156,7 +5157,7 @@ end subroutine
 subroutine quanbo_assemble_regular_eplus
  use the_whole_varibles,only:nr,nz,A_helicon,A_quanbo,quanbo_fit_state_count,quanbo_paper_helmholtz_count, &
  quanbo_fit_pole,quanbo_fit_residue,quanbo_paper_alpha,quanbo_paper_beta,omc2,om,qi,b0_DC,mi,rf_row_mass, &
- quanboOpenBoundary,m,rf_axisymmetric_cell_active,quanboIonSck2
+ quanboOpenBoundary,m,rf_axisymmetric_cell_active,quanboIonSck2,rf_higher_odd
  use quanbo_regular_weak_state
  implicit none
  integer::nn,ns,cap,node,rr,zz,j,l,ws,ps,k,a,b,off,nb,ir,jz,row,col,uindex,st
@@ -5164,7 +5165,7 @@ subroutine quanbo_assemble_regular_eplus
  complex*16::cold,delta,pole,res,val
  integer*8::total
  integer,external::quanbo_paper_w_state,quanbo_paper_phi_state,quanbo_paper_state_unknown
- if(quanboOpenBoundary/=0.or.(abs(m)/=1.and..not.rf_axisymmetric_cell_active(m))) &
+ if(quanboOpenBoundary/=0.or.(abs(m)/=1.and..not.rf_higher_odd(m).and..not.rf_axisymmetric_cell_active(m))) &
   error stop 'Regular auxiliary path needs PEC and a supported axis basis'
  call quanbo_regular_build
  nn=nr*nz;ns=quanbo_fit_state_count*(1+quanbo_paper_helmholtz_count)
@@ -5240,8 +5241,10 @@ subroutine quanbo_assemble_regular_eplus
   enddo
  enddo
  if(quanboIonSck2==1)call quanbo_assemble_sck
+ if(any(A_quanbo.col(1:A_quanbo.nzmax)==0)) &
+  error stop 'Regular auxiliary assembly produced a zero COO column'
  if(A_quanbo.nzmax<cap)A_quanbo.col(A_quanbo.nzmax+1)=0
- call findnzmax(A_quanbo)
+ ! Preserve the exact entry count including the optional SCK triplets.
 end subroutine
 
 subroutine quanbo_regular_channel(solution,g,q)
@@ -5748,12 +5751,12 @@ subroutine record_pic_rf_spatial
     use the_whole_varibles
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
-    integer :: u,rr,zz
+    integer :: u,rr,zz,mode_index,mode_count
     real*8 :: work(nr,nz),volume(nr,nz),width,grid_j,ledger_j,closure_j,duration,exterior_j,exterior_abs_j
     character(32) :: label
 
-    if(m_start/=m_end.or..not.allocated(rf_pic_spatial_work))then
-        error stop 'Spatial PIC RF work requires an allocated single-mode interval.'
+    if( .not.allocated(rf_pic_spatial_work))then
+        error stop 'Spatial PIC RF work requires an allocated interval.'
     endif
     work=sum(rf_pic_spatial_work,dim=3)*(n_macro*qe_abs)
     grid_j=sum(work)
@@ -5780,10 +5783,20 @@ subroutine record_pic_rf_spatial
             exterior_abs_j=exterior_abs_j+abs(work(rr,zz))
         enddo
     enddo
-    write(label,'(i0,a,i6.6)')m_start,'_solve',maxwellcount
-    open(newunit=u,file=trim(outputDir)//'rf_pic_spatial_m'//trim(label)//'.bin', &
-        status='new',access='stream',form='unformatted')
-    write(u)1,nr,nz,m_start,maxwellcount,rf_pic_level,rf_pic_work_first_step,rf_pic_work_last_step,rf_pic_interval_steps
+    if(m_start==m_end)then
+        write(label,'(i0,a,i6.6)')m_start,'_solve',maxwellcount
+        open(newunit=u,file=trim(outputDir)//'rf_pic_spatial_m'//trim(label)//'.bin', &
+            status='new',access='stream',form='unformatted')
+        write(u)1,nr,nz,m_start,maxwellcount,rf_pic_level,rf_pic_work_first_step,rf_pic_work_last_step,rf_pic_interval_steps
+    else
+        ! Version 2 is the total PIC work of the combined RF field, with mode IDs.
+        mode_count=1+(m_end-m_start)/m_delta
+        write(label,'(a,i6.6)')'total_solve',maxwellcount
+        open(newunit=u,file=trim(outputDir)//'rf_pic_spatial_'//trim(label)//'.bin', &
+            status='new',access='stream',form='unformatted')
+        write(u)2,nr,nz,mode_count,maxwellcount,rf_pic_level,rf_pic_work_first_step,rf_pic_work_last_step,rf_pic_interval_steps
+        write(u)(mode_index,mode_index=m_start,m_end,m_delta)
+    endif
     write(u)duration,ledger_j,closure_j,exterior_j,exterior_abs_j
     write(u)r,z,volume,work
     close(u)
@@ -5813,7 +5826,7 @@ end subroutine record_pic_energy_window
 ! projected circular amplitudes includes magnetic-frame rotation.  The
 ! azimuthal spin connection is -bz/r in both helicities.
 subroutine quanbo_sck_drive(node,n,cols,grad)
- use the_whole_varibles,only:nr,nz,r,dr,dz,m,b0_DC,rf_material_trace,rf_axisymmetric_cell_active,nr_wall
+ use the_whole_varibles,only:nr,nz,r,dr,dz,m,b0_DC,rf_material_trace,rf_axisymmetric_cell_active,nr_wall,rf_higher_odd
  implicit none
  integer,intent(in)::node
  integer,intent(out)::n,cols(32)
@@ -5842,6 +5855,8 @@ contains
   integer::comp,j,l,count,nt,raw(2),ec(2),p
   complex*16::weights(2),tw(2),v(2),factor
   real*8::ba
+  ! For |m| > 1 both transverse traces and Ez vanish at the pole.
+  if(ir==1.and.rf_higher_odd(m))return
   if(dp==0d0.and.dm==0d0)return
   ba=b0_DC(ir,jz,4)
   do comp=1,3
@@ -6075,6 +6090,7 @@ subroutine quanbo_sck_diagnostics(solution)
   enddo
  enddo
  energy=max(0d0,energy)/max(tiny(1d0),den);bound=min(1d0,energy/quanbo_fit_kappa_max**2)
+ write(*,'(a,i0)')'SCK azimuthal mode m=',m
  write(*,'(a,2es18.9)')'SCK drive k_parallel rms and upper-band energy bound=',sqrt(energy),bound
  write(*,'(a,2es18.9)')'SCK resonant and counter-rotating weak work [W]=',p_weak*i_now**2
  write(*,'(a,2es18.9)')'SCK native current work minus weak work [W]=',(p_adj-p_weak)*i_now**2

@@ -126,11 +126,11 @@ expanded_radius = read_namelist_number(input_nml, "wall_expansion_max_radius")
 tube_z = np.array((z[0], expansion_z, expansion_z, z[-1]))
 tube_r = np.array((source_radius, source_radius, expanded_radius, expanded_radius))
 
-# Type-11 source support includes the helical section z1..z2 and the finite
+# Helical antenna geometry includes the helical section z1..z2 and the finite
 # width end arcs z1-width_z..z1 and z2..z2+width_z.
 antenna_type = int(round(read_namelist_number(input_nml, "iswitch_antenna_type")))
-if antenna_type != 11:
-    raise ValueError("this figure expects the type-11 dual-strip helical antenna")
+if antenna_type not in (1, 4, 11, 12):
+    raise ValueError("this figure expects the right helical antenna")
 antenna_center = read_namelist_number(input_nml, "za")
 antenna_length = read_namelist_number(input_nml, "la")
 antenna_end_width = read_namelist_number(input_nml, "width_z")

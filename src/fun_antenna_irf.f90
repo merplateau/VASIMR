@@ -3,7 +3,7 @@ subroutine antenna(build_modal_source)
     use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
     implicit none
     logical, intent(in) :: build_modal_source
-    logical :: do_build_modal_source
+    logical :: do_build_modal_source,dual_strip,quarter_turn
     real*8:: width_r,width_th,width_z,spacing_th,la,ra_p,z1_m,z2_p,elth,elz
     real*8:: z1,z2,z3,z4,ra1
     real*8:: sq_rz,sq_rth,j_loop,j_helical
@@ -25,32 +25,35 @@ subroutine antenna(build_modal_source)
         & la
 
     do_build_modal_source=build_modal_source
+    dual_strip=iswitch_antenna_type==11.or.iswitch_antenna_type==12
+    quarter_turn=iswitch_antenna_type==4.or.iswitch_antenna_type==12
     spacing_th=-1.0D0
 
     open(newunit=nmlid, file=trim(nmlfile), status="old")
     read(nmlid, nml=antennaCOnfig)
     close(nmlid)
-    if(iswitch_antenna_type==11)then
+    if(iswitch_antenna_type==4)spacing_th=0d0 ! No pair spacing for one strip per side.
+    if(dual_strip.or.quarter_turn)then
         if(.not.all(ieee_is_finite((/ra,za,width_r,width_z,width_th,spacing_th,la/))))then
-            write(*,*) 'FATAL ERROR: antenna type 11 geometry must be finite.'
+            write(*,*) 'FATAL ERROR: helical antenna geometry must be finite.'
             error stop 63
         endif
         if(ra<=0.0d0 .or. width_r<=0.0d0 .or. width_z<=0.0d0 .or. &
-            width_th<=0.0d0 .or. la<=0.0d0 .or. spacing_th<=0.0d0)then
-            write(*,*) 'FATAL ERROR: antenna type 11 radii, widths, length, and spacing must be positive.'
+            width_th<=0.0d0 .or. la<=0.0d0 .or. (dual_strip.and.spacing_th<=0.0d0))then
+            write(*,*) 'FATAL ERROR: helical antenna radii, widths, length, and spacing must be positive.'
             error stop 64
         endif
-        if(spacing_th<=width_th)then
-            write(*,*) 'FATAL ERROR: antenna type 11 requires spacing_th > width_th.'
+        if(dual_strip.and.spacing_th<=width_th)then
+            write(*,*) 'FATAL ERROR: helical antenna requires spacing_th > width_th.'
             error stop 65
         endif
-        if(spacing_th>=pi*ra)then
-            write(*,*) 'FATAL ERROR: antenna type 11 requires spacing_th < pi*ra.'
+        if(max(spacing_th,width_th)>=pi*ra)then
+            write(*,*) 'FATAL ERROR: helical antenna requires strip width and spacing < pi*ra.'
             error stop 66
         endif
         if(ra<rs .or. ra+width_r>rs+rl .or. za-0.5d0*la-width_z<zs .or. &
             za+0.5d0*la+width_z>zs+zl)then
-            write(*,*) 'FATAL ERROR: antenna type 11 source cross-section lies outside the FDFD domain.'
+            write(*,*) 'FATAL ERROR: helical antenna source cross-section lies outside the FDFD domain.'
             error stop 67
         endif
     endif
@@ -64,7 +67,7 @@ subroutine antenna(build_modal_source)
     !width_r=0.01 !@namelist
     !width_z=0.04 !@namelist
     !width_th=width_z; !@namelist
-    !spacing_th: centerline arc spacing, required for iswitch_antenna_type=11
+    !spacing_th: centerline arc spacing, required for types 11 and 12
     !la=0.1 !@namelist
     !---only for helical and Nagoya antenna---!
 
@@ -108,11 +111,11 @@ subroutine antenna(build_modal_source)
     nz1_right=nz-nz4
     nz2_right=nz-nz3
 
-    if(iswitch_antenna_type==11)then
+    if(dual_strip.or.quarter_turn)then
         if(nra<1 .or. nra1>nr .or. nra1<nra .or. nz1<1 .or. nz2>nz .or. &
             nz2<nz1 .or. nz1m<1 .or. nz1m1<nz1m .or. &
             nz2p1>nz2p .or. nz2p>nz)then
-            write(*,*) 'FATAL ERROR: antenna type 11 snaps to an empty or out-of-range grid region.'
+            write(*,*) 'FATAL ERROR: helical antenna snaps to an empty or out-of-range grid region.'
             write(*,*) 'radial indices = ',nra,nra1,' axial indices = ',nz1m,nz1m1,nz1,nz2,nz2p1,nz2p
             error stop 68
         endif
@@ -224,6 +227,23 @@ subroutine antenna(build_modal_source)
             endif
 
         endif
+    endif
+
+    ! Right-handed quarter turn. Opposite legs remain pi apart: only the
+    ! axial winding phase changes. Use the same discrete solenoidal return
+    ! as the compatible PEC source, including both ends of the winding.
+    if(quarter_turn.and.mod(abs(m),2)==1)then
+        band_factor=1d0
+        if(dual_strip)band_factor=2d0*cos(dble(m)*spacing_th/(2d0*ra))
+        c1=im*width_th/(2d0*ra)
+        c2=band_factor*j_helical_nor*(1-exp(-imp))*(exp(-c1)-exp(c1))/(2d0*imp)
+        do iz=nz1,nz2
+            ja_m_nor(nra:nra1,iz,3)=c2*exp(-0.5d0*imp*(z(iz)-z1)/la)
+        enddo
+        do iz=nz1,nz2+1
+            ja_m_nor(nra:nra1,iz,2)=i*r(nra:nra1)/dble(m)* &
+                (ja_m_nor(nra:nra1,iz,3)-ja_m_nor(nra:nra1,iz-1,3))/dz
+        enddo
     endif
 
     !-----Dual-strip right helical antenna----------!

@@ -103,8 +103,9 @@ subroutine fdfd_ini
             error stop 'Odd modes require compatible PEC cells and Level 0 or 3'
         if(mTruncation<1.or.mTruncation>9.or.mod(mTruncation,2)/=1) &
             error stop 'mTruncation must be one of 1, 3, 5, 7, 9 for odd modes'
-        if(iswitch_antenna_type/=11.and..not.(abs(iswitch_antenna_type)==1.and.mTruncation==1)) &
-            error stop 'Odd modes require type 11, or type +/-1 with mTruncation=1'
+        if(.not.any(iswitch_antenna_type==[11,12]).and. &
+           .not.(any(iswitch_antenna_type==[-1,1,4]).and.mTruncation==1)) &
+            error stop 'Odd modes require type 11/12, or type +/-1/4 with mTruncation=1'
     endif
     if(iswitch_antenna_type==0)then
         m_start=0
@@ -4267,7 +4268,7 @@ subroutine region9_compatible_antenna_source
         solverType,quanboPhysicsLevel,iswitch_wall_expansion,quanboOpenBoundary
     implicit none
     integer :: rr,zz
-    if(abs(m)/=1.or.iswitch_antenna_type/=11.or.solverType/=1.or.quanboPhysicsLevel/=0.or. &
+    if(abs(m)/=1.or..not.any(iswitch_antenna_type==[4,11,12]).or.solverType/=1.or.quanboPhysicsLevel/=0.or. &
        iswitch_wall_expansion/=0.or.quanboOpenBoundary/=0)then
         write(*,*)'FATAL: unsupported compatible helical mode, antenna type or wall geometry.'
         error stop 213
@@ -4676,7 +4677,7 @@ subroutine region9_compatible_device_source
         return
     endif
     if((abs(m)/=1.and..not.rf_higher_odd(m)).or. &
-       (iswitch_antenna_type/=11.and.abs(iswitch_antenna_type)/=1).or.solverType/=1.or. &
+       .not.any(iswitch_antenna_type==[-1,1,4,11,12]).or.solverType/=1.or. &
        (quanboPhysicsLevel/=0.and.quanboPhysicsLevel/=3).or. &
        (iswitch_wall_expansion/=0.and.iswitch_wall_expansion/=2))then
         write(*,*)'FATAL: unsupported compatible helical mode, antenna type or wall geometry.'

@@ -496,7 +496,9 @@ subroutine initialize
     !                    = 1, right helical
     !                    = 2, half loop
     !                    = 3, Nagoya type-III
-    !                    =11, dual-strip right helical
+    !                    = 4, single-strip right helical quarter turn
+    !                    =11, dual-strip right helical half turn
+    !                    =12, dual-strip right helical quarter turn
     !iswitch_antenna_type=1 !@namelist
 
     ! i_switch_power_mode=1: feedback-control the peak antenna current so that
@@ -1070,7 +1072,7 @@ subroutine record_physical_configuration(z_requested)
     write(iu,'(a)') 'antenna_source_norm_history=1antenna_source_history.dat'
     write(iu,'(a)') 'antenna_source_norm_definition=2pi_integral_abs_Jm_squared_r_dr_dz_at_unit_peak_current'
     write(iu,'(a)') 'antenna_source_norm_unit=A2_per_m_at_1A_peak'
-    if(iswitch_antenna_type==11)then
+    if(any(iswitch_antenna_type==[11,12]))then
         write(iu,'(a)') 'antenna_current_convention=series_dual_strip_same_peak_current_per_strip'
     else
         write(iu,'(a)') 'antenna_current_convention=legacy_single_port_peak_current'

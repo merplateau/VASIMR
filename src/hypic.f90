@@ -700,7 +700,7 @@ contains
     pure logical function rf_higher_odd(mode)
         integer,intent(in)::mode
         rf_higher_odd=abs(mode)>1.and.abs(mode)<=9.and.mod(abs(mode),2)==1.and. &
-            iswitch_specific_mode==2.and.iswitch_antenna_type==11.and.rf_cell_material_active()
+            iswitch_specific_mode==2.and.any(iswitch_antenna_type==[11,12]).and.rf_cell_material_active()
     end function
     pure logical function rf_split_ion_plus_active()
         ! One channel, one discrete C: cold and kinetic E+ share node work.

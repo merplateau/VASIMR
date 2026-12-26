@@ -178,3 +178,18 @@ python src\plot_particle_distribution.py D:\Data\6.0.16@3 --snapshot 5 --style s
 - [6.0.17 注入背景密度参数化](PHYSICS_VALIDATION_6.0.17.md)：把 PIC 初始密度、
   连续注入 CDF 和 FDFD 上游解析靶共用的保护背景加入 `injectionConfig`，缺省值
   保持 `1.0d17 m^-3`，允许新算例显式降低而不破坏旧 NML。
+
+### Right-handed quarter-turn sources (v8.0.1)
+
+Set `iswitch_antenna_type=4` for a single strip per side or `12` for two
+series-fed strips per side. The corresponding half-turn types remain 1 and 11.
+Keep `la` as the axial winding length in metres. Type 12 uses the same
+`spacing_th` and peak current per strip as type 11. Type 4 ignores spacing.
+
+The winding phase is exp(-i m pi (z-z1)/(2 la)). The opposed return leg
+remains pi away, so even modes vanish. Type 12 multiplies each odd harmonic
+by 2 cos(m spacing_th/(2 ra)). The azimuthal current, including the two
+ends, follows from the staggered difference i r (Jz[j]-Jz[j-1])/(m dz).
+For the compatible odd-mode sum, use mTruncation=1 with type 4 or
+1, 3, 5, 7, 9 with type 12. Run `python3 src/check_quarter_turn.py`
+with gfortran to check the modal phase, amplitude and discrete continuity.

@@ -63,6 +63,8 @@ subroutine display_main
             if(iswitch_antenna_type==1) write(*,"('antenna type : right helical   (',i3, ' )')")iswitch_antenna_type
             if(iswitch_antenna_type==2) write(*,"('antenna type : half loop  (',i3, ' )')")iswitch_antenna_type
             if(iswitch_antenna_type==3) write(*,"('antenna type : Nagoya type-III  (',i3, ' )')")iswitch_antenna_type
+            if(iswitch_antenna_type==4)write(*,'(a)') 'antenna type : single-strip right helical quarter turn (4)'
+            if(iswitch_antenna_type==12)write(*,'(a)') 'antenna type : dual-strip right helical quarter turn (12)'
             if(iswitch_antenna_type==11)write(*,"('antenna type : dual-strip right helical  (',i3, ' )')")iswitch_antenna_type
             write(*, "('azimuthal mode m: [ ',i3,', ',i3,' ]')") m_start,m_end
             !write(*, "('mass_number=', f7.1,', f=',f7.2,' MHz')") mass_number ,frequency/1e6
